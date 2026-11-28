@@ -106,6 +106,9 @@ class OGCustomActor(bpy.types.PropertyGroup):
     coll_meshes: BoolProperty(name="Collision meshes", default=False,
                               description="The meshes of its Collision collection are collision (255 vertices each "
                                           "at most; invisible in game)")
+    code_text: PointerProperty(type=bpy.types.Text, name="Code",
+                               description="Its own code (a text you edit): the level uses it instead of generating "
+                                           "the code, so your changes stay")
     coll_data: StringProperty(default="", options={"HIDDEN"},
                               description="Written by the export: the collision prims (joint, sphere positions ...)")
     trigger_anim: EnumProperty(name="On 'trigger", items=_anim_items,
@@ -178,7 +181,7 @@ def collision_signature(a):
     p = origin_point(a)
     out = []
     for o in used_meshes(a) + used_spheres(a):
-        t = o.matrix_world.translation - p
+        t = rest_world(o).translation - p
         out.append([o.name, o.type, collision_bone(o), [round(v, 3) for v in t],
                     round(sphere_radius(o), 3) if o.type == "EMPTY" else len(o.data.vertices),
                     o.og_ca_solid, o.og_ca_touch, o.og_ca_attack])
@@ -187,13 +190,48 @@ def collision_signature(a):
 
 
 def collision_bone(o):
-    """The armature bone a collision mesh follows ('' = the whole actor)."""
-    b = getattr(o, "og_ca_bone", "")
-    if b:
-        return b
-    if o.parent_type == "BONE" and o.parent_bone:
-        return o.parent_bone
-    return ""
+    """The armature bone a collision mesh / sphere follows ('' = the whole actor): its bone parent."""
+    return o.parent_bone if o.parent_type == "BONE" and o.parent is not None and o.parent_bone else ""
+
+
+def rest_world(o):
+    """The object's world matrix with its armature at rest (a bone parent posed or not)."""
+    from mathutils import Matrix
+    if o.parent_type == "BONE" and o.parent is not None and o.parent_bone in getattr(o.parent.data, "bones", {}):
+        b = o.parent.data.bones[o.parent_bone]
+        return (o.parent.matrix_world @ b.matrix_local @ Matrix.Translation((0, b.length, 0))
+                @ o.matrix_parent_inverse @ o.matrix_basis)
+    return o.matrix_world.copy()
+
+
+def _get_bone(self):
+    return collision_bone(self)
+
+
+def _set_bone(self, value):
+    """Picking a bone parents the object to it (world position kept); empty unparents it."""
+    arm = None
+    for sc in bpy.data.scenes:
+        for a in getattr(sc, "og_custom_actors", ()):
+            c = sub(a, "Collision")
+            if c is not None and self.name in c.all_objects and a.armature is not None:
+                arm = a.armature
+    from mathutils import Matrix
+    mw = self.matrix_world.copy()
+    if value and arm is not None and value in arm.data.bones:
+        # where it is now, under the bone as it is now (posed or not), like Blender's Ctrl+P > Bone
+        pb = arm.pose.bones[value]
+        space = arm.matrix_world @ pb.matrix @ Matrix.Translation((0, pb.bone.length, 0))
+        self.parent = arm
+        self.parent_type = "BONE"
+        self.parent_bone = value
+        self.matrix_parent_inverse = Matrix.Identity(4)
+        self.matrix_basis = space.inverted() @ mw
+    elif not value and self.parent_type == "BONE":
+        self.parent = None
+        self.parent_type = "OBJECT"
+        self.matrix_parent_inverse = Matrix.Identity(4)
+        self.matrix_basis = mw
 
 
 def fcurves(act):
@@ -647,16 +685,82 @@ class OG_OT_CaTrackPlay(bpy.types.Operator):
         if t is None:
             return {"CANCELLED"}
         playing = ctx.screen is not None and ctx.screen.is_animation_playing
-        if t.is_solo and playing:
+        if t.is_solo and playing:                           # pause: this track, this frame
             bpy.ops.screen.animation_cancel(restore_frame=False)
-            t.is_solo = False
             return {"FINISHED"}
+        if not t.is_solo:                                   # another track: from its start
+            t.is_solo = True
+            f0, f1 = track_range(t)
+            ctx.scene.frame_start, ctx.scene.frame_end = int(f0), int(f1)
+            ctx.scene.frame_set(int(f0))
+        if not playing and ctx.screen is not None:
+            bpy.ops.screen.animation_play()
+        return {"FINISHED"}
+
+
+class OG_OT_CaTrackStart(bpy.types.Operator):
+    """Stop and go back to the animation's first frame (it stays the one shown)"""
+    bl_idname = "og.ca_track_start"
+    bl_label = "To First Frame"
+    bl_options = {"REGISTER"}
+    index: IntProperty(default=-1, options={"SKIP_SAVE"})
+
+    def execute(self, ctx):
+        a = active(ctx.scene)
+        i = self.index if self.index >= 0 else (a.anim_index if a is not None else -1)
+        t = track_of(a, a.anims[i]) if a is not None and 0 <= i < len(a.anims) else None
+        if t is None:
+            return {"CANCELLED"}
+        if ctx.screen is not None and ctx.screen.is_animation_playing:
+            bpy.ops.screen.animation_cancel(restore_frame=False)
         t.is_solo = True
         f0, f1 = track_range(t)
         ctx.scene.frame_start, ctx.scene.frame_end = int(f0), int(f1)
         ctx.scene.frame_set(int(f0))
-        if not playing and ctx.screen is not None:
-            bpy.ops.screen.animation_play()
+        return {"FINISHED"}
+
+
+class OG_OT_CaCodeEdit(bpy.types.Operator):
+    """Use your own code for this actor: a text (<name>.gc) made from the generated code, opened in a Text
+    Editor. The level uses the text from then on, so your edits stay"""
+    bl_idname = "og.ca_code_edit"
+    bl_label = "Edit Code"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, ctx):
+        a = active(ctx.scene)
+        if a is None or a.template != "basic":
+            return {"CANCELLED"}
+        if a.code_text is None:
+            from .export.actors_export import actor_gc
+            t = bpy.data.texts.new(f"{clean(a.name)}.gc")
+            t.from_string("\n".join([";; your own code for this custom actor (OpenGOAL Actors tab > Basic Actor >",
+                                      ";; Edit Code): the level uses this text instead of the generated code"]
+                                     + actor_gc(ctx.scene, a)) + "\n")
+            a.code_text = t
+        for area in (ctx.screen.areas if ctx.screen else ()):
+            if area.type == "TEXT_EDITOR":
+                area.spaces.active.text = a.code_text
+                break
+        else:
+            self.report({"INFO"}, f"Code in the text '{a.code_text.name}' (open it in a Text Editor)")
+        return {"FINISHED"}
+
+
+class OG_OT_CaCodeReset(bpy.types.Operator):
+    """Go back to the generated code (the text stays in the file, unused)"""
+    bl_idname = "og.ca_code_reset"
+    bl_label = "Use Generated Code"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def invoke(self, ctx, event):
+        return ctx.window_manager.invoke_confirm(self, event)
+
+    def execute(self, ctx):
+        a = active(ctx.scene)
+        if a is None:
+            return {"CANCELLED"}
+        a.code_text = None
         return {"FINISHED"}
 
 
@@ -719,6 +823,7 @@ class OG_OT_CaExport(bpy.types.Operator):
     bl_label = "Export"
     bl_options = {"REGISTER"}
     all: BoolProperty()
+    glb_only: BoolProperty(description="Only the model file: no build line, the collision data kept as it was")
 
     def execute(self, ctx):
         from .export.actors_export import export_actor
@@ -728,7 +833,7 @@ class OG_OT_CaExport(bpy.types.Operator):
         for a in acts:
             if a is None:
                 continue
-            e = export_actor(sc, a)
+            e = export_actor(sc, a, glb_only=self.glb_only)
             if e:
                 errs.append(f"{a.name}: {e}")
             else:
@@ -910,7 +1015,9 @@ class OG_UL_CaAnims(bpy.types.UIList):
         r.label(text=("idle  " if index == _first_included(data) else "") + f"{(f1 - f0) / 60:.1f} s")
         ad = data.armature.animation_data
         editing = ad.use_tweak_mode and ad.nla_tracks.active == t
-        r.operator("og.ca_track_play", text="", icon="PAUSE" if t.is_solo else "PLAY", emboss=False).index = index
+        playing = t.is_solo and ctx.screen is not None and ctx.screen.is_animation_playing
+        r.operator("og.ca_track_start", text="", icon="REW", emboss=False).index = index
+        r.operator("og.ca_track_play", text="", icon="PAUSE" if playing else "PLAY", emboss=False).index = index
         r.operator("og.ca_track_edit", text="", icon="CHECKMARK" if editing else "GREASEPENCIL",
                    emboss=False).index = index
 
@@ -940,6 +1047,8 @@ class OG_PT_CaList(_Tab, bpy.types.Panel):
         c.operator("og.ca_remove", text="", icon="REMOVE")
         r = l.row(align=True)
         r.operator("og.ca_export", text="Export This", icon="EXPORT").all = False
+        op = r.operator("og.ca_export", text="GLB Only")
+        op.all, op.glb_only = False, True
         r.operator("og.ca_export", text="Export All").all = True
 
 
@@ -995,6 +1104,17 @@ class OG_PT_CaBasic(_Tab, bpy.types.Panel):
         g = l.column(); g.enabled = False; g.scale_y = 0.7
         g.label(text="Loops its idle (the first exported animation)", icon="INFO")
         g.label(text="'trigger (a button's notify list ...) plays the 'trigger animation", icon="BLANK1")
+        box = l.box()
+        if a.code_text is None:
+            box.label(text="Code: generated at each level build", icon="FILE_SCRIPT")
+            box.operator("og.ca_code_edit", text="Edit Code (make it my own)", icon="GREASEPENCIL")
+        else:
+            box.label(text=f"Code: your text '{a.code_text.name}'", icon="TEXT")
+            r = box.row(align=True)
+            r.operator("og.ca_code_edit", text="Open", icon="GREASEPENCIL")
+            r.operator("og.ca_code_reset", icon="FILE_REFRESH")
+            g = box.column(); g.enabled = False; g.scale_y = 0.7
+            g.label(text="Settings above no longer change its code", icon="INFO")
 
 
 def _prim_box(l, a, o, sphere):
@@ -1139,7 +1259,7 @@ class OG_PT_CaBuild(_Tab, bpy.types.Panel):
 
 CLASSES = (OGCustomActorAnim, OGCustomActor, OGCustomActorSettings, OG_OT_CaAdd, OG_OT_CaRemove, OG_OT_CaSyncAnims,
            OG_OT_CaMoveAnim, OG_OT_CaTrackAdd, OG_OT_CaTrackRemove, OG_OT_CaTrackDuplicate, OG_OT_CaTrackEdit,
-           OG_OT_CaTrackPlay, OG_OT_CaSphereAdd, OG_OT_CaSphereRemove, OG_OT_CaSelect, OG_OT_CaExport,
+           OG_OT_CaTrackPlay, OG_OT_CaTrackStart, OG_OT_CaCodeEdit, OG_OT_CaCodeReset, OG_OT_CaSphereAdd, OG_OT_CaSphereRemove, OG_OT_CaSelect, OG_OT_CaExport,
            OG_OT_CaPlace, OG_OT_CaCameraRig, OG_OT_CaCameraView, OG_OT_CaCameraFov, OG_UL_CustomActors, OG_UL_CaAnims,
            OG_PT_CaList, OG_PT_CaSettings, OG_PT_CaBasic, OG_PT_CaCollision, OG_PT_CaCamera, OG_PT_CaAnims,
            OG_PT_CaBuild)
@@ -1147,7 +1267,7 @@ CLASSES = (OGCustomActorAnim, OGCustomActor, OGCustomActorSettings, OG_OT_CaAdd,
 
 def register_props():
     bpy.types.Object.og_ca_bone = StringProperty(
-        name="Bone", default="",
+        name="Bone", get=_get_bone, set=_set_bone,
         description="Custom actor collision mesh / sphere: the bone it moves with (empty: the whole actor)")
     bpy.types.Object.og_ca_solid = EnumProperty(name="Acts as", items=SOLIDS, default="SOLID")
     bpy.types.Object.og_ca_touch = EnumProperty(name="When touched", items=TOUCHES, default="NONE")

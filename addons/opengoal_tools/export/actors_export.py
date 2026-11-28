@@ -52,14 +52,24 @@ def anim_name(action_name):
 
 
 def order_animations(js, names):
-    """Keep only the named animations, in that order, named like the art group's elements."""
+    """Keep only the named animations, in that order, named like the art group's elements; only their
+    channels on skin joints (build-actor stops on any other: "invalid map<K, T> key"). Returns the names
+    of the other nodes that were animated."""
     anims = js.get("animations") or []
     by = {a.get("name"): a for a in anims}
     js["animations"] = [by[n] for n in names if n in by]
+    joints = set((js.get("skins") or [{}])[0].get("joints", []))
+    dropped = set()
     for a in js["animations"]:
         a["name"] = anim_name(a["name"])
+        keep = [c for c in a.get("channels", []) if c.get("target", {}).get("node") in joints]
+        dropped |= {js["nodes"][c["target"]["node"]].get("name", "?") for c in a.get("channels", [])
+                    if c not in keep and "node" in c.get("target", {})}
+        a["channels"] = keep
+    js["animations"] = [a for a in js["animations"] if a["channels"]]
     if not js["animations"]:
         js.pop("animations", None)
+    return sorted(dropped)
 
 
 def bone_fix(js, binb):
@@ -193,6 +203,38 @@ def bone_collision(js, binb, coll_bones):
     return out
 
 
+def unnest_from_joints(js):
+    """Objects parented to a bone come out as children of its joint node; build-actor wants only joints
+    under joints (else "invalid map<K, T> key"): such nodes move to the scene's roots, same world place.
+    Returns their names."""
+    nodes = js["nodes"]
+    joints = set((js.get("skins") or [{}])[0].get("joints", []))
+    parent = {c: i for i, n in enumerate(nodes) for c in n.get("children", [])}
+
+    def world(i):
+        m = _mat(nodes[i])
+        while i in parent:
+            i = parent[i]
+            m = _mat(nodes[i]) @ m
+        return m
+    moved = []
+    for j in sorted(joints):
+        for c in list(nodes[j].get("children", [])):
+            if c in joints:
+                continue
+            w = world(c)
+            nodes[j]["children"].remove(c)
+            if not nodes[j]["children"]:
+                del nodes[j]["children"]
+            del parent[c]
+            for k in ("translation", "rotation", "scale"):
+                nodes[c].pop(k, None)
+            nodes[c]["matrix"] = [w[r][cc] for cc in range(4) for r in range(4)]
+            js["scenes"][js.get("scene", 0)]["nodes"].append(c)
+            moved.append(nodes[c].get("name", "?"))
+    return moved
+
+
 def sphere_joints(js, binb, spheres):
     """[(bone, centre in glTF space)] -> [(joint index, centre in that joint's rest space)]."""
     from mathutils import Vector
@@ -210,7 +252,10 @@ def sphere_joints(js, binb, spheres):
 def post_process(data, anim_names, fix, coll_bones=None, spheres=None):
     """Returns (glb bytes, [(collision mesh, joint)] in build-actor's order, [(sphere joint, centre)])."""
     js, binb = _chunks(data)
-    order_animations(js, anim_names)
+    dropped = order_animations(js, anim_names)
+    unnest_from_joints(js)
+    if dropped:
+        log(f"[custom actor] left out the animation of {', '.join(dropped)}: only bones can be animated")
     joints = bone_collision(js, binb, coll_bones) if coll_bones else []
     sj = sphere_joints(js, binb, spheres) if spheres else []
     if fix:
@@ -255,8 +300,8 @@ def _export_glb(scene, objs, path):
             bpy.ops.object.mode_set(mode=mode)
 
 
-def export_actor(scene, a):
-    """Write the actor's glb + build line. Returns an error text, or ''."""
+def export_actor(scene, a, glb_only=False):
+    """Write the actor's glb + build line (glb_only: just the glb). Returns an error text, or ''."""
     from .. import custom_actors as CA
     name = CA.clean(a.name)
     red = [t for t, r in CA.checks(scene, a) if r]
@@ -273,6 +318,9 @@ def export_actor(scene, a):
     ad = a.armature.animation_data if a.armature is not None else None
     if ad is not None and ad.use_tweak_mode:              # (the exporter wants the tracks as they are)
         ad.use_tweak_mode = False
+    solo = [t for t in (ad.nla_tracks if ad else ()) if t.is_solo]
+    for t in solo:                                        # (Play solos one: every track exports)
+        t.is_solo = False
     gen_mesh = uses_mesh_collision(a)
     marks = _collision_marks(a) if gen_mesh else []
     stub = _camera_stub(scene, a, objs)
@@ -284,8 +332,19 @@ def export_actor(scene, a):
     # spheres: centre relative to the origin, in glTF axes (x, z, -y)
     sph = []
     for o in CA.used_spheres(a):
-        c = o.matrix_world.translation - p0
+        c = CA.rest_world(o).translation - p0
         sph.append((o, CA.collision_bone(o), (c.x, c.z, -c.y), CA.sphere_radius(o)))
+    coll_bones = {o.name: CA.collision_bone(o) for o in CA.used_meshes(a)} if gen_mesh else None
+    # collision meshes parented to a bone: out of the skeleton for the export, same place (their bone
+    # is coll_bones'; the glTF exporter would nest them in the joints, which build-actor refuses)
+    reparent = []
+    for o in CA.used_meshes(a):
+        if o.parent_type == "BONE" and o.parent is not None:
+            reparent.append((o, o.parent, o.parent_bone, o.matrix_world.copy()))
+            mw = CA.rest_world(o)                         # where it is with the skeleton at rest
+            o.parent = None
+            o.parent_type = "OBJECT"
+            o.matrix_world = mw
     tops = [o for o in objs if o.parent is None or o.parent not in objs]
     for o in tops:
         o.matrix_world.translation -= p0
@@ -298,8 +357,13 @@ def export_actor(scene, a):
     finally:
         for o in tops:
             o.matrix_world.translation += p0
+        for o, par, bone, mw in reparent:
+            o.parent, o.parent_type, o.parent_bone = par, "BONE", bone
+            o.matrix_world = mw
         bpy.context.view_layer.update()
         _unmark(marks)                                    # the user's own settings back
+        for t in solo:
+            t.is_solo = True
         if stub is not None:
             me = stub.data
             bpy.data.objects.remove(stub)
@@ -308,7 +372,6 @@ def export_actor(scene, a):
             os.remove(tmp)
         except OSError:
             pass
-    coll_bones = {o.name: CA.collision_bone(o) for o in CA.used_meshes(a)} if gen_mesh else None
     data, joints, sj = post_process(data, anims, CA.bone_fix_on(scene), coll_bones,
                                     [(b, c) for _o, b, c, _r in sph])
     prims = []
@@ -317,13 +380,15 @@ def export_actor(scene, a):
         prims.append(_prim("mesh", o, j, mesh=i))
     for (o, _b, _c, r), (j, c) in zip(sph, sj):
         prims.append(_prim("sphere", o, j, sphere=[round(v, 4) for v in c] + [round(r, 4)]))
-    a.coll_data = json.dumps({"sig": sig, "prims": prims})
+    if not glb_only:
+        a.coll_data = json.dumps({"sig": sig, "prims": prims})
     p = glb_path(name)
     if not (p.exists() and p.read_bytes() == data):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(data)
         log(f"[custom actor] wrote {p.name} ({len(data)} bytes, {len(anims)} animation(s))")
-    register(name, gen_mesh=gen_mesh)
+    if not glb_only:
+        register(name, gen_mesh=gen_mesh)
     return ""
 
 
@@ -599,7 +664,11 @@ def level_code(scene, objs):
     for n in level_models(scene, objs):
         a = CA.actor_by_name(scene, n)
         if a is not None and a.template == "basic":
-            out += actor_gc(scene, a)
+            if a.code_text is not None:                   # its own code (Edit Code)
+                out += ["", f";; ---- custom actor {n}: its own code (text '{a.code_text.name}') ----"]
+                out += a.code_text.as_string().splitlines()
+            else:
+                out += actor_gc(scene, a)
     return out                       # (Camera animations: pov.skel_lines defines their skeleton group)
 
 
