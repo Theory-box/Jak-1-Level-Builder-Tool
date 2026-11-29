@@ -812,6 +812,25 @@ def nav_enemy_gc(scene, a):
             f"  (init-defaults! this *{n}-nav-enemy-info*)",
             "  0",
             "  (none))"]
+    # sounds: played when a role's animation starts (custom art groups carry no sound tags)
+    plays = []
+    seen = set()
+    for role, _field, _need, _fb in CA.NAV_ROLES:
+        snd = getattr(a, "snd_" + role.replace("-", "_"), "")
+        i = anim(role)
+        if sound_ok(snd) and i not in seen and (role == "idle" or roles.get(role)):
+            seen.add(i)
+            plays.append((i, snd.strip()))
+    if plays:
+        out += [f"(defmethod common-post (({'this'} {n}))",
+                "  ((method-of-type nav-enemy common-post) this)",
+                "  (let ((ch (-> this skel root-channel 0)))",
+                "    (when (= (-> ch frame-num) 0.0)",
+                "      (cond"]
+        out += [f'        ((eq? (-> ch frame-group) (-> this draw art-group data {i})) (sound-play "{s}"))'
+                for i, s in plays]
+        out[-1] += ")))"
+        out += ["  (none))"]
     return out
 
 

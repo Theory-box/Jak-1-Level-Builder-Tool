@@ -326,6 +326,18 @@ class OGCustomActor(bpy.types.PropertyGroup):
     button_flut: BoolProperty(name="Flut Flut", default=False, description="Jak on the Flut Flut walking onto it presses it")
     button_speed: FloatProperty(name="Press speed", default=2.0, min=0.1,
                                 description="Speed the press animation plays at (the game's buttons: 2)")
+    snd_idle: StringProperty(name="idle", default="", description="Sound played when its idle animation starts (empty: none)")
+    snd_walk: StringProperty(name="walk", default="", description="Sound played when its walk animation starts (empty: none)")
+    snd_notice: StringProperty(name="notice", default="", description="Sound played when its notice animation starts (empty: none)")
+    snd_run: StringProperty(name="run", default="", description="Sound played when its run animation starts (empty: none)")
+    snd_die: StringProperty(name="die", default="", description="Sound played when its die animation starts (empty: none)")
+    snd_turn: StringProperty(name="turn", default="", description="Sound played when its turn animation starts (empty: none)")
+    snd_victory: StringProperty(name="victory", default="", description="Sound played when its victory animation starts (empty: none)")
+    snd_taunt: StringProperty(name="taunt", default="", description="Sound played when its taunt animation starts (empty: none)")
+    snd_jump: StringProperty(name="jump", default="", description="Sound played when its jump animation starts (empty: none)")
+    snd_jump_land: StringProperty(name="jump-land", default="", description="Sound played when its jump-land animation starts (empty: none)")
+    show_nav_anims: BoolProperty(name="Animations", default=True)
+    show_nav_sounds: BoolProperty(name="Sounds", default=False)
     nav_idle: StringProperty(name="idle", default="")
     nav_walk: StringProperty(name="walk", default="")
     nav_notice_anim: StringProperty(name="notice", default="")
@@ -1358,6 +1370,60 @@ def sound_row(l, a, prop, label):
     r.operator("og.ca_pick_sound", text=v or "(none)", icon="SOUND").prop = prop
 
 
+def enemy_sounds():
+    """{etype: {"label", "roles": {role: [{"frame", "sound"}]}, "banks"}} of the game's nav enemies
+    (nav_enemy_sounds.json: decoded from their art groups' animation sound tags)."""
+    if "data" not in _ENEMY_SOUNDS:
+        import json
+        from pathlib import Path
+        p = Path(__file__).parent / "nav_enemy_sounds.json"
+        try:
+            _ENEMY_SOUNDS["data"] = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            _ENEMY_SOUNDS["data"] = {}
+    return _ENEMY_SOUNDS["data"]
+
+
+_ENEMY_SOUNDS: dict = {}
+_ENEMY_ITEMS: list = []
+
+
+def _enemy_items(self, ctx):
+    d = enemy_sounds()
+    _ENEMY_ITEMS[:] = [(k, f"{v.get('label', k)}  ({', '.join(v.get('banks', []))})", k, i)
+                       for i, (k, v) in enumerate(sorted(d.items()))] or [("", "(no data)", "", 0)]
+    return _ENEMY_ITEMS
+
+
+class OG_OT_CaCopyEnemySounds(bpy.types.Operator):
+    """Copy a game enemy's sounds for each action (the first sound of each of its animations)"""
+    bl_idname = "og.ca_copy_enemy_sounds"
+    bl_label = "Copy from Existing"
+    bl_options = {"REGISTER", "UNDO"}
+    bl_property = "enemy"
+    enemy: EnumProperty(name="Enemy", items=_enemy_items)
+
+    def invoke(self, ctx, event):
+        ctx.window_manager.invoke_search_popup(self)
+        return {"RUNNING_MODAL"}
+
+    def execute(self, ctx):
+        a = active(ctx.scene)
+        e = enemy_sounds().get(self.enemy)
+        if a is None or not e:
+            return {"CANCELLED"}
+        n = 0
+        for role, _f, _need, _fb in NAV_ROLES:
+            tags = (e.get("roles") or {}).get(role) or []
+            snd = next((t.get("sound") for t in tags if t.get("sound")), "")
+            setattr(a, "snd_" + role.replace("-", "_"), snd)
+            n += bool(snd)
+        banks = ", ".join(x for x in e.get("banks", []) if x != "common")
+        self.report({"INFO"}, f"{n} sound(s) from {e.get('label', self.enemy)}"
+                              + (f" (needs the {banks} sound bank)" if banks else ""))
+        return {"FINISHED"}
+
+
 class OG_OT_CaExport(bpy.types.Operator):
     """Write the custom actor's model file and its build line (all of them: every exported actor)"""
     bl_idname = "og.ca_export"
@@ -1800,17 +1866,33 @@ class OG_PT_CaNavEnemy(_Tab, bpy.types.Panel):
             l.prop_search(a, "nav_neck", a.armature.data, "bones", icon="BONE_DATA")
         l.prop(a, "nav_can_jump")
         box = l.box()
-        box.label(text="Animations (empty: a track named like the role)", icon="NLA")
-        res = role_tracks(a)
-        for role, _f, need, _fb in NAV_ROLES:
-            if need == "jump" and not a.nav_can_jump:
-                continue
-            r = box.row(align=True)
-            r.prop_search(a, role_prop(role), a, "anims", text=role)
-            got = role_track(a, role)
-            r2 = r.row(); r2.enabled = False
-            r2.label(text=got if got else f"-> {res[role] or '?'}",
-                     icon="CHECKMARK" if got else ("ERROR" if need is True or need == "jump" else "BLANK1"))
+        r = box.row()
+        r.prop(a, "show_nav_anims", icon="TRIA_DOWN" if a.show_nav_anims else "TRIA_RIGHT", emboss=False)
+        if a.show_nav_anims:
+            g = box.row(); g.enabled = False; g.scale_y = 0.7
+            g.label(text="Empty: a track named like the role", icon="INFO")
+            res = role_tracks(a)
+            for role, _f, need, _fb in NAV_ROLES:
+                if need == "jump" and not a.nav_can_jump:
+                    continue
+                r = box.row(align=True)
+                r.prop_search(a, role_prop(role), a, "anims", text=role)
+                got = role_track(a, role)
+                r2 = r.row(); r2.enabled = False
+                r2.label(text=got if got else f"-> {res[role] or '?'}",
+                         icon="CHECKMARK" if got else ("ERROR" if need is True or need == "jump" else "BLANK1"))
+        box = l.box()
+        r = box.row()
+        r.prop(a, "show_nav_sounds", icon="TRIA_DOWN" if a.show_nav_sounds else "TRIA_RIGHT", emboss=False)
+        if a.show_nav_sounds:
+            box.operator("og.ca_copy_enemy_sounds", icon="DUPLICATE")
+            for role, _f, need, _fb in NAV_ROLES:
+                if need == "jump" and not a.nav_can_jump:
+                    continue
+                sound_row(box, a, "snd_" + role.replace("-", "_"), role)
+            g = box.column(); g.enabled = False; g.scale_y = 0.7
+            g.label(text="Played when the role's animation starts", icon="INFO")
+            g.label(text="A sound only plays if its bank is loaded (level sound banks)", icon="BLANK1")
         g = l.column(); g.enabled = False; g.scale_y = 0.7
         g.label(text="Placed: it needs a nav mesh and a path (its patrol points)", icon="INFO")
         g.label(text="Jak's attacks kill it; 'Hurts Jak' collision is its bite", icon="BLANK1")
@@ -2014,7 +2096,7 @@ class OG_PT_CaBuild(_Tab, bpy.types.Panel):
 
 
 CLASSES = (OGCustomActorAnim, OGCustomActor, OGCustomActorSettings, OG_OT_CaAdd, OG_OT_CaRemove, OG_OT_CaSyncAnims,
-           OG_OT_CaMoveAnim, OG_OT_CaPickSound, OG_OT_CaTrackAdd, OG_OT_CaTrackRemove, OG_OT_CaTrackDuplicate, OG_OT_CaTrackEdit,
+           OG_OT_CaMoveAnim, OG_OT_CaPickSound, OG_OT_CaCopyEnemySounds, OG_OT_CaTrackAdd, OG_OT_CaTrackRemove, OG_OT_CaTrackDuplicate, OG_OT_CaTrackEdit,
            OG_OT_CaTrackPlay, OG_OT_CaTrackStart, OG_OT_CaCodeEdit, OG_OT_CaCodeReset, OG_OT_CaSphereAdd, OG_OT_CaSphereRemove, OG_OT_CaSelect, OG_OT_CaExport,
            OG_OT_CaPlace, OG_OT_CaCameraRig, OG_OT_CaCameraView, OG_OT_CaCameraFov, OG_UL_CustomActors, OG_UL_CaAnims,
            OG_PT_CaList, OG_PT_CaSettings, OG_PT_CaBasic, OG_PT_CaPlatform, OG_PT_CaNavEnemy, OG_PT_CaButton, OG_PT_CaCrate, OG_PT_CaDoor, OG_PT_CaCollision, OG_PT_CaCamera, OG_PT_CaAnims,
