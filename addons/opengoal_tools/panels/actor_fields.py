@@ -552,6 +552,10 @@ class OG_PT_ActorFields(Panel):
         # bespoke panel keep it hidden ("show-panel": false) and this container
         # just parents their sub-panels.
         actor = _db.find_actor(etype)
+        if not actor:                        # a custom actor: its template's game type (basebutton ...)
+            from ..custom_actors import template_parent
+            tp = template_parent(etype)
+            actor = _db.find_actor(tp) if tp else None
         if not actor:
             self.layout.label(text=f"No DB entry for {etype!r}", icon="ERROR")
             return
