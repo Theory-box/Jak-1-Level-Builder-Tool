@@ -31,12 +31,15 @@ TEMPLATES = [("art_group", "Art group", "Only the art group (model, skeleton, an
                                       "Platform, Jak rides it, it bobs when landed on"),
              ("nav_enemy", "Nav enemy", "An enemy (a child of the game's nav-enemy, like babak): walks its nav "
                                         "mesh, notices and chases Jak, dies when attacked; its animations by role"),
+             ("button", "Button", "A floor button (a child of the game's basebutton): Jak flops on it (or it gets "
+                                  "'trigger) and it plays its press animation, then notifies; the Wall Button's "
+                                  "settings (timeout, notify actor, chain)"),
              ("camera", "Camera animation", "A camera art group: a bone named 'camera' (its animations are the "
                                             "shots). Played by a Camera animation actor or an actor's camera choice")]
-TEMPLATE_PARENT = {"platform": "plat", "nav_enemy": "nav-enemy"}   # the game type placed actors are a child of
+TEMPLATE_PARENT = {"platform": "plat", "nav_enemy": "nav-enemy", "button": "basebutton"}   # the game type placed actors are a child of
 # the list's / spawn list's icon per template: the Spawn Objects category icons (spawn_items.CATEGORY_ICONS)
 TEMPLATE_ICONS = {"art_group": "BRUSH_DATA", "basic": "PACKAGE", "platform": "MESH_PLANE",
-                  "nav_enemy": "MOD_ARMATURE", "camera": "CAMERA_DATA"}
+                  "nav_enemy": "MOD_ARMATURE", "camera": "CAMERA_DATA", "button": "EVENT_RETURN"}
 # nav enemy animation roles: (role, nav-enemy-info field, needed: True / "jump" (Can jump) / False, fallback role)
 NAV_ROLES = [("idle", "idle-anim", True, None), ("walk", "walk-anim", True, "idle"),
              ("notice", "notice-anim", True, "idle"), ("run", "run-anim", True, "walk"),
@@ -125,6 +128,9 @@ class OGCustomActorAnim(bpy.types.PropertyGroup):
     name: StringProperty(name="Name", update=_rename_track, description="The NLA track's name (the animation's)")
     track: StringProperty(options={"HIDDEN"})
     include: BoolProperty(name="Export", default=True)
+    blend: FloatProperty(name="Blend (s)", default=0.0, min=0.0, max=5.0, step=5, precision=2,
+                         description="Seconds blending from the previous animation into this one when the actor "
+                                     "switches to it (0: at once)")
 
 
 def _anim_items(self, ctx):
@@ -169,6 +175,14 @@ class OGCustomActor(bpy.types.PropertyGroup):
                               description="Its size on the nav mesh (how close it gets to walls / others)")
     nav_neck: StringProperty(name="Head bone", default="",
                              description="A bone that turns to look at Jak (empty: none)")
+    button_press: StringProperty(name="Press", default="",
+                                 description="The press animation: up at its first frame, down at its last (empty: "
+                                             "the first exported animation)")
+    button_touch: BoolProperty(name="Touch", default=False, description="Jak walking onto it presses it")
+    button_flop: BoolProperty(name="Flop", default=True, description="Jak's ground pound presses it (the game's buttons)")
+    button_flut: BoolProperty(name="Flut Flut", default=False, description="Jak on the Flut Flut walking onto it presses it")
+    button_speed: FloatProperty(name="Press speed", default=2.0, min=0.1,
+                                description="Speed the press animation plays at (the game's buttons: 2)")
     nav_idle: StringProperty(name="idle", default="")
     nav_walk: StringProperty(name="walk", default="")
     nav_notice_anim: StringProperty(name="notice", default="")
@@ -250,7 +264,7 @@ def used_meshes(a):
     return collision_objects(a) if a.template in COLLIDING and a.coll_meshes else []
 
 
-COLLIDING = ("basic", "platform", "nav_enemy")
+COLLIDING = ("basic", "platform", "nav_enemy", "button")
 
 
 def used_spheres(a):
@@ -514,11 +528,35 @@ def bone_fix_on(scene) -> bool:
     return True                                   # mod-base / dev build / unknown: assume a recent OpenGOAL
 
 
+_GAME_NAMES: dict = {}
+
+
+def game_names():
+    """Names the game already uses: its art groups (the install's extracted *-ag.go) and the database's
+    actor types. A custom actor with one of these names can't build (two ways to make <name>-ag.go)."""
+    from .export.paths import _data
+    try:
+        root = _data() / "decompiler_out" / "jak1" / "raw_obj"
+    except Exception:
+        root = None
+    key = str(root)
+    if _GAME_NAMES.get("key") != key:
+        names = set()
+        if root is not None and root.is_dir():
+            names = {p.name[:-len("-ag.go")] for p in root.glob("*-ag.go")}
+        from . import db
+        names |= {r.get("etype") for r in db.all_actors_including_orphans() + db.parents() if r.get("etype")}
+        _GAME_NAMES.update(key=key, names=names)
+    return _GAME_NAMES["names"]
+
+
 def checks(scene, a):
     """[(text, red)] for the actor."""
     out = []
     if not clean(a.name):
         out.append(("needs a name", True))
+    elif clean(a.name) in game_names():
+        out.append((f"the game already has '{clean(a.name)}' (an art group or actor type): pick another name", True))
     meshes = [o for o in model_objects(a) if o.type == "MESH"]
     arm = a.armature
     if a.template == "camera":
@@ -579,6 +617,15 @@ def checks(scene, a):
             out.append((f"head bone '{a.nav_neck}' isn't in the armature", True))
         if any(o.og_ca_touch not in ("NONE", "HURT") or o.og_ca_attack != "NONE" for o in used_meshes(a) + used_spheres(a)):
             out.append(("a nav enemy only uses 'Hurts Jak' (its attack); any attack kills it", False))
+    if a.template == "button":
+        if not (used_meshes(a) or used_spheres(a)):
+            out.append(("a button needs collision (Collision panel): Jak flops on it to press it", True))
+        if a.armature is None or not [x for x in a.anims if x.include]:
+            out.append(("a button needs a press animation (up at its first frame, down at its last)", True))
+        if any(o.og_ca_touch != "NONE" or o.og_ca_attack != "NONE" for o in used_meshes(a) + used_spheres(a)):
+            out.append(("touch / attack reactions only work on a Basic actor", False))
+        if not (a.button_touch or a.button_flop or a.button_flut):
+            out.append(("no way to press it: only another actor's 'trigger will", False))
     if a.template == "platform" and not (used_meshes(a) or used_spheres(a)):
         out.append(("a platform needs collision (Collision panel: meshes or spheres)", True))
     if a.template == "platform" and any(o.og_ca_touch != "NONE" or o.og_ca_attack != "NONE"
@@ -1206,6 +1253,8 @@ class OG_UL_CaAnims(bpy.types.UIList):
             return
         f0, f1 = track_range(t)
         r.label(text=("idle  " if index == _first_included(data) else "") + f"{(f1 - f0) / 60:.1f} s")
+        b = r.row(align=True); b.scale_x = 0.55
+        b.prop(item, "blend", text="")
         ad = data.armature.animation_data
         editing = ad.use_tweak_mode and ad.nla_tracks.active == t
         playing = t.is_solo and ctx.screen is not None and ctx.screen.is_animation_playing
@@ -1320,7 +1369,8 @@ def _prim_box(l, a, o, sphere):
     if a.template == "nav_enemy":
         c.prop(o, "og_ca_touch", text="Touched")
         return
-    c.prop(o, "og_ca_solid", text="Acts as")
+    if a.template != "button":
+        c.prop(o, "og_ca_solid", text="Acts as")
     if a.template == "basic":
         c.prop(o, "og_ca_touch", text="Touched")
         c.prop(o, "og_ca_attack", text="Attacked")
@@ -1413,6 +1463,33 @@ class OG_PT_CaNavEnemy(_Tab, bpy.types.Panel):
         _code_box(l, a)
 
 
+class OG_PT_CaButton(_Tab, bpy.types.Panel):
+    bl_label = "Button"
+    bl_idname = "OG_PT_ca_button"
+    bl_order = 2
+
+    @classmethod
+    def poll(cls, ctx):
+        a = active(ctx.scene)
+        return a is not None and a.template == "button"
+
+    def draw(self, ctx):
+        a = active(ctx.scene)
+        l = self.layout
+        l.prop_search(a, "button_press", a, "anims", icon="NLA")
+        l.prop(a, "button_speed")
+        r = l.row(align=True)
+        r.label(text="Pressed by:")
+        r.prop(a, "button_touch", toggle=True)
+        r.prop(a, "button_flop", toggle=True)
+        r.prop(a, "button_flut", toggle=True)
+        g = l.column(); g.enabled = False; g.scale_y = 0.7
+        g.label(text="Press animation: up at its first frame, down at its last", icon="INFO")
+        g.label(text="Placed: the Wall Button's settings (timeout, notify actor, chain)", icon="BLANK1")
+        g.label(text="Jak flops on it, or another actor sends it 'trigger", icon="BLANK1")
+        _code_box(l, a)
+
+
 class OG_PT_CaPlatform(_Tab, bpy.types.Panel):
     bl_label = "Platform"
     bl_idname = "OG_PT_ca_platform"
@@ -1498,6 +1575,9 @@ class OG_PT_CaAnims(_Tab, bpy.types.Panel):
         g.label(text="Each NLA track is an animation (60 frames a second in game)", icon="INFO")
         g.label(text="The first exported one is the idle (played when placed)", icon="BLANK1")
         g.label(text="+ makes a track from an action; the list order is the export order", icon="BLANK1")
+        g.label(text="Number: blend time (s) into it when the actor switches to it", icon="BLANK1")
+        if a.template == "nav_enemy":
+            g.label(text="(nav enemies blend the way the game's enemies do)", icon="BLANK1")
 
 
 def _anims_stale(a):
@@ -1525,7 +1605,7 @@ CLASSES = (OGCustomActorAnim, OGCustomActor, OGCustomActorSettings, OG_OT_CaAdd,
            OG_OT_CaMoveAnim, OG_OT_CaTrackAdd, OG_OT_CaTrackRemove, OG_OT_CaTrackDuplicate, OG_OT_CaTrackEdit,
            OG_OT_CaTrackPlay, OG_OT_CaTrackStart, OG_OT_CaCodeEdit, OG_OT_CaCodeReset, OG_OT_CaSphereAdd, OG_OT_CaSphereRemove, OG_OT_CaSelect, OG_OT_CaExport,
            OG_OT_CaPlace, OG_OT_CaCameraRig, OG_OT_CaCameraView, OG_OT_CaCameraFov, OG_UL_CustomActors, OG_UL_CaAnims,
-           OG_PT_CaList, OG_PT_CaSettings, OG_PT_CaBasic, OG_PT_CaPlatform, OG_PT_CaNavEnemy, OG_PT_CaCollision, OG_PT_CaCamera, OG_PT_CaAnims,
+           OG_PT_CaList, OG_PT_CaSettings, OG_PT_CaBasic, OG_PT_CaPlatform, OG_PT_CaNavEnemy, OG_PT_CaButton, OG_PT_CaCollision, OG_PT_CaCamera, OG_PT_CaAnims,
            OG_PT_CaBuild)
 
 

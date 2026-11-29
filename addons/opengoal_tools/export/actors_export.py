@@ -496,7 +496,8 @@ def _f(x):
 
 def coll_prims(a):
     """The exported collision prims (custom_actors.coll_data, written by the export)."""
-    if a.template not in ("basic", "platform", "nav_enemy"):
+    from ..custom_actors import COLLIDING
+    if a.template not in COLLIDING:
         return []
     try:
         return list(json.loads(a.coll_data).get("prims") or [])
@@ -660,6 +661,69 @@ def nav_enemy_gc(scene, a):
     return out
 
 
+def button_gc(scene, a):
+    """The Button template: a child of the game's basebutton with this art group, its press animation
+    (up at frame 0, down at the end: basebutton seeks it forward / back) and its collision."""
+    from .. import custom_actors as CA
+    n, anims, art = _art(a)
+    press = anim_name(a.button_press) if a.button_press and anim_name(a.button_press) in anims else (anims[0] if anims else "")
+    pi = anims.index(press) + 2 if press in anims else 2
+    prims = [dict(p, touch="NONE", attack="NONE", solid="RIDE") for p in coll_prims(a)]
+    b = CA.bounds(a)
+    out = ["", f";; ---- custom actor {n} (OpenGOAL Actors tab: Button) ----",
+           f"(deftype {n} (basebutton)", "  ())",
+           f"(def-actor {n} :bounds (0 0 0 {_f(b)}) :art ({' '.join(art)}))",
+           f"(defmethod basebutton-method-26 ((this {n}))",
+           f"  (initialize-skeleton this *{n}-sg* '())",
+           "  (logior! (-> this skel status) (janim-status inited))",
+           "  (ja-channel-set! 1)",
+           "  (let ((ch (-> this skel root-channel 0))",
+           f"        (anim (the-as art-joint-anim (-> this draw art-group data {pi}))))",
+           "    (joint-control-channel-group-eval! ch anim num-func-identity)",
+           "    (set! (-> ch frame-num) (if (-> this down?) (the float (+ (-> anim data 0 length) -1)) 0.0)))",
+           f"  (set! (-> this anim-speed) {_f(a.button_speed)})",
+           "  (update-transforms! (-> this root))",
+           "  (ja-post)",
+           "  (none))",
+           f"(defmethod basebutton-method-27 ((this {n}))"]
+    out += _collide_lines(prims, b, ride=True)
+    out += ["  (-> this root))"]
+    # how it is pressed (Button panel): the game's up-idle with flop / touch / Flut Flut
+    press = ["(basebutton-method-29 self (-> self event-going-down) (-> self notify-actor))",
+             "(sound-play \"silo-button\")", "(go-virtual basebutton-going-down)"]
+    rider = ("(eq? (handle->process (-> (the-as collide-sticky-rider (-> block param 0)) rider-handle)) *target*)")
+    out += [f"(defstate basebutton-up-idle ({n})",
+            "  :virtual override",
+            "  :event",
+            "    (behavior ((proc process) (argc int) (message symbol) (block event-message-block))",
+            "      (case message"]
+    if a.button_flop:
+        out += ["        (('attack)",
+                "         (when (= (-> block param 1) 'flop)"] + [f"           {x}" for x in press]
+        out[-1] += "))"
+    if a.button_touch or a.button_flut:
+        cond = "#t" if a.button_touch else "(= (send-event *target* 'query 'mode) 'flut)"
+        out += ["        (('ridden)",
+                f"         (when (and {rider} {cond})"] + [f"           {x}" for x in press]
+        out[-1] += "))"
+    out += ["        (('trigger) (sound-play \"silo-button\") (go-virtual basebutton-going-down))",
+            "        (('move-to) (move-to-vec-or-quat! self (the-as vector (-> block param 0)) (the-as quaternion (-> block param 1))))))"]
+    out += ["  :enter (behavior () (press! self #f))"]
+    if a.button_touch or a.button_flut:
+        out += ["  :trans rider-trans"]                            # who stands on it ('ridden)
+    else:
+        out += ["  :trans (behavior () (if (-> self move-to?) (rider-trans)))"]
+    out += ["  :code anim-loop",
+            "  :post",
+            "    (behavior ()",
+            "      (when (-> self move-to?)",
+            "        (set! (-> self move-to?) #f)",
+            "        (set! (-> self root trans quad) (-> self move-to-pos quad))",
+            "        (quaternion-copy! (-> self root quat) (-> self move-to-quat))",
+            "        (rider-post))))"]
+    return out
+
+
 def platform_gc(scene, a):
     """The Platform template: a child of the game's plat (path, sync, bounce, riders) with this art
     group and its exported collision."""
@@ -689,6 +753,8 @@ def actor_gc(scene, a):
         return platform_gc(scene, a)
     if a.template == "nav_enemy":
         return nav_enemy_gc(scene, a)
+    if a.template == "button":
+        return button_gc(scene, a)
     n, anims, art = _art(a)
     idle = f"{n}-{art[0]}"
     trig = None
@@ -763,10 +829,15 @@ def actor_gc(scene, a):
                 out += [f"         (if (prims-touching? e {me} (the uint 8)) {play})"]
             out[-1] += ")))"
         out[-1] += "))"
-    for st, code in ((f"{n}-idle", ["      (loop",
+    blend = {anim_name(x.track): x.blend for x in a.anims if x.include and x.track}
+
+    def push(ja):                       # blend into this animation (Animations: Blend)
+        b_ = blend.get(ja[len(n) + 1:-3], 0.0) if ja else 0.0
+        return [f"      (ja-channel-push! 1 (seconds {_f(b_)}))"] if b_ > 0 else []
+    for st, code in ((f"{n}-idle", push(idle) + ["      (loop",
                                      f"        (ja-no-eval :group! {idle} :num! (seek!) :frame-num 0.0)",
                                      "        (until (ja-done? 0) (suspend) (ja :num! (seek!)))))"]),
-                     (f"{n}-play", [f"      (ja-no-eval :group! {trig} :num! (seek!) :frame-num 0.0)",
+                     (f"{n}-play", push(trig) + [f"      (ja-no-eval :group! {trig} :num! (seek!) :frame-num 0.0)",
                                      "      (until (ja-done? 0) (suspend) (ja :num! (seek!)))",
                                      f"      (go {n}-idle))"]) if trig else (None, None)):
         if st is None:
@@ -805,7 +876,7 @@ def level_code(scene, objs):
     out = []
     for n in level_models(scene, objs):
         a = CA.actor_by_name(scene, n)
-        if a is not None and a.template in ("basic", "platform", "nav_enemy"):
+        if a is not None and a.template in CA.COLLIDING:
             if a.code_text is not None:                   # its own code (Edit Code)
                 out += ["", f";; ---- custom actor {n}: its own code (text '{a.code_text.name}') ----"]
                 out += a.code_text.as_string().splitlines()
