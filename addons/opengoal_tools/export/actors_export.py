@@ -249,6 +249,35 @@ def sphere_joints(js, binb, spheres):
     return out
 
 
+def even_collision_tris(js, binb, names):
+    """build-actor writes a collide mesh's triangles (8 bytes each) right before its vertices, which the
+    game reads 16-byte aligned: an odd triangle count misaligns them and the game asserts (crash in
+    lqc2 when Jak comes close). A collision mesh with an odd count gets its last triangle repeated."""
+    fixed = []
+    for n in js["nodes"]:
+        if n.get("name") not in names or "mesh" not in n:
+            continue
+        prims = js["meshes"][n["mesh"]]["primitives"]
+        tris = sum(js["accessors"][p["indices"]]["count"] // 3 for p in prims if "indices" in p)
+        if tris % 2 == 0 or not prims or "indices" not in prims[-1]:
+            continue
+        acc = js["accessors"][prims[-1]["indices"]]
+        bv = js["bufferViews"][acc["bufferView"]]
+        size, fmt = {5121: (1, "B"), 5123: (2, "H"), 5125: (4, "I")}[acc["componentType"]]
+        st = bv.get("byteOffset", 0) + acc.get("byteOffset", 0)
+        idx = list(struct.unpack_from(f"<{acc['count']}{fmt}", binb, st))
+        idx += idx[-3:]
+        binb += b"\0" * (-len(binb) % 4)
+        off = len(binb)
+        binb += struct.pack(f"<{len(idx)}{fmt}", *idx)
+        js["bufferViews"].append({"buffer": 0, "byteOffset": off, "byteLength": size * len(idx)})
+        acc["bufferView"] = len(js["bufferViews"]) - 1
+        acc.pop("byteOffset", None)
+        acc["count"] = len(idx)
+        fixed.append(n["name"])
+    return fixed
+
+
 def post_process(data, anim_names, fix, coll_bones=None, spheres=None):
     """Returns (glb bytes, [(collision mesh, joint)] in build-actor's order, [(sphere joint, centre)])."""
     js, binb = _chunks(data)
@@ -257,6 +286,10 @@ def post_process(data, anim_names, fix, coll_bones=None, spheres=None):
     if dropped:
         log(f"[custom actor] left out the animation of {', '.join(dropped)}: only bones can be animated")
     joints = bone_collision(js, binb, coll_bones) if coll_bones else []
+    if coll_bones:
+        evened = even_collision_tris(js, binb, set(coll_bones))
+        if evened:
+            log(f"[custom actor] collision {', '.join(evened)}: odd triangle count, one repeated (build-actor alignment)")
     sj = sphere_joints(js, binb, spheres) if spheres else []
     if fix:
         bone_fix(js, binb)
@@ -394,6 +427,7 @@ def export_actor(scene, a, glb_only=False):
         log(f"[custom actor] wrote {p.name} ({len(data)} bytes, {len(anims)} animation(s))")
     if not glb_only:
         register(name, gen_mesh=gen_mesh)
+        write_always(scene, a)
     return ""
 
 
@@ -623,7 +657,7 @@ def nav_enemy_gc(scene, a):
         bones = json.loads(a.coll_data).get("bones") or {}
     except (ValueError, AttributeError):
         bones = {}
-    neck = bones.get(a.nav_neck, -2) + 1 if a.nav_neck else -1      # game joint = skin index + 1
+    neck = bones.get(a.nav_neck, -3) + 2 if a.nav_neck else -1      # node-list index = skin index + 2
     prims = coll_prims(a)
     b = CA.bounds(a)
     jump = "#t" if a.nav_can_jump else "#f"
@@ -682,11 +716,14 @@ def door_gc(scene, a):
             f"  (set! (-> this close-distance) (meters {_f(a.door_close_dist)}))",
             f"  (set! (-> this speed) {_f(a.door_speed)})"]
     for k, snd in (("open-sound", a.door_open_sound), ("close-sound", a.door_close_sound)):
-        if snd.strip():
+        if sound_ok(snd):
             out += [f"  (set! (-> this {k}) (static-sound-name \"{snd.strip()}\"))"]
     out += ["  (update-transforms! (-> this root))", "  0", "  (none))"]
+    lock = f'(sound-play "{a.door_lock_sound.strip()}")' if sound_ok(a.door_lock_sound) else ""
+    unlock = f'(sound-play "{a.door_unlock_sound.strip()}")' if sound_ok(a.door_unlock_sound) else ""
     trig = ("        (('trigger) (go-virtual door-opening))" if a.door_trigger == "OPEN" else
-            "        (('trigger) (set! (-> self locked) (not (-> self locked))) #t)")
+            "        (('trigger) (set! (-> self locked) (not (-> self locked)))"
+            f" (if (-> self locked) {lock or '#f'} {unlock or '#f'}) #t)")
     opens = []
     if remember:
         opens.append("(and (-> self entity) (logtest? (-> self entity extra perm status) (entity-perm-status complete)))")
@@ -725,7 +762,7 @@ def door_gc(scene, a):
             "      (set-time! (-> self state-time))"]
     if remember:
         out += ["      (process-entity-status! self (entity-perm-status complete) #t)"]
-    out += ["      (clear-collide-with-as (-> self root))",
+    out += (["      (clear-collide-with-as (-> self root))"] if a.door_remove_coll else []) + [
             "      (ja :num-func num-func-identity :frame-num max)"]
     if a.door_hide_open:
         out += ["      (logior! (-> self draw status) (draw-status hidden))"]
@@ -742,7 +779,26 @@ def door_gc(scene, a):
             "                         (< (-> self close-distance) (vector-vector-distance (-> self root trans) (-> *target* control trans)))))",
             "            (if (and (>= (* f30-0 f28-0) 0.0) (< 16384.0 (fabs f28-0))) (go-virtual door-closing))))",
             "        (suspend))))"]
+    if not a.door_remove_coll:
+        # the game's door-opening without dropping the collision (it stays solid open)
+        out += [f"(defstate door-opening ({n})",
+                "  :virtual override",
+                "  :code",
+                "    (behavior ()",
+                "      (sound-play-by-name (-> self open-sound) (new-sound-id) 1024 0 0 (sound-group sfx) #t)",
+                "      (until (ja-done? 0)",
+                "        (ja :num! (seek! max (-> self speed)))",
+                "        (suspend))",
+                "      (go-virtual door-open))",
+                "  :post transform-post)"]
     return out
+
+
+def sound_ok(s):
+    """A sound name safe in the code (the database's are; typed ones are checked)."""
+    import re as _re
+    s = (s or "").strip()
+    return bool(s) and len(s) <= 16 and bool(_re.fullmatch(r"[a-z0-9_-]+", s))
 
 
 def crate_gc(scene, a):
@@ -1040,18 +1096,50 @@ def actor_gc(scene, a):
     return out
 
 
+ALWAYS_DEPS = {"basic": "process-drawable", "platform": "plat", "nav_enemy": "nav-enemy", "button": "basebutton",
+               "crate": "crates", "door": "baseplat"}
+
+
+def actor_code(scene, a):
+    """The actor's code lines (its own text, or generated)."""
+    from .. import custom_actors as CA
+    n = CA.clean(a.name)
+    if a.code_text is not None:
+        return ["", f";; ---- custom actor {n}: its own code (text '{a.code_text.name}') ----"] + a.code_text.as_string().splitlines()
+    return actor_gc(scene, a)
+
+
+def write_always(scene, a):
+    """Code placement "Own file, always loaded": lt-ca-<name>.gc in GAME.CGO (else removed)."""
+    from .. import custom_actors as CA
+    from .moods_export import LT_DIR, _DGO_GAME
+    from .paths import _goal_src
+    from .fileio import write_if_changed
+    n = CA.clean(a.name)
+    fname = f"lt-ca-{n}"
+    f = _goal_src() / LT_DIR / f"{fname}.gc"
+    if a.template in CA.CODED and a.code_place == "ALWAYS":
+        lines = [";;-*-Lisp-*-", "(in-package goal)",
+                 f";; {fname}.gc -- custom actor {n} (OpenGOAL Actors tab), always loaded"] + actor_code(scene, a)
+        write_if_changed(f, "\n".join(lines) + "\n")
+        dep = ALWAYS_DEPS.get(a.template, "process-drawable")
+        patch(_game_gp(), [f'(goal-src "{LT_DIR}/{fname}.gc" "{dep}") {_TAG}'], '(group-list "all-code"', f"{fname} goal-src")
+        patch(_goal_src().joinpath(*_DGO_GAME), [f'  "{fname}.o" {_TAG.replace(";", ";;", 1)}'], " ))", f"{fname} object")
+    elif f.exists():
+        f.unlink()
+        for p in (_game_gp(), _goal_src().joinpath(*_DGO_GAME)):
+            if p.exists():
+                rewrite(p, lambda t: "".join(l for l in t.splitlines(True) if f"{fname}." not in l))
+
+
 def level_code(scene, objs):
     """GOAL of the Basic actors / Platforms the level places (for its -obs.gc)."""
     from .. import custom_actors as CA
     out = []
     for n in level_models(scene, objs):
         a = CA.actor_by_name(scene, n)
-        if a is not None and a.template in CA.COLLIDING:
-            if a.code_text is not None:                   # its own code (Edit Code)
-                out += ["", f";; ---- custom actor {n}: its own code (text '{a.code_text.name}') ----"]
-                out += a.code_text.as_string().splitlines()
-            else:
-                out += actor_gc(scene, a)
+        if a is not None and a.template in CA.CODED and a.code_place != "ALWAYS":
+            out += actor_code(scene, a)
     return out                       # (Camera animations: pov.skel_lines defines their skeleton group)
 
 

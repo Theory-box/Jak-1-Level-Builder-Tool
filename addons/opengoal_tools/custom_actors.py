@@ -79,6 +79,71 @@ def clean(s):
     return re.sub(r"[^a-z0-9-]+", "-", s.strip().lower()).strip("-")
 
 
+def export_inputs(a):
+    """What an export depends on besides the meshes / bones (those mark needs_export through the
+    depsgraph handler): animations, origin, collision choice, template."""
+    parts = [a.template, a.origin, str(a.coll_meshes), a.armature.name if a.armature else ""]
+    parts += [f"{x.track}:{int(x.include)}" for x in a.anims]
+    return "|".join(parts)
+
+
+def code_signature(scene, a):
+    """The code the actor gets now (to tell an always-loaded one needs exporting again)."""
+    if a.template not in CODED:
+        return ""
+    if a.code_text is not None:
+        return str(hash(a.code_text.as_string()))
+    try:
+        from .export.actors_export import actor_gc
+        return str(hash("\n".join(actor_gc(scene, a))))
+    except Exception:
+        return "?"
+
+
+def changed(scene, a):
+    """'' when the exported files are up to date, else what changed (model / code)."""
+    if not glb_exported(a):
+        return "never exported"
+    if a.needs_export or a.export_sig != export_inputs(a):
+        return "model, collision or animations changed"
+    if a.code_place == "ALWAYS" and a.code_sig != code_signature(scene, a):
+        return "code changed"
+    return ""
+
+
+def glb_exported(a):
+    try:
+        from .export.actors_export import glb_path
+        return glb_path(clean(a.name)).exists()
+    except Exception:
+        return True
+
+
+_EXPORTING = []
+
+
+def _on_depsgraph(scene, depsgraph):
+    """Marks custom actors whose objects / actions changed (needs exporting again)."""
+    if _EXPORTING or not getattr(scene, "og_custom_actors", None):
+        return
+    ids = set()
+    for u in depsgraph.updates:
+        idd = u.id.original if u.id is not None else None
+        if isinstance(idd, (bpy.types.Object, bpy.types.Action)):
+            ids.add(idd)
+    if not ids:
+        return
+    for a in scene.og_custom_actors:
+        if a.needs_export or a.collection is None:
+            continue
+        objs = set(a.collection.all_objects)
+        acts = set()
+        if a.armature is not None and a.armature.animation_data:
+            acts = {s.action for t in a.armature.animation_data.nla_tracks for s in t.strips if s.action}
+        if any((i in objs) if isinstance(i, bpy.types.Object) else (i in acts) for i in ids):
+            a.needs_export = True
+
+
 def template_parent(etype):
     """The game type a placed custom actor inherits its settings from (db.parent_chain), or None."""
     sc = getattr(bpy.context, "scene", None)
@@ -149,6 +214,18 @@ def _anim_items(self, ctx):
 _ANIM_ITEMS: list = []
 
 
+def _crate_type_items(self, ctx):
+    return _crate_types()
+
+
+def _crate_pickup_items(self, ctx):
+    return _crate_pickups()
+
+
+def _sfx_enum(self, ctx):
+    return _sfx_items()
+
+
 class OGCustomActor(bpy.types.PropertyGroup):
     name: StringProperty(name="Name", default="", update=_db_changed,
                          description="The art group is <name>-ag; placed actors are etype <name>")
@@ -179,7 +256,8 @@ class OGCustomActor(bpy.types.PropertyGroup):
     nav_radius: FloatProperty(name="Nav radius (m)", default=1.5, min=0.1,
                               description="Its size on the nav mesh (how close it gets to walls / others)")
     nav_neck: StringProperty(name="Head bone", default="",
-                             description="A bone that turns to look at Jak (empty: none)")
+                             description="A bone that turns toward Jak: its Z axis (the bone's local Z in Blender) "
+                                         "points at him, its Y axis stays up (empty: none)")
     button_press: StringProperty(name="Press", default="",
                                  description="The press animation: up at its first frame, down at its last (empty: "
                                              "the first exported animation)")
@@ -197,8 +275,22 @@ class OGCustomActor(bpy.types.PropertyGroup):
     door_close_dist: FloatProperty(name="Close distance (m)", default=12.0, min=0.5,
                                    description="Auto-close (placed setting): closes once Jak is this far")
     door_speed: FloatProperty(name="Speed", default=1.0, min=0.05, description="Speed the open animation plays at")
-    door_open_sound: StringProperty(name="Open sound", default="", description="A game sound name (empty: none)")
-    door_close_sound: StringProperty(name="Close sound", default="", description="A game sound name (empty: none)")
+    door_open_sound: StringProperty(name="Open sound", default="", description="A game sound (empty: none)")
+    door_close_sound: StringProperty(name="Close sound", default="", description="A game sound (empty: none)")
+    door_lock_sound: StringProperty(name="Lock sound", default="door-lock", description="A game sound (empty: none)")
+    door_unlock_sound: StringProperty(name="Unlock sound", default="door-unlock",
+                                      description="A game sound (empty: none)")
+    door_remove_coll: BoolProperty(name="Remove collision when open", default=True,
+                                   description="No collision while open (the game's doors); off: it stays solid")
+    # Crate (defaults given to a placed one: its Crate settings)
+    crate_type: EnumProperty(name="Type", items=_crate_type_items, description="What breaks it")
+    crate_pickup: EnumProperty(name="Contents", items=_crate_pickup_items)
+    crate_amount: IntProperty(name="Amount", default=1, min=1, max=5)
+    # Where its code goes; export bookkeeping
+    code_place: EnumProperty(name="Code", items=CODE_PLACES, default="LEVEL", update=_place_changed)
+    needs_export: BoolProperty(default=False, options={"HIDDEN"})
+    export_sig: StringProperty(default="", options={"HIDDEN"})
+    code_sig: StringProperty(default="", options={"HIDDEN"})
     button_touch: BoolProperty(name="Touch", default=False, description="Jak walking onto it presses it")
     button_flop: BoolProperty(name="Flop", default=True, description="Jak's ground pound presses it (the game's buttons)")
     button_flut: BoolProperty(name="Flut Flut", default=False, description="Jak on the Flut Flut walking onto it presses it")
@@ -286,6 +378,30 @@ def used_meshes(a):
 
 
 COLLIDING = ("basic", "platform", "nav_enemy", "button", "crate", "door")
+CODED = COLLIDING                       # templates with generated code
+CODE_PLACES = [("LEVEL", "In the level's -obs", "Written into each level that places it, at the level's build"),
+               ("ALWAYS", "Own file, always loaded", "Its own file (lt-ca-<name>.gc) in GAME.CGO, written when you "
+                                                     "export it: one definition however many levels place it")]
+_CRATE_ITEMS: list = []
+_PICKUP_ITEMS: list = []
+
+
+def _crate_types():
+    if not _CRATE_ITEMS:
+        from .data import CRATE_ITEMS
+        _CRATE_ITEMS[:] = [(x[0], x[1], "", i) for i, x in enumerate(CRATE_ITEMS)]
+    return _CRATE_ITEMS
+
+
+def _crate_pickups():
+    if not _PICKUP_ITEMS:
+        from .data import CRATE_PICKUP_ITEMS
+        _PICKUP_ITEMS[:] = [(x[0], x[1], "", i) for i, x in enumerate(CRATE_PICKUP_ITEMS)]
+    return _PICKUP_ITEMS
+
+
+def _place_changed(self, ctx):
+    self.code_sig = ""                    # (shows as needing an export)
 DOOR_TRIGGER = [("OPEN", "Opens it", "'trigger opens the door, 'untrigger closes it (like the iris doors)"),
                 ("LOCK", "Toggles the lock", "'trigger locks / unlocks it (the game's eco-door)")]
 
@@ -1091,6 +1207,43 @@ class OG_OT_CaSelect(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class OG_OT_CaPickSound(bpy.types.Operator):
+    """Pick a game sound (the same list as the sound emitter)"""
+    bl_idname = "og.ca_pick_sound"
+    bl_label = "Pick Sound"
+    bl_property = "sound"
+    prop: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+    sound: EnumProperty(name="Sound", items=_sfx_enum)
+
+    def invoke(self, ctx, event):
+        ctx.window_manager.invoke_search_popup(self)
+        return {"RUNNING_MODAL"}
+
+    def execute(self, ctx):
+        a = active(ctx.scene)
+        if a is None or not hasattr(a, self.prop):
+            return {"CANCELLED"}
+        setattr(a, self.prop, "" if self.sound == "__none" else self.sound.split("__")[0])
+        return {"FINISHED"}
+
+
+_SFX: list = []
+
+
+def _sfx_items():
+    if not _SFX:
+        from .data import ALL_SFX_ITEMS
+        _SFX[:] = [("__none", "(none)", "No sound", 0)] + [(x[0], x[1], x[2], i + 1) for i, x in enumerate(ALL_SFX_ITEMS)]
+    return _SFX
+
+
+def sound_row(l, a, prop, label):
+    r = l.row(align=True)
+    r.label(text=label)
+    v = getattr(a, prop)
+    r.operator("og.ca_pick_sound", text=v or "(none)", icon="SOUND").prop = prop
+
+
 class OG_OT_CaExport(bpy.types.Operator):
     """Write the custom actor's model file and its build line (all of them: every exported actor)"""
     bl_idname = "og.ca_export"
@@ -1107,10 +1260,19 @@ class OG_OT_CaExport(bpy.types.Operator):
         for a in acts:
             if a is None:
                 continue
-            e = export_actor(sc, a, glb_only=self.glb_only)
+            _EXPORTING.append(1)
+            try:
+                e = export_actor(sc, a, glb_only=self.glb_only)
+                ctx.view_layer.update()                  # (its own edits don't mark it changed)
+            finally:
+                _EXPORTING.clear()
             if e:
                 errs.append(f"{a.name}: {e}")
             else:
+                a.needs_export = False
+                a.export_sig = export_inputs(a)
+                if not self.glb_only:
+                    a.code_sig = code_signature(sc, a)
                 done += 1
         if errs:
             self.report({"ERROR"}, "; ".join(errs[:3]))
@@ -1135,6 +1297,10 @@ class OG_OT_CaPlace(bpy.types.Operator):
         from .operators.spawn import make_actor
         from .collections import select_only
         o = make_actor(ctx, clean(a.name), ctx.scene.cursor.location, preview=False)
+        if a.template == "crate":                         # its Crate settings start from the template's
+            o["og_crate_type"] = a.crate_type
+            o["og_crate_pickup"] = a.crate_pickup
+            o["og_crate_pickup_amount"] = a.crate_amount
         select_only(o, ctx)
         return {"FINISHED"}
 
@@ -1274,7 +1440,10 @@ def actor_by_name(scene, name):
 
 class OG_UL_CustomActors(bpy.types.UIList):
     def draw_item(self, ctx, layout, data, item, icon, active_data, active_propname):
-        layout.prop(item, "name", text="", emboss=False, icon=TEMPLATE_ICONS.get(item.template, "OBJECT_DATA"))
+        r = layout.row(align=True)
+        r.prop(item, "name", text="", emboss=False, icon=TEMPLATE_ICONS.get(item.template, "OBJECT_DATA"))
+        if changed(ctx.scene, item):
+            r.label(text="", icon="FILE_REFRESH")         # changed since its last export
 
 
 class OG_UL_CaAnims(bpy.types.UIList):
@@ -1327,6 +1496,14 @@ class OG_PT_CaList(_Tab, bpy.types.Panel):
         op = r.operator("og.ca_export", text="GLB Only")
         op.all, op.glb_only = False, True
         r.operator("og.ca_export", text="Export All").all = True
+        a = active(sc)
+        why = changed(sc, a) if a is not None else ""
+        if why:
+            g = l.row(); g.alert = True
+            g.label(text=f"Not exported yet: {why}", icon="FILE_REFRESH")
+            if why == "code changed" or (why == "never exported"):
+                g = l.row(); g.enabled = False; g.scale_y = 0.7
+                g.label(text="GLB Only won't write its build line / code: use Export This", icon="INFO")
 
 
 class OG_PT_CaSettings(_Tab, bpy.types.Panel):
@@ -1346,6 +1523,8 @@ class OG_PT_CaSettings(_Tab, bpy.types.Panel):
         l.prop(a, "collection")
         l.prop(a, "armature")
         l.prop(a, "origin")
+        if a.template in CODED:
+            l.prop(a, "code_place")
         r = l.row(align=True)
         r.prop(a, "bounds_auto", text="Auto bounds")
         sub_ = r.row(align=True); sub_.enabled = not a.bounds_auto
@@ -1520,10 +1699,12 @@ class OG_PT_CaDoor(_Tab, bpy.types.Panel):
         c.prop(a, "door_open_dist"); c.prop(a, "door_close_dist")
         l.prop(a, "door_timeout")
         r = l.row(align=True)
-        r.prop(a, "door_hide_open"); r.prop(a, "door_remember")
+        r.prop(a, "door_hide_open"); r.prop(a, "door_remember"); r.prop(a, "door_remove_coll", text="No collision")
         l.prop(a, "door_speed")
         c = l.column(align=True)
-        c.prop(a, "door_open_sound"); c.prop(a, "door_close_sound")
+        for p_, t_ in (("door_open_sound", "Open"), ("door_close_sound", "Close"),
+                       ("door_lock_sound", "Lock"), ("door_unlock_sound", "Unlock")):
+            sound_row(c, a, p_, t_)
         g = l.column(); g.enabled = False; g.scale_y = 0.7
         g.label(text="First animation: closed at its first frame, open at its last", icon="INFO")
         g.label(text="Placed: the Eco Door settings (one-way, auto-close, lock by a button,", icon="BLANK1")
@@ -1544,8 +1725,10 @@ class OG_PT_CaCrate(_Tab, bpy.types.Panel):
     def draw(self, ctx):
         a = active(ctx.scene)
         l = self.layout
+        c = l.column(align=True)
+        c.prop(a, "crate_type"); c.prop(a, "crate_pickup"); c.prop(a, "crate_amount")
         g = l.column(); g.enabled = False; g.scale_y = 0.7
-        g.label(text="Placed: the Crate settings (Actor Settings)", icon="INFO")
+        g.label(text="Defaults of a placed one: then its Crate settings (Actor Settings)", icon="INFO")
         g.label(text="Type = what breaks it: wood (any attack), iron (flop, uppercut ...),", icon="BLANK1")
         g.label(text="steel (yellow eco / explosions), dark eco (explodes, hurts Jak)", icon="BLANK1")
         g.label(text="Contents: the crate's pickups; it bounces when hit and not broken", icon="BLANK1")
@@ -1691,7 +1874,7 @@ class OG_PT_CaBuild(_Tab, bpy.types.Panel):
 
 
 CLASSES = (OGCustomActorAnim, OGCustomActor, OGCustomActorSettings, OG_OT_CaAdd, OG_OT_CaRemove, OG_OT_CaSyncAnims,
-           OG_OT_CaMoveAnim, OG_OT_CaTrackAdd, OG_OT_CaTrackRemove, OG_OT_CaTrackDuplicate, OG_OT_CaTrackEdit,
+           OG_OT_CaMoveAnim, OG_OT_CaPickSound, OG_OT_CaTrackAdd, OG_OT_CaTrackRemove, OG_OT_CaTrackDuplicate, OG_OT_CaTrackEdit,
            OG_OT_CaTrackPlay, OG_OT_CaTrackStart, OG_OT_CaCodeEdit, OG_OT_CaCodeReset, OG_OT_CaSphereAdd, OG_OT_CaSphereRemove, OG_OT_CaSelect, OG_OT_CaExport,
            OG_OT_CaPlace, OG_OT_CaCameraRig, OG_OT_CaCameraView, OG_OT_CaCameraFov, OG_UL_CustomActors, OG_UL_CaAnims,
            OG_PT_CaList, OG_PT_CaSettings, OG_PT_CaBasic, OG_PT_CaPlatform, OG_PT_CaNavEnemy, OG_PT_CaButton, OG_PT_CaCrate, OG_PT_CaDoor, OG_PT_CaCollision, OG_PT_CaCamera, OG_PT_CaAnims,
@@ -1708,9 +1891,13 @@ def register_props():
     bpy.types.Scene.og_custom_actors = CollectionProperty(type=OGCustomActor)
     bpy.types.Scene.og_custom_actor_index = IntProperty()
     bpy.types.Scene.og_ca_settings = PointerProperty(type=OGCustomActorSettings)
+    if _on_depsgraph not in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.append(_on_depsgraph)
 
 
 def unregister_props():
+    if _on_depsgraph in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.remove(_on_depsgraph)
     for p in ("og_ca_bone", "og_ca_solid", "og_ca_touch", "og_ca_attack"):
         if hasattr(bpy.types.Object, p):
             delattr(bpy.types.Object, p)
