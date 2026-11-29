@@ -115,6 +115,18 @@ game's own screenshot (`pc-screen-shot`, saved in `%APPDATA%/OpenGOAL/jak1/scree
 - Checked in game: a sphere on a turned bone at the posed spot; hurt -1 health; deadly kills; a punch plays
   the 'trigger anim; Breaks removes the actor.
 
+## Step 5 results (Platform) + riding (in game on v0.3.5, Blender 5.3)
+
+- **Platform** template: `(deftype <name> (plat))` with get-unlit-skel (its art group), baseplat-method-24
+  (its exported collision, riders) and no eco particles unless asked. A placed one is a child of plat for the
+  add-on (db.parent_chain via custom_actors.template_parent): Path / Sync / Options panels and lumps like the
+  Floating Platform. Checked: it follows its 2-point path with sync 4 s and carries Jak.
+- **Riding** (Basic actor): any collision set to "carries Jak" makes the actor a rider platform like the game's
+  (alloc-riders, `:trans rider-trans`, a post with pull-riders!). Two findings: the rider check first tests the
+  root prim's sphere (= the actor's bounds), so the auto bounds now include the collision and the farthest the
+  bones move in the animations (measured at export); and the bones only update after the post, so the post runs
+  `do-joint-math!` before pulling the riders. Checked: Jak rides a box on a sliding bone.
+
 ## Proposal
 
 ### Its own sidebar tab

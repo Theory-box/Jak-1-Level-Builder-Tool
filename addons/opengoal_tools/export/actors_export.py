@@ -318,6 +318,8 @@ def export_actor(scene, a, glb_only=False):
     ad = a.armature.animation_data if a.armature is not None else None
     if ad is not None and ad.use_tweak_mode:              # (the exporter wants the tracks as they are)
         ad.use_tweak_mode = False
+    if not glb_only:
+        a.anim_reach = CA.measure_anim_reach(scene, a)    # (bounds: where the bones go)
     solo = [t for t in (ad.nla_tracks if ad else ()) if t.is_solo]
     for t in solo:                                        # (Play solos one: every track exports)
         t.is_solo = False
@@ -491,7 +493,7 @@ def _f(x):
 
 def coll_prims(a):
     """The exported collision prims (custom_actors.coll_data, written by the export)."""
-    if a.template != "basic":
+    if a.template not in ("basic", "platform"):
         return []
     try:
         return list(json.loads(a.coll_data).get("prims") or [])
@@ -514,12 +516,85 @@ def _prim_core(p):
             "touch" if hit else "indestructible")
 
 
-def actor_gc(scene, a):
-    """The Basic actor's GOAL (deftype <name>, def-actor, states, init) for a level's -obs.gc."""
+def _collide_lines(prims, b, ride):
+    """The collide-shape (a prim group of the exported prims) set as `this`'s root."""
+    kinds, acts = set(), set()
+    for p in prims:
+        k, ac, _o = _prim_core(p)
+        kinds.add(k)
+        acts.update(ac)
+    out = ["  (let ((cshape (new 'process 'collide-shape-moving this (collide-list-enum hit-by-player))))",
+           "    (set! (-> cshape dynam) (copy *standard-dynamics* 'process))",
+           "    (set! (-> cshape reaction) default-collision-reaction)",
+           "    (set! (-> cshape no-reaction) (the (function collide-shape-moving collide-shape-intersect vector vector none) nothing))"]
+    if ride:
+        out += ["    (alloc-riders cshape 1)"]
+    out += [f"    (let ((group (new 'process 'collide-shape-prim-group cshape (the uint {len(prims)}) 0)))",
+            f"      (set! (-> group prim-core collide-as) (collide-kind {' '.join(sorted(kinds))}))",
+            "      (set! (-> group collide-with) (collide-kind target))",
+            f"      (set! (-> group prim-core action) (collide-action {' '.join(sorted(acts))}))",
+            "      (set! (-> group transform-index) 0)",
+            f"      (set-vector! (-> group local-sphere) 0.0 0.0 0.0 (meters {_f(b)}))",
+            "      (set-root-prim! cshape group)"]
+    for p in prims:
+        k, ac, off = _prim_core(p)
+        pid = _bits(p)
+        if p["kind"] == "mesh":
+            out += [f"      (let ((prim (new 'process 'collide-shape-prim-mesh cshape (the uint {p['mesh']}) (the uint {pid}))))"]
+            sphere = f"0.0 0.0 0.0 (meters {_f(b)})"
+        else:
+            x, y, z, r = p["sphere"]
+            out += [f"      (let ((prim (new 'process 'collide-shape-prim-sphere cshape (the uint {pid}))))"]
+            sphere = f"(meters {_f(x)}) (meters {_f(y)}) (meters {_f(z)}) (meters {_f(r)})"
+        out += [f"        (set! (-> prim prim-core collide-as) (collide-kind {k}))",
+                "        (set! (-> prim collide-with) (collide-kind target))",
+                f"        (set! (-> prim prim-core action) (collide-action {' '.join(ac)}))",
+                f"        (set! (-> prim prim-core offense) (collide-offense {off}))",
+                f"        (set! (-> prim transform-index) {p['joint']})",
+                f"        (set-vector! (-> prim local-sphere) {sphere})",
+                "        (append-prim group prim))"]
+    out[-1] += ")"
+    out += ["    (set! (-> cshape nav-radius) (* 0.75 (-> cshape root-prim local-sphere w)))",
+            "    (backup-collide-with-as cshape)",
+            "    (set! (-> this root) cshape))"]
+    return out
+
+
+def _art(a):
     from .. import custom_actors as CA
     n = CA.clean(a.name)
     anims = [anim_name(x.track) for x in a.anims if x.include and x.track] if a.armature else []
-    art = [f"{x}-ja" for x in anims] or ["idle-ja"]
+    return n, anims, [f"{x}-ja" for x in anims] or ["idle-ja"]
+
+
+def platform_gc(scene, a):
+    """The Platform template: a child of the game's plat (path, sync, bounce, riders) with this art
+    group and its exported collision."""
+    from .. import custom_actors as CA
+    n, _anims, art = _art(a)
+    # plat's riders: solid collision carries Jak (rider-plat-sticky), as on the game's platforms
+    prims = [dict(p, touch="NONE", attack="NONE", solid="RIDE" if p["solid"] == "SOLID" else p["solid"])
+             for p in coll_prims(a)]
+    b = CA.bounds(a)
+    out = ["", f";; ---- custom actor {n} (OpenGOAL Actors tab: Platform) ----",
+           f"(deftype {n} (plat)", "  ())",
+           f"(def-actor {n} :bounds (0 0 0 {_f(b)}) :art ({' '.join(art)}))",
+           f"(defmethod get-unlit-skel (({'this'} {n}))", f"  *{n}-sg*)"]
+    if not a.plat_particles:
+        out += [f"(defmethod baseplat-method-25 ((this {n}))", "  (the-as sparticle-launch-group 0))"]
+    out += [f"(defmethod baseplat-method-24 ((this {n}))"]
+    out += _collide_lines(prims, b, ride=True)
+    out += ["  0", "  (none))"]
+    return out
+
+
+def actor_gc(scene, a):
+    """The custom actor's GOAL for a level's -obs.gc: Basic actor (deftype <name>, def-actor, states,
+    init) or Platform (platform_gc)."""
+    from .. import custom_actors as CA
+    if a.template == "platform":
+        return platform_gc(scene, a)
+    n, anims, art = _art(a)
     idle = f"{n}-{art[0]}"
     trig = None
     if a.armature and a.trigger_anim not in ("", "NONE"):
@@ -535,22 +610,33 @@ def actor_gc(scene, a):
     att_trig = bool(bits & 8) and trig
     breaks = bool(bits & 16)
     overlap = bool(bits & 7)                   # touch reactions: the actor looks for Jak itself
+    ride = any(p["solid"] == "RIDE" for p in prims)    # carries Jak: riders pulled along (like plat)
     b = CA.bounds(a)
-    post = (f"{n}-post" if overlap else "transform-post") if prims else "ja-post"
+    post = f"{n}-post" if prims else "ja-post"
     states = [f"{n}-idle"] + ([f"{n}-play"] if trig else []) + ([f"{n}-die"] if breaks else [])
     out = ["", f";; ---- custom actor {n} (OpenGOAL Actors tab: Basic actor) ----",
            f"(deftype {n} (process-drawable)",
            f"  ({'(root collide-shape-moving :override)' if prims else ''})",
            f"  (:states {' '.join(states)}))",
            f"(def-actor {n} :bounds (0 0 0 {_f(b)}) :art ({' '.join(art)}))"]
-    if overlap:
+    if prims:
+        # rider-post / pusher-post: the moved collision carries its riders and pushes Jak away
         out += [f"(defbehavior {n}-post {n} ()",
-                "  (transform-post)",
-                "  (let ((o (new 'stack-no-clear 'overlaps-others-params)))",
-                "    (set! (-> o options) (the uint 1))",
-                "    (set! (-> o tlist) *touching-list*)",
-                "    (find-overlapping-shapes (-> self root) o))",
-                "  (none))"]
+                "  (ja-post)"]
+        if ride:
+            # this frame's bones now (else they only update after the post): the riders follow them
+            out += ["  (do-joint-math! self)"]
+        out += ["  (let ((cs (-> self root)))",
+                "    (update-transforms! cs)"]
+        if ride:
+            out += ["    (pull-riders! cs)"]
+        out += ["    (do-push-aways! cs))"]
+        if overlap:
+            out += ["  (let ((o (new 'stack-no-clear 'overlaps-others-params)))",
+                    "    (set! (-> o options) (the uint 1))",
+                    "    (set! (-> o tlist) *touching-list*)",
+                    "    (find-overlapping-shapes (-> self root) o))"]
+        out += ["  (none))"]
     event = bool(trig or touch_hurt or touch_trig or att_trig or breaks)
     if event:
         play = f"(if (not (= (-> self state) {n}-play)) (go {n}-play))"
@@ -582,25 +668,20 @@ def actor_gc(scene, a):
                 out += [f"         (if (prims-touching? e {me} (the uint 8)) {play})"]
             out[-1] += ")))"
         out[-1] += "))"
-    out += [f"(defstate {n}-idle ({n})"]
-    if event:
-        out += [f"  :event {n}-event"]
-    out += ["  :code",
-            "    (behavior ()",
-            "      (loop",
-            f"        (ja-no-eval :group! {idle} :num! (seek!) :frame-num 0.0)",
-            "        (until (ja-done? 0) (suspend) (ja :num! (seek!)))))",
-            f"  :post {post})"]
-    if trig:
-        out += [f"(defstate {n}-play ({n})"]
+    for st, code in ((f"{n}-idle", ["      (loop",
+                                     f"        (ja-no-eval :group! {idle} :num! (seek!) :frame-num 0.0)",
+                                     "        (until (ja-done? 0) (suspend) (ja :num! (seek!)))))"]),
+                     (f"{n}-play", [f"      (ja-no-eval :group! {trig} :num! (seek!) :frame-num 0.0)",
+                                     "      (until (ja-done? 0) (suspend) (ja :num! (seek!)))",
+                                     f"      (go {n}-idle))"]) if trig else (None, None)):
+        if st is None:
+            continue
+        out += [f"(defstate {st} ({n})"]
         if event:
             out += [f"  :event {n}-event"]
-        out += ["  :code",
-                "    (behavior ()",
-                f"      (ja-no-eval :group! {trig} :num! (seek!) :frame-num 0.0)",
-                "      (until (ja-done? 0) (suspend) (ja :num! (seek!)))",
-                f"      (go {n}-idle))",
-                f"  :post {post})"]
+        if ride:
+            out += ["  :trans rider-trans"]
+        out += ["  :code", "    (behavior ()"] + code + [f"  :post {post})"]
     if breaks:
         out += [f"(defstate {n}-die ({n})",
                 "  :code",
@@ -612,43 +693,9 @@ def actor_gc(scene, a):
     if not prims:
         out += ["  (set! (-> this root) (new 'process 'trsqv))"]
     else:
-        kinds, acts = set(), set()
-        for p in prims:
-            k, ac, _o = _prim_core(p)
-            kinds.add(k)
-            acts.update(ac)
-        out += ["  (let ((cshape (new 'process 'collide-shape-moving this (collide-list-enum hit-by-player))))",
-                "    (set! (-> cshape dynam) (copy *standard-dynamics* 'process))",
-                "    (set! (-> cshape reaction) default-collision-reaction)",
-                "    (set! (-> cshape no-reaction) (the (function collide-shape-moving collide-shape-intersect vector vector none) nothing))",
-                f"    (let ((group (new 'process 'collide-shape-prim-group cshape (the uint {len(prims)}) 0)))",
-                f"      (set! (-> group prim-core collide-as) (collide-kind {' '.join(sorted(kinds))}))",
-                "      (set! (-> group collide-with) (collide-kind target))",
-                f"      (set! (-> group prim-core action) (collide-action {' '.join(sorted(acts))}))",
-                "      (set! (-> group transform-index) 0)",
-                f"      (set-vector! (-> group local-sphere) 0.0 0.0 0.0 (meters {_f(b)}))",
-                "      (set-root-prim! cshape group)"]
-        for p in prims:
-            k, ac, off = _prim_core(p)
-            pid = _bits(p)
-            if p["kind"] == "mesh":
-                out += [f"      (let ((prim (new 'process 'collide-shape-prim-mesh cshape (the uint {p['mesh']}) (the uint {pid}))))"]
-                sphere = f"0.0 0.0 0.0 (meters {_f(b)})"
-            else:
-                x, y, z, r = p["sphere"]
-                out += [f"      (let ((prim (new 'process 'collide-shape-prim-sphere cshape (the uint {pid}))))"]
-                sphere = f"(meters {_f(x)}) (meters {_f(y)}) (meters {_f(z)}) (meters {_f(r)})"
-            out += [f"        (set! (-> prim prim-core collide-as) (collide-kind {k}))",
-                    "        (set! (-> prim collide-with) (collide-kind target))",
-                    f"        (set! (-> prim prim-core action) (collide-action {' '.join(ac)}))",
-                    f"        (set! (-> prim prim-core offense) (collide-offense {off}))",
-                    f"        (set! (-> prim transform-index) {p['joint']})",
-                    f"        (set-vector! (-> prim local-sphere) {sphere})",
-                    "        (append-prim group prim))"]
-        out[-1] += ")"
-        out += ["    (set! (-> cshape nav-radius) (* 0.75 (-> cshape root-prim local-sphere w)))",
-                "    (backup-collide-with-as cshape)",
-                "    (set! (-> this root) cshape))"]
+        if ride:
+            out += ["  (logior! (-> this mask) (process-mask platform))"]
+        out += _collide_lines(prims, b, ride)
     out += ["  (process-drawable-from-entity! this arg0)",
             f"  (initialize-skeleton this *{n}-sg* '())"]
     if prims:
@@ -658,12 +705,12 @@ def actor_gc(scene, a):
 
 
 def level_code(scene, objs):
-    """GOAL of the Basic actors the level places (for its -obs.gc)."""
+    """GOAL of the Basic actors / Platforms the level places (for its -obs.gc)."""
     from .. import custom_actors as CA
     out = []
     for n in level_models(scene, objs):
         a = CA.actor_by_name(scene, n)
-        if a is not None and a.template == "basic":
+        if a is not None and a.template in ("basic", "platform"):
             if a.code_text is not None:                   # its own code (Edit Code)
                 out += ["", f";; ---- custom actor {n}: its own code (text '{a.code_text.name}') ----"]
                 out += a.code_text.as_string().splitlines()

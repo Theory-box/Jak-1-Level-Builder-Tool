@@ -26,8 +26,12 @@ TEMPLATES = [("art_group", "Art group", "Only the art group (model, skeleton, an
                                         "it plays its first animation"),
              ("basic", "Basic actor", "An actor with code: plays its idle animation, an animation when triggered, "
                                       "collision from the Collision meshes and spheres"),
+             ("platform", "Platform", "A floating platform (a child of the game's plat): your model and "
+                                      "collision; placed, it gets the Path / Sync settings like the Floating "
+                                      "Platform, Jak rides it, it bobs when landed on"),
              ("camera", "Camera animation", "A camera art group: a bone named 'camera' (its animations are the "
                                             "shots). Played by a Camera animation actor or an actor's camera choice")]
+TEMPLATE_PARENT = {"platform": "plat"}         # the game type a template's placed actors are a child of
 CAM_BONE = "camera"
 FOV_K = 14.941477 / 20.3          # the game's FOV from the camera joint's x scale: 2 atan(FOV_K / sx)
 ORIGINS = [("MODEL", "Model's position", "The model mesh's origin (the first mesh of the Model collection)"),
@@ -54,6 +58,20 @@ BONE_FIX = [("AUTO", "Auto", "On, except on OpenGOAL releases older than 0.3.6 (
 
 def clean(s):
     return re.sub(r"[^a-z0-9-]+", "-", s.strip().lower()).strip("-")
+
+
+def template_parent(etype):
+    """The game type a placed custom actor inherits its settings from (db.parent_chain), or None."""
+    sc = getattr(bpy.context, "scene", None)
+    for a in getattr(sc, "og_custom_actors", ()):
+        if clean(a.name) == etype:
+            return TEMPLATE_PARENT.get(a.template)
+    return None
+
+
+def _db_changed(self, ctx):
+    from . import db
+    db.invalidate()                       # the placed actors' settings follow the template
 
 
 def _armature_poll(self, ob):
@@ -90,8 +108,9 @@ _ANIM_ITEMS: list = []
 
 
 class OGCustomActor(bpy.types.PropertyGroup):
-    name: StringProperty(name="Name", default="", description="The art group is <name>-ag; placed actors are etype <name>")
-    template: EnumProperty(name="Template", items=TEMPLATES, default="art_group")
+    name: StringProperty(name="Name", default="", update=_db_changed,
+                         description="The art group is <name>-ag; placed actors are etype <name>")
+    template: EnumProperty(name="Template", items=TEMPLATES, default="art_group", update=_db_changed)
     collection: PointerProperty(type=bpy.types.Collection, name="Collection")
     armature: PointerProperty(type=bpy.types.Object, name="Armature", poll=_armature_poll,
                               description="The skeleton (none: one fixed joint)")
@@ -103,6 +122,10 @@ class OGCustomActor(bpy.types.PropertyGroup):
     bounds: FloatProperty(name="Bounds (m)", default=5.0, min=0.1, unit="LENGTH",
                           description="Radius of the sphere around the actor: too small and it disappears early")
     # Basic actor
+    anim_reach: FloatProperty(default=0.0, options={"HIDDEN"},
+                              description="Written by the export: how far its bones move in its animations")
+    plat_particles: BoolProperty(name="Eco particles", default=False,
+                                 description="The Floating Platform's blue eco particles under it")
     coll_meshes: BoolProperty(name="Collision meshes", default=False,
                               description="The meshes of its Collision collection are collision (255 vertices each "
                                           "at most; invisible in game)")
@@ -169,11 +192,11 @@ def sphere_radius(o):
 
 def used_meshes(a):
     """Collision meshes that become collision (Basic actor, Collision meshes on)."""
-    return collision_objects(a) if a.template == "basic" and a.coll_meshes else []
+    return collision_objects(a) if a.template in ("basic", "platform") and a.coll_meshes else []
 
 
 def used_spheres(a):
-    return collision_spheres(a) if a.template == "basic" else []
+    return collision_spheres(a) if a.template in ("basic", "platform") else []
 
 
 def collision_signature(a):
@@ -217,7 +240,8 @@ def _set_bone(self, value):
             if c is not None and self.name in c.all_objects and a.armature is not None:
                 arm = a.armature
     from mathutils import Matrix
-    mw = self.matrix_world.copy()
+    # (unparented: its own transform, up to date even before the scene updates)
+    mw = self.matrix_basis.copy() if self.parent is None else self.matrix_world.copy()
     if value and arm is not None and value in arm.data.bones:
         # where it is now, under the bone as it is now (posed or not), like Blender's Ctrl+P > Bone
         pb = arm.pose.bones[value]
@@ -330,19 +354,55 @@ def origin_point(a):
 
 
 def auto_bounds(a):
-    """Radius (m) of a sphere at the actor's origin holding every model vertex."""
+    """Radius (m) of a sphere at the actor's origin holding every model vertex and its collision, plus
+    the farthest its bones move in its animations (measured by the export: anim_reach). The game
+    culls the model and looks for riders with it."""
     from mathutils import Vector
     p = origin_point(a)
     r = 0.0
-    for o in model_objects(a):
+    for o in model_objects(a) + used_meshes(a):
         if o.type == "MESH":
+            w = rest_world(o)
             for c in o.bound_box:
-                r = max(r, (o.matrix_world @ Vector(c) - p).length)
-    return round(r * 1.1 + 0.5, 1)
+                r = max(r, (w @ Vector(c) - p).length)
+    for o in used_spheres(a):
+        r = max(r, (rest_world(o).translation - p).length + sphere_radius(o))
+    return round((r + a.anim_reach) * 1.1 + 0.5, 1)
 
 
 def bounds(a):
     return auto_bounds(a) if a.bounds_auto else a.bounds
+
+
+def measure_anim_reach(scene, a, step=3):
+    """How far (m) any bone gets from its rest place in the exported animations (each track played
+    alone, every few frames). Leaves the frame and the tracks' solo as they were."""
+    arm = a.armature
+    ad = arm.animation_data if arm is not None else None
+    tr = [track_of(a, x) for x in a.anims if x.include]
+    tr = [t for t in tr if t is not None]
+    if not tr:
+        return 0.0
+    mw = arm.matrix_world
+    rest = {pb.name: (mw @ pb.bone.head_local, mw @ pb.bone.tail_local) for pb in arm.pose.bones}
+    solo = {t.name: t.is_solo for t in ad.nla_tracks}
+    frame = scene.frame_current
+    reach = 0.0
+    try:
+        for t in tr:
+            t.is_solo = True
+            f0, f1 = track_range(t)
+            for f in list(range(int(f0), int(f1) + 1, step)) + [int(f1)]:
+                scene.frame_set(f)
+                for pb in arm.pose.bones:
+                    h, tl = rest[pb.name]
+                    reach = max(reach, (mw @ pb.head - h).length, (mw @ pb.tail - tl).length)
+            t.is_solo = False
+    finally:
+        for t in ad.nla_tracks:
+            t.is_solo = solo.get(t.name, False)
+        scene.frame_set(frame)
+    return round(reach, 3)
 
 
 # ── checks ─────────────────────────────────────────────────────────────────
@@ -414,13 +474,18 @@ def checks(scene, a):
             out.append(("no animation (NLA track): it gets a still idle", False))
     if meshes and not any(o.data.color_attributes for o in meshes) and not _has_textures(meshes):
         out.append(("no colour attribute or texture: material colours are ignored (white)", False))
-    if a.template == "basic" and a.coll_meshes and not collision_objects(a):
+    if a.template == "platform" and not (used_meshes(a) or used_spheres(a)):
+        out.append(("a platform needs collision (Collision panel: meshes or spheres)", True))
+    if a.template == "platform" and any(o.og_ca_touch != "NONE" or o.og_ca_attack != "NONE"
+                                        for o in used_meshes(a) + used_spheres(a)):
+        out.append(("touch / attack reactions only work on a Basic actor", False))
+    if a.template in ("basic", "platform") and a.coll_meshes and not collision_objects(a):
         out.append(("Collision meshes: its Collision collection has no mesh", True))
     for o in used_meshes(a) + used_spheres(a):
         b = collision_bone(o)
         if b and (arm is None or b not in arm.data.bones):
             out.append((f"collision '{o.name}' follows bone '{b}', which the armature doesn't have", True))
-    if a.template == "basic":
+    if a.template in ("basic", "platform"):
         prims = used_meshes(a) + used_spheres(a)
         if any("TRIGGER" in (o.og_ca_touch, o.og_ca_attack) for o in prims) and a.trigger_anim in ("", "NONE"):
             out.append(("a collision plays the 'trigger animation, but none is picked (Basic Actor)", False))
@@ -729,7 +794,7 @@ class OG_OT_CaCodeEdit(bpy.types.Operator):
 
     def execute(self, ctx):
         a = active(ctx.scene)
-        if a is None or a.template != "basic":
+        if a is None or a.template not in ("basic", "platform"):
             return {"CANCELLED"}
         if a.code_text is None:
             from .export.actors_export import actor_gc
@@ -1075,7 +1140,9 @@ class OG_PT_CaSettings(_Tab, bpy.types.Panel):
         sub_.prop(a, "bounds", text="Bounds")
         if a.bounds_auto:
             g = l.row(); g.enabled = False; g.scale_y = 0.7
-            g.label(text=f"Bounds: {auto_bounds(a)} m (from the model)", icon="INFO")
+            g.label(text=f"Bounds: {auto_bounds(a)} m (model, collision"
+                         + (f", animations +{a.anim_reach:.1f} m)" if a.anim_reach else "; animations: at export)"),
+                    icon="INFO")
         l.operator("og.ca_place", icon="EMPTY_ARROWS")
         for text, red in checks(ctx.scene, a):
             r = l.row()
@@ -1104,17 +1171,7 @@ class OG_PT_CaBasic(_Tab, bpy.types.Panel):
         g = l.column(); g.enabled = False; g.scale_y = 0.7
         g.label(text="Loops its idle (the first exported animation)", icon="INFO")
         g.label(text="'trigger (a button's notify list ...) plays the 'trigger animation", icon="BLANK1")
-        box = l.box()
-        if a.code_text is None:
-            box.label(text="Code: generated at each level build", icon="FILE_SCRIPT")
-            box.operator("og.ca_code_edit", text="Edit Code (make it my own)", icon="GREASEPENCIL")
-        else:
-            box.label(text=f"Code: your text '{a.code_text.name}'", icon="TEXT")
-            r = box.row(align=True)
-            r.operator("og.ca_code_edit", text="Open", icon="GREASEPENCIL")
-            r.operator("og.ca_code_reset", icon="FILE_REFRESH")
-            g = box.column(); g.enabled = False; g.scale_y = 0.7
-            g.label(text="Settings above no longer change its code", icon="INFO")
+        _code_box(l, a)
 
 
 def _prim_box(l, a, o, sphere):
@@ -1133,8 +1190,9 @@ def _prim_box(l, a, o, sphere):
         r.label(text="the actor")
     c = box.column(align=True)
     c.prop(o, "og_ca_solid", text="Acts as")
-    c.prop(o, "og_ca_touch", text="Touched")
-    c.prop(o, "og_ca_attack", text="Attacked")
+    if a.template == "basic":
+        c.prop(o, "og_ca_touch", text="Touched")
+        c.prop(o, "og_ca_attack", text="Attacked")
 
 
 class OG_PT_CaCollision(_Tab, bpy.types.Panel):
@@ -1146,7 +1204,7 @@ class OG_PT_CaCollision(_Tab, bpy.types.Panel):
     @classmethod
     def poll(cls, ctx):
         a = active(ctx.scene)
-        return a is not None and a.template == "basic"
+        return a is not None and a.template in ("basic", "platform")
 
     def draw(self, ctx):
         a = active(ctx.scene)
@@ -1166,8 +1224,44 @@ class OG_PT_CaCollision(_Tab, bpy.types.Panel):
             _prim_box(l, a, o, True)
         g = l.column(); g.enabled = False; g.scale_y = 0.7
         g.label(text="Follows: empty = the whole actor; or parent it to a bone", icon="INFO")
+        g.label(text="Carries Jak: he moves with it as it moves / animates", icon="BLANK1")
         g.label(text="Collision meshes are invisible in game; the model's meshes have none", icon="BLANK1")
         g.label(text="Spheres: move / scale the empties (radius = display size x scale)", icon="BLANK1")
+
+
+def _code_box(l, a):
+    box = l.box()
+    if a.code_text is None:
+        box.label(text="Code: generated at each level build", icon="FILE_SCRIPT")
+        box.operator("og.ca_code_edit", text="Edit Code (make it my own)", icon="GREASEPENCIL")
+    else:
+        box.label(text=f"Code: your text '{a.code_text.name}'", icon="TEXT")
+        r = box.row(align=True)
+        r.operator("og.ca_code_edit", text="Open", icon="GREASEPENCIL")
+        r.operator("og.ca_code_reset", icon="FILE_REFRESH")
+        g = box.column(); g.enabled = False; g.scale_y = 0.7
+        g.label(text="Settings above no longer change its code", icon="INFO")
+
+
+class OG_PT_CaPlatform(_Tab, bpy.types.Panel):
+    bl_label = "Platform"
+    bl_idname = "OG_PT_ca_platform"
+    bl_order = 2
+
+    @classmethod
+    def poll(cls, ctx):
+        a = active(ctx.scene)
+        return a is not None and a.template == "platform"
+
+    def draw(self, ctx):
+        a = active(ctx.scene)
+        l = self.layout
+        l.prop(a, "plat_particles")
+        g = l.column(); g.enabled = False; g.scale_y = 0.7
+        g.label(text="Placed: Path / Sync / Options like the Floating Platform", icon="INFO")
+        g.label(text="No path: it stays put; Jak rides all its collision", icon="BLANK1")
+        g.label(text="Plays its first animation while moving on its path", icon="BLANK1")
+        _code_box(l, a)
 
 
 class OG_PT_CaCamera(_Tab, bpy.types.Panel):
@@ -1261,7 +1355,7 @@ CLASSES = (OGCustomActorAnim, OGCustomActor, OGCustomActorSettings, OG_OT_CaAdd,
            OG_OT_CaMoveAnim, OG_OT_CaTrackAdd, OG_OT_CaTrackRemove, OG_OT_CaTrackDuplicate, OG_OT_CaTrackEdit,
            OG_OT_CaTrackPlay, OG_OT_CaTrackStart, OG_OT_CaCodeEdit, OG_OT_CaCodeReset, OG_OT_CaSphereAdd, OG_OT_CaSphereRemove, OG_OT_CaSelect, OG_OT_CaExport,
            OG_OT_CaPlace, OG_OT_CaCameraRig, OG_OT_CaCameraView, OG_OT_CaCameraFov, OG_UL_CustomActors, OG_UL_CaAnims,
-           OG_PT_CaList, OG_PT_CaSettings, OG_PT_CaBasic, OG_PT_CaCollision, OG_PT_CaCamera, OG_PT_CaAnims,
+           OG_PT_CaList, OG_PT_CaSettings, OG_PT_CaBasic, OG_PT_CaPlatform, OG_PT_CaCollision, OG_PT_CaCamera, OG_PT_CaAnims,
            OG_PT_CaBuild)
 
 

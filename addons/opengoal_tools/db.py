@@ -263,6 +263,9 @@ def _parent_chain(etype: str) -> list[dict]:
         current = actor.get("parent")
     else:                                   # a custom type: the custom-actor parent
         current = "custom-actor" if etype and find_parent(etype) is None else None
+        if current:                         # an OpenGOAL Actors tab template's game parent (plat ...)
+            from .custom_actors import template_parent
+            current = template_parent(etype) or current
     seen: set[str] = set()
     while current and current not in seen:
         seen.add(current)
