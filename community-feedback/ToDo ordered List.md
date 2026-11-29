@@ -31,11 +31,64 @@ When a new actor is created it'd create a new main collection for all custom act
 
 ---
 
-## Creating custom Particles tool (extra addon?)
+## Creating custom Particles tool
 (this section is under construction)
-It's a lot easier to just have people creating their own particle files and edit them in terms of buidling the addon but ideally. 
-It would be very useful to have a particle editor and preview directly in blender where you can create, edit and see how each particle group work as that would be a lot quicker than editing particle files and then seeing the affect in game.
-This would, however, be a huge undertaking and isn't priority at the moment.
+While the game already has a lot of particles to choose from, making your own allows for a lot more diversity, however, making you your own means writting particle code that's very unintuitive. The goal would be to make a particle builder directly within blender which is more intuitive and allow you to visualise how each particle would look like before even starting the game.
+### Research
+Once again, I'll write what I know about particles and you can do your own research as well. The rest of this will be based from my own understanding so it might need some editing if I've miss understood something.
+
+When creating a particle, the main thing is the particle group made with `defpartgroup` and it's name, it has a unique `id` in the whole game. Also has `bounds` which is a static sphere generated for the size of the particle effect (I think for rendering but not 100% sure).
+
+It can also have a few other general settings for the whole particle group such as: `flags`, `duration`, `linger-duration`
+
+And most importantly `parts`, this is where the group will spawn its particles. Each part has an id, `sp-item` which point to a specific particle. One group can spawn multiple versions of the same particle. Each have a bunch of its own settings and flags to determine how it'll spawn, if it'll be on a period, how fat away from it fades, etc.
+
+Each particle itself is defined with `defpart` plus a number for its ID (same number used in the parts when called from the partgroup).
+The rest of the part is its `init-specs` which determine all of the parameter for that particle. Not all parameters need to be set.
+Here's a list of some of those parameter (I might have missed some)
+- `texture`: if the particle is visible as a texture, it'll be set here
+- `birth-func`: function it uses as it spawns
+- `num`: The number of particles it'll spawn per frames
+- `x`, `y`, `z`: For the position the particle will spawn
+- `rot-x`, `rot-y`, `rot-z`: Initial rotation
+- `scale-x`, `scale-y`, `scale-z`: Change in scale of the particles over time
+- `r`, `g`, `b`: The color of the particle
+- `a`: The transparency of the particle 
+- `omega`: To move the center of rotaton of the particle (not sure)
+- `vel-x`, `vel-y`, `vel-z`: Velocity of the particle to move it
+- `rotvel-x`, `rotvel-y`, `rotvel-z`: Velocity of the rotation
+- `accel-x`, `accel-y`, `accel-z`: Change in the acceleration over time
+- `fade-r`, `fade-g`, `fade-b`: Change in color over time
+- `fade-a`: Change in the opacity over time
+- `friction`: Slow down of particles over time
+- `timer`: How long the particle stays alive
+- `flags`: Flags to change the particle's behaviour
+- `func`: Function the particle run through on every frame
+- `next-time`: Time before it switchs a particle's specs to another one
+- `next-launcher`: Which particle's specs get used after `next-time`. When a particle goes to its next-launcher, its specs are changed from the ones that are in that new part. But only the ones that are written down so it keeps all other the same. A same particle can go through many different parts with next-launcher to keep changing it over time
+
+All of these specs need to be written down in one specific order (not exactly the one written here)
+
+Anything that has a numerical value can be set a single value, so it's always the same. 
+Or can be set randomly with two values 1st being the starting value and then 2nd one the range. For example (meters -0.4) (meters 0.8) would means they can start at -0.4 then go 0.8 higher than that, which means up to 0.4.
+There can even be 3 values to set the step size the random values can pick from. 
+For example (meters -0.3) (meters 0.6) (meters 0.1) will only spit these values: -0.3, -0.1. 0.1, 0.3. (might be miss remembering and it's the 2nd value and not the 3rd that determine the step)
+
+Some notable things with those, for example, for the heat wave effects some particles have, those are done by not setting any texture in the specs and setting the rgb values to much higher values than when setting them up for colors
+### Particles database or parser of -part files
+Before making the actual implementation of the particle builder. We should build a database of the existing particles. This could be done in a different file than the main database as it would increase its size by a lot otherwise. It'd use the existing particle group we've already taken out.
+
+The goal is to be able to directly use any of those existing particles as a template for the tool so it would fit all of the fields directly and then makes it easier to edit them out instead of creating only from scratch.
+
+A second use for this, would be to able to set it so your level doesn't need to include all of the -part files in case you just use one particle group from many files. Then it'd be able to just create your own -part files for your level which would include every particles used in the level and not having to include multiple other level part files. 
+This would need to be able to automatically assign part and partgroup ids.
+
+If possible, instead of creating a database for this, we could maybe include parser for the -part files directly in the addon so it's able to read them directly for those two features above. Then we'd only need to point toward each of those part files in the database instead of writting them all down.
+### Implementation
+#### Menu
+#### Particle Group
+#### Particle
+#### Commands and flags
 
 ---
 
