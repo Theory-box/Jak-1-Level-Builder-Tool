@@ -36,12 +36,15 @@ TEMPLATES = [("art_group", "Art group", "Only the art group (model, skeleton, an
                                   "settings (timeout, notify actor, chain)"),
              ("crate", "Crate", "A crate (a child of the game's crate): your model and collision; placed, the "
                                 "Crate settings (type = what breaks it: wood / iron / steel / dark eco, contents)"),
+             ("door", "Door", "A door (a child of the game's eco-door): opens with blue eco / when Jak comes close / "
+                              "on 'trigger, closes by itself or after a time; placed, the Eco Door settings (one-way, "
+                              "auto-close, lock by a button)"),
              ("camera", "Camera animation", "A camera art group: a bone named 'camera' (its animations are the "
                                             "shots). Played by a Camera animation actor or an actor's camera choice")]
-TEMPLATE_PARENT = {"platform": "plat", "nav_enemy": "nav-enemy", "button": "basebutton", "crate": "crate"}   # the game type placed actors are a child of
+TEMPLATE_PARENT = {"platform": "plat", "nav_enemy": "nav-enemy", "button": "basebutton", "crate": "crate", "door": "eco-door"}   # the game type placed actors are a child of
 # the list's / spawn list's icon per template: the Spawn Objects category icons (spawn_items.CATEGORY_ICONS)
 TEMPLATE_ICONS = {"art_group": "BRUSH_DATA", "basic": "PACKAGE", "platform": "MESH_PLANE",
-                  "nav_enemy": "MOD_ARMATURE", "camera": "CAMERA_DATA", "button": "EVENT_RETURN", "crate": "OUTLINER_OB_LIGHT"}
+                  "nav_enemy": "MOD_ARMATURE", "camera": "CAMERA_DATA", "button": "EVENT_RETURN", "crate": "OUTLINER_OB_LIGHT", "door": "EVENT_RETURN"}
 # nav enemy animation roles: (role, nav-enemy-info field, needed: True / "jump" (Can jump) / False, fallback role)
 NAV_ROLES = [("idle", "idle-anim", True, None), ("walk", "walk-anim", True, "idle"),
              ("notice", "notice-anim", True, "idle"), ("run", "run-anim", True, "walk"),
@@ -180,6 +183,22 @@ class OGCustomActor(bpy.types.PropertyGroup):
     button_press: StringProperty(name="Press", default="",
                                  description="The press animation: up at its first frame, down at its last (empty: "
                                              "the first exported animation)")
+    # Door
+    door_blue_eco: BoolProperty(name="Blue eco", default=True, description="Opens when Jak comes close with blue eco")
+    door_proximity: BoolProperty(name="Proximity", default=False, description="Opens when Jak comes close")
+    door_trigger: EnumProperty(name="On 'trigger", items=DOOR_TRIGGER, default="OPEN")
+    door_timeout: FloatProperty(name="Close after (s)", default=0.0, min=0.0,
+                                description="Closes this long after opening (0: it doesn't)")
+    door_hide_open: BoolProperty(name="Hide when open", default=True,
+                                 description="Hidden once fully open (the game's doors); off: stays drawn open")
+    door_remember: BoolProperty(name="Remember open", default=True,
+                                description="Once opened, it opens again when Jak comes close (saved with the game)")
+    door_open_dist: FloatProperty(name="Open distance (m)", default=8.0, min=0.5)
+    door_close_dist: FloatProperty(name="Close distance (m)", default=12.0, min=0.5,
+                                   description="Auto-close (placed setting): closes once Jak is this far")
+    door_speed: FloatProperty(name="Speed", default=1.0, min=0.05, description="Speed the open animation plays at")
+    door_open_sound: StringProperty(name="Open sound", default="", description="A game sound name (empty: none)")
+    door_close_sound: StringProperty(name="Close sound", default="", description="A game sound name (empty: none)")
     button_touch: BoolProperty(name="Touch", default=False, description="Jak walking onto it presses it")
     button_flop: BoolProperty(name="Flop", default=True, description="Jak's ground pound presses it (the game's buttons)")
     button_flut: BoolProperty(name="Flut Flut", default=False, description="Jak on the Flut Flut walking onto it presses it")
@@ -266,7 +285,9 @@ def used_meshes(a):
     return collision_objects(a) if a.template in COLLIDING and a.coll_meshes else []
 
 
-COLLIDING = ("basic", "platform", "nav_enemy", "button", "crate")
+COLLIDING = ("basic", "platform", "nav_enemy", "button", "crate", "door")
+DOOR_TRIGGER = [("OPEN", "Opens it", "'trigger opens the door, 'untrigger closes it (like the iris doors)"),
+                ("LOCK", "Toggles the lock", "'trigger locks / unlocks it (the game's eco-door)")]
 
 
 def used_spheres(a):
@@ -628,6 +649,13 @@ def checks(scene, a):
             out.append(("touch / attack reactions only work on a Basic actor", False))
         if not (a.button_touch or a.button_flop or a.button_flut):
             out.append(("no way to press it: only another actor's 'trigger will", False))
+    if a.template == "door":
+        if not (used_meshes(a) or used_spheres(a)):
+            out.append(("a door needs collision (Collision panel): what blocks Jak while it is closed", True))
+        if a.armature is None or not [x for x in a.anims if x.include]:
+            out.append(("a door needs an open animation (closed at its first frame, open at its last)", True))
+        if not (a.door_blue_eco or a.door_proximity or a.door_trigger == "OPEN"):
+            out.append(("nothing opens it here: only Starts open / one-way (placed settings) will", False))
     if a.template == "crate":
         if not (used_meshes(a) or used_spheres(a)):
             out.append(("a crate needs collision (Collision panel): what Jak hits and stands on", True))
@@ -1376,7 +1404,7 @@ def _prim_box(l, a, o, sphere):
     if a.template == "nav_enemy":
         c.prop(o, "og_ca_touch", text="Touched")
         return
-    if a.template not in ("button", "crate"):
+    if a.template not in ("button", "crate", "door"):
         c.prop(o, "og_ca_solid", text="Acts as")
     if a.template == "basic":
         c.prop(o, "og_ca_touch", text="Touched")
@@ -1467,6 +1495,39 @@ class OG_PT_CaNavEnemy(_Tab, bpy.types.Panel):
         g = l.column(); g.enabled = False; g.scale_y = 0.7
         g.label(text="Placed: it needs a nav mesh and a path (its patrol points)", icon="INFO")
         g.label(text="Jak's attacks kill it; 'Hurts Jak' collision is its bite", icon="BLANK1")
+        _code_box(l, a)
+
+
+class OG_PT_CaDoor(_Tab, bpy.types.Panel):
+    bl_label = "Door"
+    bl_idname = "OG_PT_ca_door"
+    bl_order = 2
+
+    @classmethod
+    def poll(cls, ctx):
+        a = active(ctx.scene)
+        return a is not None and a.template == "door"
+
+    def draw(self, ctx):
+        a = active(ctx.scene)
+        l = self.layout
+        r = l.row(align=True)
+        r.label(text="Opens with:")
+        r.prop(a, "door_blue_eco", toggle=True)
+        r.prop(a, "door_proximity", toggle=True)
+        l.prop(a, "door_trigger")
+        c = l.column(align=True)
+        c.prop(a, "door_open_dist"); c.prop(a, "door_close_dist")
+        l.prop(a, "door_timeout")
+        r = l.row(align=True)
+        r.prop(a, "door_hide_open"); r.prop(a, "door_remember")
+        l.prop(a, "door_speed")
+        c = l.column(align=True)
+        c.prop(a, "door_open_sound"); c.prop(a, "door_close_sound")
+        g = l.column(); g.enabled = False; g.scale_y = 0.7
+        g.label(text="First animation: closed at its first frame, open at its last", icon="INFO")
+        g.label(text="Placed: the Eco Door settings (one-way, auto-close, lock by a button,", icon="BLANK1")
+        g.label(text="starts open); its collision is off while open", icon="BLANK1")
         _code_box(l, a)
 
 
@@ -1633,7 +1694,7 @@ CLASSES = (OGCustomActorAnim, OGCustomActor, OGCustomActorSettings, OG_OT_CaAdd,
            OG_OT_CaMoveAnim, OG_OT_CaTrackAdd, OG_OT_CaTrackRemove, OG_OT_CaTrackDuplicate, OG_OT_CaTrackEdit,
            OG_OT_CaTrackPlay, OG_OT_CaTrackStart, OG_OT_CaCodeEdit, OG_OT_CaCodeReset, OG_OT_CaSphereAdd, OG_OT_CaSphereRemove, OG_OT_CaSelect, OG_OT_CaExport,
            OG_OT_CaPlace, OG_OT_CaCameraRig, OG_OT_CaCameraView, OG_OT_CaCameraFov, OG_UL_CustomActors, OG_UL_CaAnims,
-           OG_PT_CaList, OG_PT_CaSettings, OG_PT_CaBasic, OG_PT_CaPlatform, OG_PT_CaNavEnemy, OG_PT_CaButton, OG_PT_CaCrate, OG_PT_CaCollision, OG_PT_CaCamera, OG_PT_CaAnims,
+           OG_PT_CaList, OG_PT_CaSettings, OG_PT_CaBasic, OG_PT_CaPlatform, OG_PT_CaNavEnemy, OG_PT_CaButton, OG_PT_CaCrate, OG_PT_CaDoor, OG_PT_CaCollision, OG_PT_CaCamera, OG_PT_CaAnims,
            OG_PT_CaBuild)
 
 

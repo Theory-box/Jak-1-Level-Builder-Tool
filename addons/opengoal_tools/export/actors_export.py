@@ -661,6 +661,90 @@ def nav_enemy_gc(scene, a):
     return out
 
 
+def door_gc(scene, a):
+    """The Door template: a child of the game's eco-door (one-way, auto-close, state-actor lock, starts
+    open: its placed settings) with this art group (the first animation opens it), its collision, and
+    the template's open / close conditions (blue eco, proximity, 'trigger, timeout)."""
+    from .. import custom_actors as CA
+    n, _anims, art = _art(a)
+    prims = [dict(p, touch="NONE", attack="NONE", solid="SOLID") for p in coll_prims(a)]
+    b = CA.bounds(a)
+    remember = a.door_remember and a.door_timeout <= 0
+    out = ["", f";; ---- custom actor {n} (OpenGOAL Actors tab: Door) ----",
+           f"(deftype {n} (eco-door)", "  ())",
+           f"(def-actor {n} :bounds (0 0 0 {_f(b)}) :art ({' '.join(art)}))",
+           f"(defmethod eco-door-method-24 ((this {n}))"]
+    out += _collide_lines(prims, b, ride=False)
+    out += ["  0", "  (none))",
+            f"(defmethod eco-door-method-25 ((this {n}))",
+            f"  (initialize-skeleton this *{n}-sg* '())",
+            f"  (set! (-> this open-distance) (meters {_f(a.door_open_dist)}))",
+            f"  (set! (-> this close-distance) (meters {_f(a.door_close_dist)}))",
+            f"  (set! (-> this speed) {_f(a.door_speed)})"]
+    for k, snd in (("open-sound", a.door_open_sound), ("close-sound", a.door_close_sound)):
+        if snd.strip():
+            out += [f"  (set! (-> this {k}) (static-sound-name \"{snd.strip()}\"))"]
+    out += ["  (update-transforms! (-> this root))", "  0", "  (none))"]
+    trig = ("        (('trigger) (go-virtual door-opening))" if a.door_trigger == "OPEN" else
+            "        (('trigger) (set! (-> self locked) (not (-> self locked))) #t)")
+    opens = []
+    if remember:
+        opens.append("(and (-> self entity) (logtest? (-> self entity extra perm status) (entity-perm-status complete)))")
+    if a.door_blue_eco:
+        opens.append("(send-event *target* 'query 'powerup (pickup-type eco-blue))")
+    if a.door_proximity:
+        opens.append("#t")
+    opens.append("(and (-> self one-way) (< (vector4-dot (-> self out-dir) (target-pos 0)) -8192.0))")
+    out += [f"(defstate door-closed ({n})",
+            "  :virtual override",
+            "  :event",
+            "    (behavior ((proc process) (argc int) (message symbol) (block event-message-block))",
+            "      (case message",
+            trig + "))",
+            "  :code",
+            "    (behavior ()",
+            "      (ja :num-func num-func-identity :frame-num 0.0)",
+            "      (suspend)",
+            "      (update-transforms! (-> self root))",
+            "      (ja-post)",
+            "      (loop",
+            "        (when (and *target* (>= (-> self open-distance) (vector-vector-distance (-> self root trans) (-> *target* control trans))))",
+            "          (eco-door-method-26 self)",
+            "          (if (and (not (-> self locked))",
+            f"                   (or {' '.join(opens)}))",
+            "            (go-virtual door-opening)))",
+            "        (suspend))))",
+            f"(defstate door-open ({n})",
+            "  :virtual override",
+            "  :event",
+            "    (behavior ((proc process) (argc int) (message symbol) (block event-message-block))",
+            "      (case message",
+            "        (('untrigger) (go-virtual door-closing))))",
+            "  :code",
+            "    (behavior ()",
+            "      (set-time! (-> self state-time))"]
+    if remember:
+        out += ["      (process-entity-status! self (entity-perm-status complete) #t)"]
+    out += ["      (clear-collide-with-as (-> self root))",
+            "      (ja :num-func num-func-identity :frame-num max)"]
+    if a.door_hide_open:
+        out += ["      (logior! (-> self draw status) (draw-status hidden))"]
+    out += ["      (suspend)",
+            "      (update-transforms! (-> self root))",
+            "      (ja-post)",
+            "      (loop"]
+    if a.door_timeout > 0:
+        out += [f"        (if (time-elapsed? (-> self state-time) (seconds {_f(a.door_timeout)})) (go-virtual door-closing))"]
+    out += ["        (let ((f30-0 (vector4-dot (-> self out-dir) (target-pos 0)))",
+            "              (f28-0 (vector4-dot (-> self out-dir) (camera-pos))))",
+            "          (when (and (-> self auto-close)",
+            "                     (or (not *target*)",
+            "                         (< (-> self close-distance) (vector-vector-distance (-> self root trans) (-> *target* control trans)))))",
+            "            (if (and (>= (* f30-0 f28-0) 0.0) (< 16384.0 (fabs f28-0))) (go-virtual door-closing))))",
+            "        (suspend))))"]
+    return out
+
+
 def crate_gc(scene, a):
     """The Crate template: a child of the game's crate (breaking by its crate-type, bouncing, pickups,
     dark eco explosion all the game's) with this art group and its collision."""
@@ -839,6 +923,8 @@ def actor_gc(scene, a):
         return button_gc(scene, a)
     if a.template == "crate":
         return crate_gc(scene, a)
+    if a.template == "door":
+        return door_gc(scene, a)
     n, anims, art = _art(a)
     idle = f"{n}-{art[0]}"
     trig = None
