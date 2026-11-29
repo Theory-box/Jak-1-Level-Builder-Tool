@@ -334,7 +334,9 @@ def _export_glb(scene, objs, path):
 
 
 def export_actor(scene, a, glb_only=False):
-    """Write the actor's glb + build line (glb_only: just the glb). Returns an error text, or ''."""
+    """Write the actor's glb + build line (glb_only: just the glb). Returns an error text, or ''.
+    Everything it changes on the scene for the export (tweak mode, solo, origin shift, bone parents,
+    collision marks, a camera stub) is put back, also when something fails."""
     from .. import custom_actors as CA
     name = CA.clean(a.name)
     red = [t for t, r in CA.checks(scene, a) if r]
@@ -346,89 +348,122 @@ def export_actor(scene, a, glb_only=False):
     objs = [o for o in objs if o.type in ("MESH", "ARMATURE")]
     if not objs:
         return "nothing to export"
+    vl = bpy.context.view_layer
+    hidden = [o.name for o in objs if o.name not in vl.objects]
+    if hidden:
+        return f"'{hidden[0]}' is in a collection excluded from the view layer: include it to export"
     CA.sync_anims(a)
     anims = [x.track for x in a.anims if x.include and x.track]
     ad = a.armature.animation_data if a.armature is not None else None
-    if ad is not None and ad.use_tweak_mode:              # (the exporter wants the tracks as they are)
-        ad.use_tweak_mode = False
-    if not glb_only:
-        a.anim_reach = CA.measure_anim_reach(scene, a)    # (bounds: where the bones go)
-    solo = [t for t in (ad.nla_tracks if ad else ()) if t.is_solo]
-    for t in solo:                                        # (Play solos one: every track exports)
-        t.is_solo = False
-    gen_mesh = uses_mesh_collision(a)
-    marks = _collision_marks(a) if gen_mesh else []
-    stub = _camera_stub(scene, a, objs)
-    if stub is not None:
-        objs.append(stub)
-    # Export origin: the chosen point moved to the scene's origin for the export (then put back)
-    p0 = CA.origin_point(a)
-    sig = CA.collision_signature(a)
-    # spheres: centre relative to the origin, in glTF axes (x, z, -y)
-    sph = []
-    for o in CA.used_spheres(a):
-        c = CA.rest_world(o).translation - p0
-        sph.append((o, CA.collision_bone(o), (c.x, c.z, -c.y), CA.sphere_radius(o)))
-    coll_bones = {o.name: CA.collision_bone(o) for o in CA.used_meshes(a)} if gen_mesh else None
-    # collision meshes parented to a bone: out of the skeleton for the export, same place (their bone
-    # is coll_bones'; the glTF exporter would nest them in the joints, which build-actor refuses)
-    reparent = []
-    for o in CA.used_meshes(a):
-        if o.parent_type == "BONE" and o.parent is not None:
-            reparent.append((o, o.parent, o.parent_bone, o.matrix_world.copy()))
-            mw = CA.rest_world(o)                         # where it is with the skeleton at rest
-            o.parent = None
-            o.parent_type = "OBJECT"
-            o.matrix_world = mw
-    tops = [o for o in objs if o.parent is None or o.parent not in objs]
-    for o in tops:
-        o.matrix_world.translation -= p0
-    bpy.context.view_layer.update()
-    fd, tmp = tempfile.mkstemp(suffix=".glb")
-    os.close(fd)
+    undo = []                                             # restore steps, run in reverse
+    data = None
     try:
-        _export_glb(scene, objs, tmp)
-        data = open(tmp, "rb").read()
-    finally:
-        for o in tops:
-            o.matrix_world.translation += p0
-        for o, par, bone, mw in reparent:
-            o.parent, o.parent_type, o.parent_bone = par, "BONE", bone
-            o.matrix_world = mw
-        bpy.context.view_layer.update()
-        _unmark(marks)                                    # the user's own settings back
-        for t in solo:
-            t.is_solo = True
+        if ad is not None and ad.use_tweak_mode:          # (the exporter wants the tracks as they are)
+            ad.use_tweak_mode = False
+            undo.append(lambda: setattr(ad, "use_tweak_mode", True))
+        if not glb_only:
+            a.anim_reach = CA.measure_anim_reach(scene, a)    # (bounds: where the bones go)
+        solo = [t for t in (ad.nla_tracks if ad else ()) if t.is_solo]
+        for t in solo:                                    # (Play solos one: every track exports)
+            t.is_solo = False
+        undo.append(lambda: [setattr(t, "is_solo", True) for t in solo])
+        shown = [(o, o.hide_get()) for o in objs]
+        undo.append(lambda: [o.hide_set(h) for o, h in shown if o.name in vl.objects])
+        gen_mesh = uses_mesh_collision(a)
+        marks = _collision_marks(a) if gen_mesh else []
+        undo.append(lambda: _unmark(marks))               # the user's own settings back
+        stub = _camera_stub(scene, a, objs)
         if stub is not None:
-            me = stub.data
-            bpy.data.objects.remove(stub)
-            bpy.data.meshes.remove(me)
+            objs.append(stub)
+
+            def _drop_stub(stub=stub):
+                me = stub.data
+                bpy.data.objects.remove(stub)
+                bpy.data.meshes.remove(me)
+            undo.append(_drop_stub)
+        # Export origin: the chosen point moved to the scene's origin for the export (then put back)
+        p0 = CA.origin_point(a)
+        sig = CA.collision_signature(a)
+        # spheres: centre relative to the origin, in glTF axes (x, z, -y)
+        sph = []
+        for o in CA.used_spheres(a):
+            c = CA.rest_world(o).translation - p0
+            sph.append((o, CA.collision_bone(o), (c.x, c.z, -c.y), CA.sphere_radius(o)))
+        coll_bones = {o.name: CA.collision_bone(o) for o in CA.used_meshes(a)} if gen_mesh else None
+        # collision meshes parented to a bone: out of the skeleton for the export, same place (their bone
+        # is coll_bones'; the glTF exporter would nest them in the joints, which build-actor refuses)
+        reparent = []
+        undo.append(lambda: [(setattr(o, "parent", par), setattr(o, "parent_type", "BONE"),
+                              setattr(o, "parent_bone", bone), setattr(o, "matrix_world", mw))
+                             for o, par, bone, mw in reparent])
+        for o in CA.used_meshes(a):
+            if o.parent_type == "BONE" and o.parent is not None:
+                reparent.append((o, o.parent, o.parent_bone, o.matrix_world.copy()))
+                mw_ = CA.rest_world(o)                    # where it is with the skeleton at rest
+                o.parent = None
+                o.parent_type = "OBJECT"
+                o.matrix_world = mw_
+        tops = [o for o in objs if o.parent is None or o.parent not in objs]
+        moved = []
+        def _move_back():
+            for o in moved:
+                o.matrix_world.translation += p0
+        undo.append(_move_back)
+        for o in tops:
+            o.matrix_world.translation -= p0
+            moved.append(o)
+        vl.update()
+        fd, tmp = tempfile.mkstemp(suffix=".glb")
+        os.close(fd)
         try:
-            os.remove(tmp)
-        except OSError:
-            pass
+            _export_glb(scene, objs, tmp)
+            data = open(tmp, "rb").read()
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+    finally:
+        for step in reversed(undo):
+            try:
+                step()
+            except Exception as e:                        # keep restoring the rest
+                log(f"[custom actor] restore step failed: {e}")
+        vl.update()
     data, joints, sj = post_process(data, anims, CA.bone_fix_on(scene), coll_bones,
                                     [(b, c) for _o, b, c, _r in sph])
+    js_out, _bb = _chunks(data)
+    got = [x.get("name") for x in js_out.get("animations", [])]
+    want = [anim_name(t) for t in anims]
+    if got != want:                                       # the code's animation indices follow `want`
+        missing = [w for w in want if w not in got]
+        return (f"animation(s) {', '.join(missing) or '(order)'} not exported (a muted or empty NLA track, "
+                "or keys only on non-bones): fix or untick them")
     prims = []
     for i, (mname, j) in enumerate(joints):
         o = bpy.data.objects.get(mname)
         prims.append(_prim("mesh", o, j, mesh=i))
     for (o, _b, _c, r), (j, c) in zip(sph, sj):
         prims.append(_prim("sphere", o, j, sphere=[round(v, 4) for v in c] + [round(r, 4)]))
-    if not glb_only:
-        jsb, _bb = _chunks(data)
-        skin = (jsb.get("skins") or [{}])[0]
-        bones = {jsb["nodes"][j].get("name"): s for s, j in enumerate(skin.get("joints", []))}
-        a.coll_data = json.dumps({"sig": sig, "prims": prims, "bones": bones})
     p = glb_path(name)
     if not (p.exists() and p.read_bytes() == data):
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_bytes(data)
         log(f"[custom actor] wrote {p.name} ({len(data)} bytes, {len(anims)} animation(s))")
-    if not glb_only:
+    if not glb_only or not _registered(name):
+        # (GLB Only still adds a missing build line: a new actor builds either way)
+        skin = (js_out.get("skins") or [{}])[0]
+        bones = {js_out["nodes"][j].get("name"): s for s, j in enumerate(skin.get("joints", []))}
+        a.coll_data = json.dumps({"sig": sig, "prims": prims, "bones": bones})
         register(name, gen_mesh=gen_mesh)
+    if not glb_only:
         write_always(scene, a)
     return ""
+
+
+def _registered(name):
+    gp = _game_gp()
+    return gp.exists() and f'(build-actor "{name}"' in gp.read_text(encoding="utf-8")
 
 
 def _prim(kind, o, joint, **kw):

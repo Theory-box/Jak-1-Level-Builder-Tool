@@ -32,7 +32,8 @@ def is_custom(o) -> bool:
 def camera_anims() -> dict:
     """{camera art group: [animations]} (the game's list, DB PovCameras)."""
     from .. import pov as _pov
-    return {g: list(e.get("anims") or {}) for g, e in _pov.catalogue().items()}
+    # (the game's cameras only: a custom actor camera isn't bundled for a battlecontroller's intro)
+    return {g: list(e.get("anims") or {}) for g, e in _pov.catalogue(custom=False).items()}
 
 
 def camera(o) -> tuple[str, str]:

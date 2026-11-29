@@ -20,11 +20,11 @@ import bpy
 from . import db as _db
 
 
-def catalogue(scene=None) -> dict:
+def catalogue(scene=None, custom=True) -> dict:
     """{group id: {group, file, jg, mg, default, label, anims {name: description}}}: the game's,
     then the OpenGOAL Actors tab's Camera animations (custom: True)."""
     cat = _db.DB.get("PovCameras", {}) or {}
-    custom = custom_cameras(scene)
+    custom = custom_cameras(scene) if custom else {}
     if not custom:
         return cat
     out = dict(cat)

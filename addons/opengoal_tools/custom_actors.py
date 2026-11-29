@@ -124,6 +124,7 @@ _EXPORTING = []
 
 def _on_depsgraph(scene, depsgraph):
     """Marks custom actors whose objects / actions changed (needs exporting again)."""
+    _GEN[0] += 1
     if _EXPORTING or not getattr(scene, "og_custom_actors", None):
         return
     ids = set()
@@ -166,7 +167,8 @@ def _db_changed(self, ctx):
 
 
 def _rename_collections(a):
-    """The actor's collections follow its name (<name>, <name>.Model ...)."""
+    """The actor's collections follow its name (<name>, <name>.Model ...); its placed ACTOR_<old>_
+    empties become ACTOR_<new>_ (their etype is the name)."""
     c = a.collection
     n = clean(a.name)
     if c is None or not n or c.name == n or n in bpy.data.collections:
@@ -176,6 +178,9 @@ def _rename_collections(a):
         if ch.name.startswith(old + "."):
             ch.name = n + ch.name[len(old):]
     c.name = n
+    for o in bpy.data.objects:
+        if o.name.startswith(f"ACTOR_{old}_"):
+            o.name = f"ACTOR_{n}_" + o.name[len(f"ACTOR_{old}_"):]
 
 
 def _armature_poll(self, ob):
@@ -187,10 +192,14 @@ def _rename_track(self, ctx):
     a = next((x for x in ctx.scene.og_custom_actors if any(e == self for e in x.anims)), None) if ctx else None
     t = track_of(a, self) if a is not None else None
     if t is not None and self.name and t.name != self.name:
+        old = t.name
         t.name = self.name
         self.track = t.name
         if self.name != t.name:
             self.name = t.name                          # Blender made it unique
+        for p in REF_PROPS:                             # picks naming the old track follow it
+            if getattr(a, p, None) == old:
+                setattr(a, p, t.name)
 
 
 class OGCustomActorAnim(bpy.types.PropertyGroup):
@@ -203,15 +212,9 @@ class OGCustomActorAnim(bpy.types.PropertyGroup):
                                      "switches to it (0: at once)")
 
 
-def _anim_items(self, ctx):
-    out = [("NONE", "None", "Nothing happens on 'trigger")]
-    out += [(x.track, x.track, "Played once on 'trigger, then back to the idle")
-            for x in self.anims if x.include and x.track]
-    _ANIM_ITEMS[:] = [(a, b, c, i) for i, (a, b, c) in enumerate(out)]
-    return _ANIM_ITEMS
-
-
-_ANIM_ITEMS: list = []
+# string properties naming a track (followed on rename)
+REF_PROPS = ("trigger_anim", "button_press", "nav_idle", "nav_walk", "nav_notice_anim", "nav_run", "nav_die",
+             "nav_turn", "nav_victory", "nav_taunt", "nav_jump", "nav_jump_land")
 
 
 def _crate_type_items(self, ctx):
@@ -316,9 +319,9 @@ class OGCustomActor(bpy.types.PropertyGroup):
                                            "the code, so your changes stay")
     coll_data: StringProperty(default="", options={"HIDDEN"},
                               description="Written by the export: the collision prims (joint, sphere positions ...)")
-    trigger_anim: EnumProperty(name="On 'trigger", items=_anim_items,
-                               description="Animation played once when another actor sends it 'trigger "
-                                           "(a button's notify list ...), then back to the idle")
+    trigger_anim: StringProperty(name="On 'trigger", default="",
+                                 description="Animation played once when another actor sends it 'trigger "
+                                             "(a button's notify list ...), then back to the idle (empty: none)")
 
 
 class OGCustomActorSettings(bpy.types.PropertyGroup):
@@ -678,7 +681,7 @@ def game_names():
         root = _data() / "decompiler_out" / "jak1" / "raw_obj"
     except Exception:
         root = None
-    key = str(root)
+    key = (str(root), bool(root is not None and root.is_dir()))
     if _GAME_NAMES.get("key") != key:
         names = set()
         if root is not None and root.is_dir():
@@ -689,13 +692,72 @@ def game_names():
     return _GAME_NAMES["names"]
 
 
+_ENGINE: dict = {}
+
+
+def engine_names():
+    """Functions / types / globals the game's code defines (scanned once from the install's goal_src)."""
+    from .export.paths import _goal_src
+    try:
+        root = _goal_src()
+    except Exception:
+        return set()
+    key = str(root)
+    if _ENGINE.get("key") != key:
+        import re as _re
+        rx = _re.compile(r"^\((?:defun|defbehavior|deftype|define|define-extern|defstate|defmacro|define-perm)\s+(\S+)", _re.M)
+        names = set()
+        if root.is_dir():
+            for f in list((root / "engine").rglob("*.gc")) + list((root / "kernel").rglob("*.gc")):
+                try:
+                    names.update(rx.findall(f.read_text(encoding="utf-8", errors="ignore")))
+                except OSError:
+                    pass
+        _ENGINE.update(key=key, names=names)
+    return _ENGINE["names"]
+
+
+def engine_clash(n):
+    """A generated name of actor n the engine already defines ('' if none)."""
+    mine = [n, f"{n}-post", f"{n}-event", f"{n}-idle", f"{n}-play", f"{n}-die", f"*{n}-sg*",
+            f"*{n}-nav-enemy-info*"]
+    eng = engine_names()
+    return next((x for x in mine if x in eng), "")
+
+
 def checks(scene, a):
     """[(text, red)] for the actor."""
+    return _checks(scene, a)
+
+
+def checks_cached(scene, a):
+    """checks() for panel draws: kept until something in the scene changes (depsgraph update)."""
+    key = (a.as_pointer(), _GEN[0], export_inputs(a), a.name, a.template, a.trigger_anim, a.coll_meshes)
+    c = _CHECKS.get(key)
+    if c is None:
+        if len(_CHECKS) > 64:
+            _CHECKS.clear()
+        c = _CHECKS[key] = _checks(scene, a)
+    return list(c)
+
+
+_CHECKS: dict = {}
+_GEN = [0]                          # bumped by every depsgraph update (cache key)
+
+
+def _checks(scene, a):
     out = []
-    if not clean(a.name):
+    n = clean(a.name)
+    if not n:
         out.append(("needs a name", True))
-    elif clean(a.name) in game_names():
-        out.append((f"the game already has '{clean(a.name)}' (an art group or actor type): pick another name", True))
+    elif n in game_names():
+        out.append((f"the game already has '{n}' (an art group or actor type): pick another name", True))
+    elif n[0].isdigit():
+        out.append(("the name can't start with a digit (it is a GOAL type name)", True))
+    elif scene is not None and sum(1 for x in scene.og_custom_actors if clean(x.name) == n) > 1:
+        out.append((f"another custom actor is also named '{n}' once cleaned (they'd overwrite each other)", True))
+    elif engine_clash(n):
+        out.append((f"'{n}' makes names the game already uses ({engine_clash(n)}): pick another name", True))
     meshes = [o for o in model_objects(a) if o.type == "MESH"]
     arm = a.armature
     if a.template == "camera":
@@ -888,10 +950,17 @@ class OG_OT_CaRemove(bpy.types.Operator):
         sc = ctx.scene
         i = sc.og_custom_actor_index
         if 0 <= i < len(sc.og_custom_actors):
+            n = clean(sc.og_custom_actors[i].name)
+            placed = [o for o in sc.objects if o.name.startswith(f"ACTOR_{n}_")]
             sc.og_custom_actors.remove(i)
             sc.og_custom_actor_index = max(0, i - 1)
             from .spawn_items import populate_spawn_list
+            from . import db
+            db.invalidate()
             populate_spawn_list(sc)
+            if placed:
+                self.report({"WARNING"}, f"{len(placed)} placed '{n}' left in the level: they won't build "
+                                         "until you delete them (or add the actor back)")
         return {"FINISHED"}
 
 
@@ -1535,7 +1604,7 @@ class OG_PT_CaSettings(_Tab, bpy.types.Panel):
                          + (f", animations +{a.anim_reach:.1f} m)" if a.anim_reach else "; animations: at export)"),
                     icon="INFO")
         l.operator("og.ca_place", icon="EMPTY_ARROWS")
-        for text, red in checks(ctx.scene, a):
+        for text, red in checks_cached(ctx.scene, a):
             r = l.row()
             if red:
                 r.alert = True
@@ -1558,7 +1627,7 @@ class OG_PT_CaBasic(_Tab, bpy.types.Panel):
         a = active(ctx.scene)
         l = self.layout
         if a.armature is not None:
-            l.prop(a, "trigger_anim")
+            l.prop_search(a, "trigger_anim", a, "anims", icon="NLA")
         g = l.column(); g.enabled = False; g.scale_y = 0.7
         g.label(text="Loops its idle (the first exported animation)", icon="INFO")
         g.label(text="'trigger (a button's notify list ...) plays the 'trigger animation", icon="BLANK1")
@@ -1893,11 +1962,28 @@ def register_props():
     bpy.types.Scene.og_ca_settings = PointerProperty(type=OGCustomActorSettings)
     if _on_depsgraph not in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.append(_on_depsgraph)
+    for h in _REFRESH:
+        if _on_load_or_undo not in h:
+            h.append(_on_load_or_undo)
+
+
+@bpy.app.handlers.persistent
+def _on_load_or_undo(*_args):
+    """Template-dependent database lookups and the spawn list follow the file / undo state."""
+    from . import db
+    db.invalidate()
+    _GEN[0] += 1
+
+
+_REFRESH = (bpy.app.handlers.load_post, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)
 
 
 def unregister_props():
     if _on_depsgraph in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.remove(_on_depsgraph)
+    for h in _REFRESH:
+        if _on_load_or_undo in h:
+            h.remove(_on_load_or_undo)
     for p in ("og_ca_bone", "og_ca_solid", "og_ca_touch", "og_ca_attack"):
         if hasattr(bpy.types.Object, p):
             delattr(bpy.types.Object, p)
