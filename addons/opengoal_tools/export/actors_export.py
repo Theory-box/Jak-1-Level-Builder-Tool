@@ -940,6 +940,178 @@ def sound_ok(s):
     return bool(s) and len(s) <= 16 and bool(_re.fullmatch(r"[a-z0-9_-]+", s))
 
 
+def collectable_gc(scene, a):
+    """The Collectable template: its own process (idle loop, pickup collision, blue eco pull, respawn
+    modes), giving a game pickup / triggering its alt-actor / counting itself on collect."""
+    from .. import custom_actors as CA
+    n, anims, art = _art(a)
+    b = CA.bounds(a)
+    prims = [dict(p, touch="NONE", attack="NONE", solid="NONE") for p in coll_prims(a)]
+    saved = a.col_respawn == "SAVED"
+    idle_snd = a.col_idle_sound if sound_ok(a.col_idle_sound) else ""
+    col_snd = a.col_collect_sound if sound_ok(a.col_collect_sound) else ""
+    ipart = a.col_idle_part if a.col_idle_part.startswith("group-") else ""
+    cpart = a.col_collect_part if a.col_collect_part.startswith("group-") else ""
+    idle = f"{n}-{art[0]}" if anims else ""
+    out = ["", f";; ---- custom actor {n} (OpenGOAL Actors tab: Collectable) ----",
+           f"(deftype {n} (process-drawable)",
+           "  ((root collide-shape-moving :override))",
+           f"  (:states {n}-idle {n}-collected))",
+           f"(def-actor {n} :bounds (0 0 0 {_f(b)}) :art ({' '.join(art)}))"]
+    if a.col_count:
+        out += [f"(define *{n}-count* 0)                ;; collected ones ({'saved' if saved else 'this session'})"]
+    # what collecting does
+    out += [f"(defbehavior {n}-collect {n} ()"]
+    if col_snd:
+        out += [f'  (sound-play "{col_snd.strip()}")']
+    if cpart:
+        out += [f"  (process-spawn part-tracker :init part-tracker-init {cpart} -1 #f #f #f (-> self root trans) :to *entity-pool*)"]
+    g = a.col_give
+    if g in ("money", "eco-yellow", "eco-red", "eco-blue", "eco-green", "eco-pill"):
+        out += [f"  (send-event *target* 'get-pickup (pickup-type {g}) {_f(a.col_amount)})"]
+        if g.startswith("eco-") and g != "eco-pill":
+            out += [f"  (send-event *target* 'powerup (pickup-type {g}) {_f(a.col_amount)})"]
+    elif g in ("buzzer", "fuel-cell"):
+        # the real one, spawned here (its task: the placed actor's game task)
+        out += ["  (let ((fi (new 'stack 'fact-info self (pickup-type none) 0.0)))",
+                f"    (set! (-> fi pickup-type) (pickup-type {g}))",
+                "    (set! (-> fi pickup-amount) (the float (-> self entity extra perm task)))",
+                "    (drop-pickup fi #t *entity-pool* (the-as fact-info #f) 0))"]
+    if a.col_trigger:
+        out += ["  (let ((alt (entity-actor-lookup (-> self entity) 'alt-actor 0)))",
+                "    (if (and alt (-> alt extra process)) (send-event (-> alt extra process) 'trigger)))"]
+    if a.col_count:
+        out += [f"  (+! *{n}-count* 1)"]
+    out += ["  (none))"]
+    # waiting
+    attack_only = a.col_on == "ATTACK"
+    out += [f"(defstate {n}-idle ({n})",
+            "  :event",
+            "    (behavior ((proc process) (argc int) (message symbol) (block event-message-block))",
+            "      (case message",
+            (f"        (('attack) (go {n}-collected))))" if attack_only else
+             f"        (('touch 'attack) (go {n}-collected))))"),
+            "  :trans",
+            "    (behavior ()"]
+    if a.col_blue:
+        out += ["      (when (and *target* (send-event *target* 'query 'powerup (pickup-type eco-blue))",
+                "                 (< (vector-vector-distance (-> self root trans) (target-pos 0)) (meters 8)))",
+                "        (vector-lerp! (-> self root trans) (-> self root trans) (target-pos 0) 0.12)",
+                f"        (if (< (vector-vector-distance (-> self root trans) (target-pos 0)) (meters 1.2)) (go {n}-collected)))"]
+    out += ["      (if (nonzero? (-> self sound)) (update! (-> self sound)))"]
+    if ipart:
+        out += ["      (if (nonzero? (-> self part)) (spawn (-> self part) (-> self root trans)))"]
+    out[-1] += ")"
+    out += ["  :code", "    (behavior ()"]
+    if idle:
+        out += ["      (loop",
+                f"        (ja-no-eval :group! {idle} :num! (seek!) :frame-num 0.0)",
+                "        (until (ja-done? 0) (suspend) (ja :num! (seek!)))))"]
+    else:
+        out += ["      (loop (suspend)))"]
+    out += ["  :post transform-post)"]
+    # collected: hide, then come back as chosen
+    out += [f"(defstate {n}-collected ({n})",
+            "  :code",
+            "    (behavior ()"]
+    if a.col_respawn == "STAY":
+        out += [f"      ({n}-collect)",
+                "      (let ((t0 (current-time))) (until (time-elapsed? t0 (seconds 1)) (suspend)))",
+                f"      (go {n}-idle))"]
+    else:
+        out += ["      (when (not (and (-> self entity) (logtest? (-> self entity extra perm status) (entity-perm-status complete))))",
+                f"        ({n}-collect))",
+                "      (clear-collide-with-as (-> self root))",
+                "      (logior! (-> self draw status) (draw-status hidden))",
+                "      (if (nonzero? (-> self sound)) (stop! (-> self sound)))"]
+        if a.col_respawn == "SAVED":
+            out += ["      (process-entity-status! self (entity-perm-status complete) #t)",
+                    "      (loop (suspend)))"]
+        elif a.col_respawn == "RELOAD":
+            out += ["      (loop (suspend)))"]
+        else:
+            if a.col_respawn == "ECO":
+                out += [f"      (while (< 0.0 (the float (send-event *target* 'query 'pickup (pickup-type {g}))))",
+                        "        (suspend))"]
+            else:
+                out += [f"      (let ((t0 (current-time)) (d (the int (* 300.0 (res-lump-float (-> self entity) 'respawn-time :default {_f(a.col_timer)})))))",
+                        "        (until (time-elapsed? t0 d) (suspend)))"]
+            out += ["      (restore-collide-with-as (-> self root))",
+                    "      (logclear! (-> self draw status) (draw-status hidden))",
+                    f"      (go {n}-idle))"]
+    out[-1] += ")"
+    # init
+    out += [f"(defmethod init-from-entity! ((this {n}) (arg0 entity-actor))",
+            "  (let ((cshape (new 'process 'collide-shape-moving this (collide-list-enum hit-by-player))))",
+            "    (set! (-> cshape dynam) (copy *standard-dynamics* 'process))",
+            "    (set! (-> cshape reaction) default-collision-reaction)",
+            "    (set! (-> cshape no-reaction) (the (function collide-shape-moving collide-shape-intersect vector vector none) nothing))"]
+    kind = "(collide-kind powerup blue-eco-suck)"
+    if prims:
+        out += [f"    (let ((group (new 'process 'collide-shape-prim-group cshape (the uint {len(prims)}) 0)))",
+                f"      (set! (-> group prim-core collide-as) {kind})",
+                "      (set! (-> group collide-with) (collide-kind target))"]
+        out += _group_sphere(main_sphere(a, b))
+        out += ["      (set-root-prim! cshape group)"]
+        for p in prims:
+            if p["kind"] == "mesh":
+                out += [f"      (let ((prim (new 'process 'collide-shape-prim-mesh cshape (the uint {p['mesh']}) (the uint 0))))"]
+                sphere = f"0.0 0.0 0.0 (meters {_f(b)})"
+            else:
+                x, y, z, r = p["sphere"]
+                out += ["      (let ((prim (new 'process 'collide-shape-prim-sphere cshape (the uint 0))))"]
+                sphere = f"(meters {_f(x)}) (meters {_f(y)}) (meters {_f(z)}) (meters {_f(r)})"
+            out += [f"        (set! (-> prim prim-core collide-as) {kind})",
+                    "        (set! (-> prim collide-with) (collide-kind target))",
+                    f"        (set! (-> prim transform-index) {p['joint']})",
+                    f"        (set-vector! (-> prim local-sphere) {sphere})",
+                    "        (append-prim group prim))"]
+        out[-1] += ")"
+    else:
+        out += ["    (let ((s (new 'process 'collide-shape-prim-sphere cshape (the uint 0))))",
+                f"      (set! (-> s prim-core collide-as) {kind})",
+                "      (set! (-> s collide-with) (collide-kind target))",
+                f"      (set-vector! (-> s local-sphere) 0.0 (meters {_f(a.col_radius)}) 0.0 (meters {_f(a.col_radius)}))",
+                "      (set-root-prim! cshape s))"]
+    out += ["    (set! (-> cshape nav-radius) (* 0.75 (-> cshape root-prim local-sphere w)))",
+            "    (backup-collide-with-as cshape)",
+            "    (set! (-> this root) cshape))",
+            "  (process-drawable-from-entity! this arg0)",
+            f"  (initialize-skeleton this *{n}-sg* '())",
+            "  (logior! (-> this mask) (process-mask collectable))"]
+    if ipart:
+        out += [f"  (set! (-> this part) (create-launch-control {ipart} this))"]
+    if idle_snd:
+        out += [f'  (set! (-> this sound) (new \'process \'ambient-sound (static-sound-spec "{idle_snd.strip()}" :fo-max 15) (-> this root trans)))']
+    out += ["  (transform-post)"]
+    if saved:
+        # collected before (saved): counted again for this session, then hidden
+        out += ["  (cond",
+                "    ((and (-> this entity) (logtest? (-> this entity extra perm status) (entity-perm-status complete)))"]
+        if a.col_count:
+            out += [f"     (+! *{n}-count* 1)"]
+        out += [f"     (go {n}-collected))",
+                f"    (else (go {n}-idle)))"]
+    else:
+        out += [f"  (go {n}-idle)"]
+    out += ["  (none))"]
+    return out
+
+
+def level_part_objects(scene, objs):
+    """Level particle files (.o) the placed collectables' particle groups need."""
+    from .. import custom_actors as CA
+    out = []
+    for n in level_models(scene, objs):
+        a = CA.actor_by_name(scene, n)
+        if a is not None and a.template == "collectable":
+            for g in (a.col_idle_part, a.col_collect_part):
+                pf = CA.part_file(g) if g else ""
+                if pf and f"{pf}.o" not in out:
+                    out.append(f"{pf}.o")
+    return out
+
+
 def crate_gc(scene, a):
     """The Crate template: a child of the game's crate (breaking by its crate-type, bouncing, pickups,
     dark eco explosion all the game's) with this art group and its collision."""
@@ -1120,6 +1292,8 @@ def actor_gc(scene, a):
         return crate_gc(scene, a)
     if a.template == "door":
         return door_gc(scene, a)
+    if a.template == "collectable":
+        return collectable_gc(scene, a)
     n, anims, art = _art(a)
     idle = f"{n}-{art[0]}"
     trig = None
@@ -1237,7 +1411,7 @@ def actor_gc(scene, a):
     return out
 
 
-ALWAYS_DEPS = {"basic": "process-drawable", "platform": "plat", "nav_enemy": "nav-enemy", "button": "basebutton",
+ALWAYS_DEPS = {"collectable": "collectables", "basic": "process-drawable", "platform": "plat", "nav_enemy": "nav-enemy", "button": "basebutton",
                "crate": "crates", "door": "baseplat"}
 
 
@@ -1304,7 +1478,8 @@ def level_models(scene, objs):
 
 
 def level_ags(scene, objs):
-    return [f"{n}-ag.go" for n in level_models(scene, objs)]
+    """The level's custom art groups (+ the level particle files its collectables use)."""
+    return [f"{n}-ag.go" for n in level_models(scene, objs)] + level_part_objects(scene, objs)
 
 
 def missing_for_level(scene, objs):

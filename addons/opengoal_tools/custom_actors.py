@@ -39,12 +39,15 @@ TEMPLATES = [("art_group", "Art group", "Only the art group (model, skeleton, an
              ("door", "Door", "A door (a child of the game's eco-door): opens with blue eco / when Jak comes close / "
                               "on 'trigger, closes by itself or after a time; placed, the Eco Door settings (one-way, "
                               "auto-close, lock by a button)"),
+             ("collectable", "Collectable", "A collectable item: collected on touch or attack (or pulled by "
+                                            "blue eco), gives a game pickup / triggers an actor / counts itself, "
+                                            "respawns as you choose"),
              ("camera", "Camera animation", "A camera art group: a bone named 'camera' (its animations are the "
                                             "shots). Played by a Camera animation actor or an actor's camera choice")]
 TEMPLATE_PARENT = {"platform": "plat", "nav_enemy": "nav-enemy", "button": "basebutton", "crate": "crate", "door": "eco-door"}   # the game type placed actors are a child of
 # the list's / spawn list's icon per template: the Spawn Objects category icons (spawn_items.CATEGORY_ICONS)
 TEMPLATE_ICONS = {"art_group": "BRUSH_DATA", "basic": "PACKAGE", "platform": "MESH_PLANE",
-                  "nav_enemy": "MOD_ARMATURE", "camera": "CAMERA_DATA", "button": "EVENT_RETURN", "crate": "OUTLINER_OB_LIGHT", "door": "EVENT_RETURN"}
+                  "nav_enemy": "MOD_ARMATURE", "camera": "CAMERA_DATA", "button": "EVENT_RETURN", "crate": "OUTLINER_OB_LIGHT", "door": "EVENT_RETURN", "collectable": "OUTLINER_OB_LIGHT"}
 # nav enemy animation roles: (role, nav-enemy-info field, needed: True / "jump" (Can jump) / False, fallback role)
 NAV_ROLES = [("idle", "idle-anim", True, None), ("walk", "walk-anim", True, "idle"),
              ("notice", "notice-anim", True, "idle"), ("run", "run-anim", True, "walk"),
@@ -321,6 +324,24 @@ class OGCustomActor(bpy.types.PropertyGroup):
     needs_export: BoolProperty(default=False, options={"HIDDEN"})
     export_sig: StringProperty(default="", options={"HIDDEN"})
     code_sig: StringProperty(default="", options={"HIDDEN"})
+    # Collectable
+    col_respawn: EnumProperty(name="Respawn", items=RESPAWNS, default="SAVED")
+    col_timer: FloatProperty(name="Respawn after (s)", default=10.0, min=0.1)
+    col_give: EnumProperty(name="Gives", items=GIVES, default="NONE")
+    col_amount: FloatProperty(name="Amount", default=1.0, min=0.0)
+    col_trigger: BoolProperty(name="Send 'trigger to its alt-actor", default=False,
+                              description="Collecting it sends 'trigger to the placed one's alt-actor link")
+    col_count: BoolProperty(name="Count it (new collectable)", default=False,
+                            description="*<name>-count* counts the collected ones (saved with the game when it "
+                                        "respawns 'Saved', else for the session) for your own code")
+    col_on: EnumProperty(name="Collected by", items=COLLECT_ON, default="TOUCH")
+    col_blue: BoolProperty(name="Pulled by blue eco", default=True)
+    col_radius: FloatProperty(name="Pickup radius (m)", default=0.8, min=0.1,
+                              description="Without collision spheres / meshes: a sphere this size")
+    col_idle_part: StringProperty(name="Idle particles", default="")
+    col_collect_part: StringProperty(name="Collect particles", default="")
+    col_idle_sound: StringProperty(name="Idle sound", default="", description="A looping sound while it waits")
+    col_collect_sound: StringProperty(name="Collect sound", default="")
     button_touch: BoolProperty(name="Touch", default=False, description="Jak walking onto it presses it")
     button_flop: BoolProperty(name="Flop", default=True, description="Jak's ground pound presses it (the game's buttons)")
     button_flut: BoolProperty(name="Flut Flut", default=False, description="Jak on the Flut Flut walking onto it presses it")
@@ -425,7 +446,22 @@ def used_meshes(a):
     return collision_objects(a) if a.template in COLLIDING and a.coll_meshes else []
 
 
-COLLIDING = ("basic", "platform", "nav_enemy", "button", "crate", "door")
+COLLIDING = ("basic", "platform", "nav_enemy", "button", "crate", "door", "collectable")
+RESPAWNS = [("RELOAD", "Entity reload", "Back when Jak respawns / the level reloads"),
+            ("SAVED", "Saved", "Never again on this save file (like orbs, flies, cells)"),
+            ("ECO", "Eco runs out", "Back once Jak's eco of the kind it gives runs out (like eco blobs)"),
+            ("TIMER", "Timer", "Back after a time (default here; a placed one's 'respawn-time' lump overrides it)"),
+            ("STAY", "Stay", "Never disappears (like an eco vent)")]
+GIVES = [("NONE", "Nothing", ""), ("money", "Precursor orbs", ""), ("eco-yellow", "Yellow eco", ""),
+         ("eco-red", "Red eco", ""), ("eco-blue", "Blue eco", ""), ("eco-green", "Green eco (health)", ""),
+         ("eco-pill", "Green eco pill", ""), ("buzzer", "Scout fly (spawned: its game task)", ""),
+         ("fuel-cell", "Power cell (spawned: its game task)", "")]
+COLLECT_ON = [("TOUCH", "Touch", "Touching it (or attacking it) collects it"),
+              ("ATTACK", "Attack", "Only an attack collects it")]
+GAME_PARTS = ["group-eco-yellow", "group-eco-red", "group-eco-blue", "group-eco-green", "group-eco-green-pill",
+              "group-yellow-collect", "group-red-collect", "group-blue-collect", "group-green-collect",
+              "group-eco-yellow-collect", "group-eco-red-collect", "group-eco-blue-collect",
+              "group-eco-green-collect", "group-eco-green-pill-collect"]
 CODED = COLLIDING                       # templates with generated code
 MAIN_MODES = [("AUTO_ANIM", "Auto, with animations", "Holds the model, its collision and how far its bones move"),
               ("AUTO", "Auto, without animations", "Holds the model and its collision at rest (with a bone to follow, "
@@ -885,6 +921,11 @@ def _checks(scene, a):
             out.append(("a door needs an open animation (closed at its first frame, open at its last)", True))
         if not (a.door_blue_eco or a.door_proximity or a.door_trigger == "OPEN"):
             out.append(("nothing opens it here: only Starts open / one-way (placed settings) will", False))
+    if a.template == "collectable":
+        if a.col_respawn == "ECO" and not a.col_give.startswith("eco-"):
+            out.append(("'Eco runs out' needs it to give eco (Gives)", True))
+        if any(o.og_ca_touch != "NONE" or o.og_ca_attack != "NONE" for o in used_meshes(a) + used_spheres(a)):
+            out.append(("touch / attack reactions only work on a Basic actor (it is collected instead)", False))
     if a.template == "crate":
         if not (used_meshes(a) or used_spheres(a)):
             out.append(("a crate needs collision (Collision panel): what Jak hits and stands on", True))
@@ -1333,6 +1374,63 @@ class OG_OT_CaSelect(bpy.types.Operator):
         return {"FINISHED"}
 
 
+_PARTS: list = []
+
+
+def part_items():
+    """(group, label, part file) of the particle groups: the game's always-loaded eco ones, then each
+    level particle file's (Part spawner's list)."""
+    if not _PARTS:
+        from . import db
+        out = [(g, f"{g[6:]}  (game)", "") for g in GAME_PARTS]
+        rec = db.find_actor("part-spawner") or {}
+        for panel in rec.get("panels", []):
+            for f in panel.get("fields", []) or []:
+                k = f.get("key", "")
+                if k.startswith("og_part_group_") and isinstance(f.get("choices"), list):
+                    pf = (f.get("visible_if") or {}).get("og_part_file", "")
+                    for c in f["choices"]:
+                        v = c.get("value", "")
+                        if v.startswith("group-"):
+                            out.append((v, f"{c.get('label', v)}  ({pf})", pf if isinstance(pf, str) else ""))
+        _PARTS[:] = out
+    return _PARTS
+
+
+def _part_enum(self, ctx):
+    items = [("__none", "(none)", "", 0)] + [(g, lab, pf, i + 1) for i, (g, lab, pf) in enumerate(part_items())]
+    _PART_ENUM[:] = items
+    return _PART_ENUM
+
+
+_PART_ENUM: list = []
+
+
+class OG_OT_CaPickPart(bpy.types.Operator):
+    """Pick a particle group (the game's eco ones, or a level particle file's: that file is loaded with the level)"""
+    bl_idname = "og.ca_pick_part"
+    bl_label = "Pick Particles"
+    bl_property = "group"
+    prop: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+    group: EnumProperty(name="Particles", items=_part_enum)
+
+    def invoke(self, ctx, event):
+        ctx.window_manager.invoke_search_popup(self)
+        return {"RUNNING_MODAL"}
+
+    def execute(self, ctx):
+        a = active(ctx.scene)
+        if a is None or not hasattr(a, self.prop):
+            return {"CANCELLED"}
+        setattr(a, self.prop, "" if self.group == "__none" else self.group)
+        return {"FINISHED"}
+
+
+def part_file(group):
+    """The level particle file (.o) a group needs ('' for the game's)."""
+    return next((pf for g, _l, pf in part_items() if g == group), "")
+
+
 class OG_OT_CaPickSound(bpy.types.Operator):
     """Pick a game sound (the same list as the sound emitter)"""
     bl_idname = "og.ca_pick_sound"
@@ -1762,7 +1860,7 @@ def _prim_box(l, a, o, sphere):
     if a.template == "nav_enemy":
         c.prop(o, "og_ca_touch", text="Touched")
         return
-    if a.template not in ("button", "crate", "door"):
+    if a.template not in ("button", "crate", "door", "collectable"):
         c.prop(o, "og_ca_solid", text="Acts as")
     if a.template == "basic":
         c.prop(o, "og_ca_touch", text="Touched")
@@ -1935,6 +2033,52 @@ class OG_PT_CaDoor(_Tab, bpy.types.Panel):
         _code_box(l, a)
 
 
+class OG_PT_CaCollectable(_Tab, bpy.types.Panel):
+    bl_label = "Collectable"
+    bl_idname = "OG_PT_ca_collectable"
+    bl_order = 2
+
+    @classmethod
+    def poll(cls, ctx):
+        a = active(ctx.scene)
+        return a is not None and a.template == "collectable"
+
+    def draw(self, ctx):
+        a = active(ctx.scene)
+        l = self.layout
+        r = l.row(align=True)
+        r.prop(a, "col_respawn")
+        if a.col_respawn == "TIMER":
+            r.prop(a, "col_timer", text="")
+        box = l.box()
+        box.label(text="On collect", icon="FUND")
+        r = box.row(align=True)
+        r.prop(a, "col_give")
+        if a.col_give not in ("NONE", "buzzer", "fuel-cell"):
+            r.prop(a, "col_amount", text="")
+        box.prop(a, "col_trigger")
+        box.prop(a, "col_count")
+        if a.col_count:
+            g = box.row(); g.enabled = False; g.scale_y = 0.7
+            g.label(text=f"*{clean(a.name)}-count*: " + ("saved with the game" if a.col_respawn == "SAVED"
+                                                          else "for the session"), icon="INFO")
+        r = l.row(align=True)
+        r.prop(a, "col_on", expand=True)
+        r = l.row(align=True)
+        r.prop(a, "col_blue"); r.prop(a, "col_radius")
+        c = l.column(align=True)
+        for p_, t_ in (("col_idle_part", "Idle particles"), ("col_collect_part", "Collect particles")):
+            rr = c.row(align=True)
+            rr.label(text=t_)
+            rr.operator("og.ca_pick_part", text=getattr(a, p_) or "(none)", icon="PARTICLES").prop = p_
+        sound_row(c, a, "col_idle_sound", "Idle sound")
+        sound_row(c, a, "col_collect_sound", "Collect sound")
+        g = l.column(); g.enabled = False; g.scale_y = 0.7
+        g.label(text="Loops its first animation while it waits", icon="INFO")
+        g.label(text="Flies / cells: the placed one's game task (Actor Settings)", icon="BLANK1")
+        _code_box(l, a)
+
+
 class OG_PT_CaCrate(_Tab, bpy.types.Panel):
     bl_label = "Crate"
     bl_idname = "OG_PT_ca_crate"
@@ -2097,10 +2241,10 @@ class OG_PT_CaBuild(_Tab, bpy.types.Panel):
 
 
 CLASSES = (OGCustomActorAnim, OGCustomActor, OGCustomActorSettings, OG_OT_CaAdd, OG_OT_CaRemove, OG_OT_CaSyncAnims,
-           OG_OT_CaMoveAnim, OG_OT_CaPickSound, OG_OT_CaCopyEnemySounds, OG_OT_CaTrackAdd, OG_OT_CaTrackRemove, OG_OT_CaTrackDuplicate, OG_OT_CaTrackEdit,
+           OG_OT_CaMoveAnim, OG_OT_CaPickSound, OG_OT_CaPickPart, OG_OT_CaCopyEnemySounds, OG_OT_CaTrackAdd, OG_OT_CaTrackRemove, OG_OT_CaTrackDuplicate, OG_OT_CaTrackEdit,
            OG_OT_CaTrackPlay, OG_OT_CaTrackStart, OG_OT_CaCodeEdit, OG_OT_CaCodeReset, OG_OT_CaSphereAdd, OG_OT_CaSphereRemove, OG_OT_CaSelect, OG_OT_CaExport,
            OG_OT_CaPlace, OG_OT_CaCameraRig, OG_OT_CaCameraView, OG_OT_CaCameraFov, OG_UL_CustomActors, OG_UL_CaAnims,
-           OG_PT_CaList, OG_PT_CaSettings, OG_PT_CaBasic, OG_PT_CaPlatform, OG_PT_CaNavEnemy, OG_PT_CaButton, OG_PT_CaCrate, OG_PT_CaDoor, OG_PT_CaCollision, OG_PT_CaCamera, OG_PT_CaAnims,
+           OG_PT_CaList, OG_PT_CaSettings, OG_PT_CaBasic, OG_PT_CaPlatform, OG_PT_CaNavEnemy, OG_PT_CaButton, OG_PT_CaCrate, OG_PT_CaDoor, OG_PT_CaCollectable, OG_PT_CaCollision, OG_PT_CaCamera, OG_PT_CaAnims,
            OG_PT_CaBuild)
 
 
