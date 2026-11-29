@@ -34,12 +34,14 @@ TEMPLATES = [("art_group", "Art group", "Only the art group (model, skeleton, an
              ("button", "Button", "A floor button (a child of the game's basebutton): Jak flops on it (or it gets "
                                   "'trigger) and it plays its press animation, then notifies; the Wall Button's "
                                   "settings (timeout, notify actor, chain)"),
+             ("crate", "Crate", "A crate (a child of the game's crate): your model and collision; placed, the "
+                                "Crate settings (type = what breaks it: wood / iron / steel / dark eco, contents)"),
              ("camera", "Camera animation", "A camera art group: a bone named 'camera' (its animations are the "
                                             "shots). Played by a Camera animation actor or an actor's camera choice")]
-TEMPLATE_PARENT = {"platform": "plat", "nav_enemy": "nav-enemy", "button": "basebutton"}   # the game type placed actors are a child of
+TEMPLATE_PARENT = {"platform": "plat", "nav_enemy": "nav-enemy", "button": "basebutton", "crate": "crate"}   # the game type placed actors are a child of
 # the list's / spawn list's icon per template: the Spawn Objects category icons (spawn_items.CATEGORY_ICONS)
 TEMPLATE_ICONS = {"art_group": "BRUSH_DATA", "basic": "PACKAGE", "platform": "MESH_PLANE",
-                  "nav_enemy": "MOD_ARMATURE", "camera": "CAMERA_DATA", "button": "EVENT_RETURN"}
+                  "nav_enemy": "MOD_ARMATURE", "camera": "CAMERA_DATA", "button": "EVENT_RETURN", "crate": "OUTLINER_OB_LIGHT"}
 # nav enemy animation roles: (role, nav-enemy-info field, needed: True / "jump" (Can jump) / False, fallback role)
 NAV_ROLES = [("idle", "idle-anim", True, None), ("walk", "walk-anim", True, "idle"),
              ("notice", "notice-anim", True, "idle"), ("run", "run-anim", True, "walk"),
@@ -264,7 +266,7 @@ def used_meshes(a):
     return collision_objects(a) if a.template in COLLIDING and a.coll_meshes else []
 
 
-COLLIDING = ("basic", "platform", "nav_enemy", "button")
+COLLIDING = ("basic", "platform", "nav_enemy", "button", "crate")
 
 
 def used_spheres(a):
@@ -626,6 +628,11 @@ def checks(scene, a):
             out.append(("touch / attack reactions only work on a Basic actor", False))
         if not (a.button_touch or a.button_flop or a.button_flut):
             out.append(("no way to press it: only another actor's 'trigger will", False))
+    if a.template == "crate":
+        if not (used_meshes(a) or used_spheres(a)):
+            out.append(("a crate needs collision (Collision panel): what Jak hits and stands on", True))
+        if any(o.og_ca_touch != "NONE" or o.og_ca_attack != "NONE" for o in used_meshes(a) + used_spheres(a)):
+            out.append(("touch / attack reactions only work on a Basic actor (a crate breaks by its type)", False))
     if a.template == "platform" and not (used_meshes(a) or used_spheres(a)):
         out.append(("a platform needs collision (Collision panel: meshes or spheres)", True))
     if a.template == "platform" and any(o.og_ca_touch != "NONE" or o.og_ca_attack != "NONE"
@@ -1369,7 +1376,7 @@ def _prim_box(l, a, o, sphere):
     if a.template == "nav_enemy":
         c.prop(o, "og_ca_touch", text="Touched")
         return
-    if a.template != "button":
+    if a.template not in ("button", "crate"):
         c.prop(o, "og_ca_solid", text="Acts as")
     if a.template == "basic":
         c.prop(o, "og_ca_touch", text="Touched")
@@ -1460,6 +1467,27 @@ class OG_PT_CaNavEnemy(_Tab, bpy.types.Panel):
         g = l.column(); g.enabled = False; g.scale_y = 0.7
         g.label(text="Placed: it needs a nav mesh and a path (its patrol points)", icon="INFO")
         g.label(text="Jak's attacks kill it; 'Hurts Jak' collision is its bite", icon="BLANK1")
+        _code_box(l, a)
+
+
+class OG_PT_CaCrate(_Tab, bpy.types.Panel):
+    bl_label = "Crate"
+    bl_idname = "OG_PT_ca_crate"
+    bl_order = 2
+
+    @classmethod
+    def poll(cls, ctx):
+        a = active(ctx.scene)
+        return a is not None and a.template == "crate"
+
+    def draw(self, ctx):
+        a = active(ctx.scene)
+        l = self.layout
+        g = l.column(); g.enabled = False; g.scale_y = 0.7
+        g.label(text="Placed: the Crate settings (Actor Settings)", icon="INFO")
+        g.label(text="Type = what breaks it: wood (any attack), iron (flop, uppercut ...),", icon="BLANK1")
+        g.label(text="steel (yellow eco / explosions), dark eco (explodes, hurts Jak)", icon="BLANK1")
+        g.label(text="Contents: the crate's pickups; it bounces when hit and not broken", icon="BLANK1")
         _code_box(l, a)
 
 
@@ -1605,7 +1633,7 @@ CLASSES = (OGCustomActorAnim, OGCustomActor, OGCustomActorSettings, OG_OT_CaAdd,
            OG_OT_CaMoveAnim, OG_OT_CaTrackAdd, OG_OT_CaTrackRemove, OG_OT_CaTrackDuplicate, OG_OT_CaTrackEdit,
            OG_OT_CaTrackPlay, OG_OT_CaTrackStart, OG_OT_CaCodeEdit, OG_OT_CaCodeReset, OG_OT_CaSphereAdd, OG_OT_CaSphereRemove, OG_OT_CaSelect, OG_OT_CaExport,
            OG_OT_CaPlace, OG_OT_CaCameraRig, OG_OT_CaCameraView, OG_OT_CaCameraFov, OG_UL_CustomActors, OG_UL_CaAnims,
-           OG_PT_CaList, OG_PT_CaSettings, OG_PT_CaBasic, OG_PT_CaPlatform, OG_PT_CaNavEnemy, OG_PT_CaButton, OG_PT_CaCollision, OG_PT_CaCamera, OG_PT_CaAnims,
+           OG_PT_CaList, OG_PT_CaSettings, OG_PT_CaBasic, OG_PT_CaPlatform, OG_PT_CaNavEnemy, OG_PT_CaButton, OG_PT_CaCrate, OG_PT_CaCollision, OG_PT_CaCamera, OG_PT_CaAnims,
            OG_PT_CaBuild)
 
 

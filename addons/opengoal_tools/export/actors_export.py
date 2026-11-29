@@ -661,6 +661,88 @@ def nav_enemy_gc(scene, a):
     return out
 
 
+def crate_gc(scene, a):
+    """The Crate template: a child of the game's crate (breaking by its crate-type, bouncing, pickups,
+    dark eco explosion all the game's) with this art group and its collision."""
+    from .. import custom_actors as CA
+    n, _anims, art = _art(a)
+    prims = coll_prims(a)
+    b = CA.bounds(a)
+    out = ["", f";; ---- custom actor {n} (OpenGOAL Actors tab: Crate) ----",
+           f"(deftype {n} (crate)", "  ())",
+           f"(def-actor {n} :bounds (0 0 0 {_f(b)}) :art ({' '.join(art)}))",
+           # params-init: the game's, with this collision (crate kind, carries Jak)
+           f"(defmethod params-init ((this {n}) (arg0 entity))",
+           "  (stack-size-set! (-> this main-thread) 128)",
+           "  (logior! (-> this mask) (process-mask crate))",
+           "  (let ((cshape (new 'process 'collide-shape-moving this (collide-list-enum usually-hit-by-player))))",
+           "    (set! (-> cshape dynam) (copy *standard-dynamics* 'process))",
+           "    (set! (-> cshape reaction) default-collision-reaction)",
+           "    (set! (-> cshape no-reaction) (the (function collide-shape-moving collide-shape-intersect vector vector none) nothing))",
+           "    (alloc-riders cshape 1)",
+           f"    (let ((group (new 'process 'collide-shape-prim-group cshape (the uint {len(prims)}) 0)))",
+           "      (set! (-> group prim-core collide-as) (collide-kind crate blue-eco-suck))",
+           "      (set! (-> group collide-with) (collide-kind target))",
+           "      (set! (-> group prim-core action) (collide-action solid rider-plat-sticky))",
+           "      (set! (-> group prim-core offense) (collide-offense touch))",
+           f"      (set-vector! (-> group local-sphere) 0.0 0.0 0.0 (meters {_f(b)}))",
+           "      (set-root-prim! cshape group)"]
+    for p in prims:
+        if p["kind"] == "mesh":
+            out += [f"      (let ((prim (new 'process 'collide-shape-prim-mesh cshape (the uint {p['mesh']}) (the uint 0))))"]
+            sphere = f"0.0 0.0 0.0 (meters {_f(b)})"
+        else:
+            x, y, z, r = p["sphere"]
+            out += ["      (let ((prim (new 'process 'collide-shape-prim-sphere cshape (the uint 0))))"]
+            sphere = f"(meters {_f(x)}) (meters {_f(y)}) (meters {_f(z)}) (meters {_f(r)})"
+        out += ["        (set! (-> prim prim-core collide-as) (collide-kind crate blue-eco-suck))",
+                "        (set! (-> prim collide-with) (collide-kind target))",
+                "        (set! (-> prim prim-core action) (collide-action solid rider-plat-sticky))",
+                "        (set! (-> prim prim-core offense) (collide-offense touch))",
+                f"        (set! (-> prim transform-index) {p['joint']})",
+                f"        (set-vector! (-> prim local-sphere) {sphere})",
+                "        (append-prim group prim))"]
+    out[-1] += ")"
+    out += ["    (set! (-> cshape nav-radius) (* 0.75 (-> cshape root-prim local-sphere w)))",
+            "    (backup-collide-with-as cshape)",
+            "    (set! (-> this root) cshape))",
+            "  (set! (-> this fact) (new 'process 'fact-info this (pickup-type eco-pill-random) (-> *FACT-bank* default-pill-inc)))",
+            "  (let ((perm (-> this entity extra perm)))",
+            "    (set! (-> this fact pickup-amount) (fmax 0.0 (- (-> this fact pickup-amount) (the float (-> perm user-int8 1))))))",
+            "  (when (and (-> this entity) (logtest? (-> this entity extra perm status) (entity-perm-status complete)))",
+            "    (set! (-> this fact pickup-type) (pickup-type eco-pill-random))",
+            "    (set! (-> this fact pickup-amount) 0.0))",
+            "  (when arg0",
+            "    (process-drawable-from-entity! this (the-as entity-actor arg0))",
+            "    (logclear! (-> this mask) (process-mask actor-pause)))",
+            "  (let ((kind (res-lump-struct (-> this entity) 'crate-type symbol)))",
+            "    (set! (-> this look) (if kind kind 'wood))",
+            "    (set! (-> this defense) (-> this look)))",
+            "  (none))",
+            # art-init: this model; the offense by its type / options (on every prim)
+            f"(defmethod art-init ((this {n}))",
+            f"  (initialize-skeleton this *{n}-sg* '())",
+            "  (when (and (= (-> this look) 'darkeco) (= (-> this fact pickup-type) (pickup-type eco-pill-random)))",
+            "    (set! (-> this fact pickup-type) (pickup-type none))",
+            "    (set! (-> this fact pickup-amount) 0.0))",
+            "  (let ((off (cond",
+            "               ((logtest? (fact-options indestructible) (-> this fact options)) (collide-offense indestructible))",
+            "               ((logtest? (-> this fact options) (fact-options strong-attack)) (collide-offense strong-attack))",
+            "               ((logtest? (-> this fact options) (fact-options normal-attack)) (collide-offense normal-attack))",
+            "               ((= (-> this look) 'steel) (collide-offense indestructible))",
+            "               ((= (-> this look) 'iron) (collide-offense normal-attack))",
+            "               (else (collide-offense touch))))",
+            "        (g (the-as collide-shape-prim-group (-> this root root-prim))))",
+            "    (set! (-> g prim-core offense) off)",
+            "    (dotimes (i (-> g num-prims))",
+            "      (set! (-> g prims i prim-core offense) off)))",
+            "  (set! (-> this base quad) (-> this root trans quad))",
+            "  (crate-post)",
+            "  (nav-mesh-connect this (-> this root) (the-as nav-control #f))",
+            "  this)"]
+    return out
+
+
 def button_gc(scene, a):
     """The Button template: a child of the game's basebutton with this art group, its press animation
     (up at frame 0, down at the end: basebutton seeks it forward / back) and its collision."""
@@ -755,6 +837,8 @@ def actor_gc(scene, a):
         return nav_enemy_gc(scene, a)
     if a.template == "button":
         return button_gc(scene, a)
+    if a.template == "crate":
+        return crate_gc(scene, a)
     n, anims, art = _art(a)
     idle = f"{n}-{art[0]}"
     trig = None
