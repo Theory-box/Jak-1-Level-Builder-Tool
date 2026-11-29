@@ -104,7 +104,7 @@ def changed(scene, a):
     """'' when the exported files are up to date, else what changed (model / code)."""
     if not glb_exported(a):
         return "never exported"
-    if a.needs_export or a.export_sig != export_inputs(a):
+    if is_dirty(scene, a) or a.export_sig != export_inputs(a):
         return "model, collision or animations changed"
     if a.code_place == "ALWAYS" and a.code_sig != code_signature(scene, a):
         return "code changed"
@@ -135,14 +135,32 @@ def _on_depsgraph(scene, depsgraph):
     if not ids:
         return
     for a in scene.og_custom_actors:
-        if a.needs_export or a.collection is None:
+        key = (scene.name, clean(a.name))
+        if key in _DIRTY or a.needs_export or a.collection is None:
             continue
         objs = set(a.collection.all_objects)
         acts = set()
         if a.armature is not None and a.armature.animation_data:
             acts = {s.action for t in a.armature.animation_data.nla_tracks for s in t.strips if s.action}
         if any((i in objs) if isinstance(i, bpy.types.Object) else (i in acts) for i in ids):
-            a.needs_export = True
+            # (only noted here: writing a property inside this handler can recurse and overflow
+            # Blender's stack; saved into needs_export on save, cleared by an export)
+            _DIRTY.add(key)
+
+
+_DIRTY: set = set()
+
+
+def is_dirty(scene, a):
+    return a.needs_export or (scene.name, clean(a.name)) in _DIRTY
+
+
+@bpy.app.handlers.persistent
+def _on_save(*_args):
+    for sc in bpy.data.scenes:
+        for a in getattr(sc, "og_custom_actors", ()):
+            if (sc.name, clean(a.name)) in _DIRTY:
+                a.needs_export = True
 
 
 def template_parent(etype):
@@ -291,6 +309,15 @@ class OGCustomActor(bpy.types.PropertyGroup):
     crate_amount: IntProperty(name="Amount", default=1, min=1, max=5)
     # Where its code goes; export bookkeeping
     code_place: EnumProperty(name="Code", items=CODE_PLACES, default="LEVEL", update=_place_changed)
+    # the main collision sphere (the game first checks Jak is inside it) and the nav sphere
+    main_mode: EnumProperty(name="Main sphere", items=MAIN_MODES, default="AUTO_ANIM")
+    main_bone: StringProperty(name="Follows", default="",
+                              description="Bone it moves with (empty: the actor's position); Manual: the sphere's bone")
+    nav_mode: EnumProperty(name="Nav sphere", items=NAV_MODES, default="AUTO")
+    nav_value: FloatProperty(name="Radius (m)", default=1.0, min=0.1, unit="LENGTH")
+    nav_avoid: BoolProperty(name="Avoided by nav enemies", default=False,
+                            description="Nav enemies on the same nav mesh walk around it (it needs a nav mesh: its "
+                                        "placed settings)")
     needs_export: BoolProperty(default=False, options={"HIDDEN"})
     export_sig: StringProperty(default="", options={"HIDDEN"})
     code_sig: StringProperty(default="", options={"HIDDEN"})
@@ -367,8 +394,14 @@ def collision_objects(a):
 def collision_spheres(a):
     """The Collision collection's sphere empties (in name order)."""
     c = sub(a, "Collision")
-    return (sorted((o for o in c.all_objects if o.type == "EMPTY" and o.empty_display_type == "SPHERE"),
-                   key=lambda o: o.name) if c is not None else [])
+    return (sorted((o for o in c.all_objects if o.type == "EMPTY" and o.empty_display_type == "SPHERE"
+                    and not o.get("og_ca_main")), key=lambda o: o.name) if c is not None else [])
+
+
+def main_sphere_object(a):
+    """The Manual main sphere's empty (og_ca_main), or None."""
+    c = sub(a, "Collision")
+    return next((o for o in c.all_objects if o.type == "EMPTY" and o.get("og_ca_main")), None) if c else None
 
 
 def sphere_radius(o):
@@ -382,6 +415,12 @@ def used_meshes(a):
 
 COLLIDING = ("basic", "platform", "nav_enemy", "button", "crate", "door")
 CODED = COLLIDING                       # templates with generated code
+MAIN_MODES = [("AUTO_ANIM", "Auto, with animations", "Holds the model, its collision and how far its bones move"),
+              ("AUTO", "Auto, without animations", "Holds the model and its collision at rest (with a bone to follow, "
+                                                   "it moves with the bone)"),
+              ("MANUAL", "Manual", "A sphere empty you place / scale (it can follow a bone like the others)")]
+NAV_MODES = [("AUTO", "Auto", "3/4 of the main sphere's radius (the game's default)"),
+             ("MANUAL", "Manual", "Its own radius")]
 CODE_PLACES = [("LEVEL", "In the level's -obs", "Written into each level that places it, at the level's build"),
                ("ALWAYS", "Own file, always loaded", "Its own file (lt-ca-<name>.gc) in GAME.CGO, written when you "
                                                      "export it: one definition however many levels place it")]
@@ -601,7 +640,7 @@ def origin_point(a):
     return Vector()
 
 
-def auto_bounds(a):
+def auto_bounds(a, anim=True):
     """Radius (m) of a sphere at the actor's origin holding every model vertex and its collision, plus
     the farthest its bones move in its animations (measured by the export: anim_reach). The game
     culls the model and looks for riders with it."""
@@ -615,7 +654,7 @@ def auto_bounds(a):
                 r = max(r, (w @ Vector(c) - p).length)
     for o in used_spheres(a):
         r = max(r, (rest_world(o).translation - p).length + sphere_radius(o))
-    return round((r + a.anim_reach) * 1.1 + 0.5, 1)
+    return round((r + (a.anim_reach if anim else 0.0)) * 1.1 + 0.5, 1)
 
 
 def bounds(a):
@@ -844,6 +883,8 @@ def _checks(scene, a):
     if a.template == "platform" and any(o.og_ca_touch != "NONE" or o.og_ca_attack != "NONE"
                                         for o in used_meshes(a) + used_spheres(a)):
         out.append(("touch / attack reactions only work on a Basic actor", False))
+    if a.template in COLLIDING and a.main_mode == "MANUAL" and main_sphere_object(a) is None:
+        out.append(("Main sphere is Manual but there is no main sphere (Collision panel: Add the Main Sphere)", True))
     if a.template in COLLIDING and a.coll_meshes and not collision_objects(a):
         out.append(("Collision meshes: its Collision collection has no mesh", True))
     for o in used_meshes(a) + used_spheres(a):
@@ -1229,16 +1270,20 @@ class OG_OT_CaSphereAdd(bpy.types.Operator):
     bl_idname = "og.ca_sphere_add"
     bl_label = "Add Collision Sphere"
     bl_options = {"REGISTER", "UNDO"}
+    main: BoolProperty(options={"SKIP_SAVE"}, description="The main sphere (Manual)")
 
     def execute(self, ctx):
         a = active(ctx.scene)
         if a is None or a.collection is None:
             return {"CANCELLED"}
         c = sub(a, "Collision", create=True)
-        o = bpy.data.objects.new(f"{clean(a.name) or 'actor'}-sphere", None)
+        o = bpy.data.objects.new(f"{clean(a.name) or 'actor'}-{'main-' if self.main else ''}sphere", None)
         o.empty_display_type = "SPHERE"
-        o.empty_display_size = 1.0
+        o.empty_display_size = auto_bounds(a) if self.main else 1.0
         o.location = origin_point(a)
+        if self.main:
+            o["og_ca_main"] = 1
+            o.show_name = True
         c.objects.link(o)
         from .collections import select_only
         select_only(o, ctx)
@@ -1339,6 +1384,7 @@ class OG_OT_CaExport(bpy.types.Operator):
                 errs.append(f"{a.name}: {e}")
             else:
                 a.needs_export = False
+                _DIRTY.discard((sc.name, clean(a.name)))
                 a.export_sig = export_inputs(a)
                 if not self.glb_only:
                     a.code_sig = code_signature(sc, a)
@@ -1434,12 +1480,9 @@ class OG_OT_CaCameraRig(bpy.types.Operator):
         v.targets[0].bone_target = CAM_BONE
         v.targets[0].transform_type = "SCALE_X"
         v.targets[0].transform_space = "LOCAL_SPACE"
-        d.expression = f"sensor / 2 * max(sx, 0.0001) / {FOV_K:.6f}"
-        v = d.variables.new()
-        v.name, v.type = "sensor", "SINGLE_PROP"
-        v.targets[0].id_type = "CAMERA"
-        v.targets[0].id = cam.data
-        v.targets[0].data_path = "sensor_width"
+        # (a fixed sensor width: a driver reading the camera's own sensor_width is a dependency cycle)
+        cam.data.sensor_width = 36.0
+        d.expression = f"18.0 * max(sx, 0.0001) / {FOV_K:.6f}"
         sync_anims(a)
         return {"FINISHED"}
 
@@ -1686,6 +1729,34 @@ class OG_PT_CaCollision(_Tab, bpy.types.Panel):
         r.operator("og.ca_sphere_add", text="", icon="ADD")
         for o in collision_spheres(a):
             _prim_box(l, a, o, True)
+        box = l.box()
+        box.prop(a, "main_mode")
+        if a.main_mode == "MANUAL":
+            mo = main_sphere_object(a)
+            if mo is None:
+                box.operator("og.ca_sphere_add", text="Add the Main Sphere", icon="ADD").main = True
+            else:
+                r = box.row(align=True)
+                r.operator("og.ca_select", text="", icon="RESTRICT_SELECT_OFF", emboss=False).name = mo.name
+                r.label(text=f"{mo.name}  ({sphere_radius(mo):.2f} m)", icon="SPHERE")
+                if a.armature is not None:
+                    box.prop_search(mo, "og_ca_bone", a.armature.data, "bones", text="Follows")
+        else:
+            if a.armature is not None:
+                box.prop_search(a, "main_bone", a.armature.data, "bones")
+            g = box.row(); g.enabled = False; g.scale_y = 0.7
+            g.label(text=f"Radius {auto_bounds(a, a.main_mode == 'AUTO_ANIM')} m", icon="INFO")
+        g = box.column(); g.enabled = False; g.scale_y = 0.7
+        g.label(text="The game checks Jak is inside it before the other collision", icon="INFO")
+        box = l.box()
+        r = box.row(align=True)
+        r.prop(a, "nav_mode")
+        if a.nav_mode == "MANUAL":
+            r.prop(a, "nav_value", text="")
+        if a.template == "basic":
+            box.prop(a, "nav_avoid")
+        g = box.column(); g.enabled = False; g.scale_y = 0.7
+        g.label(text="Nav sphere: a radius at the actor's position (nav enemies keep out)", icon="INFO")
         g = l.column(); g.enabled = False; g.scale_y = 0.7
         g.label(text="Follows: empty = the whole actor; or parent it to a bone", icon="INFO")
         g.label(text="Carries Jak: he moves with it as it moves / animates", icon="BLANK1")
@@ -1965,6 +2036,8 @@ def register_props():
     for h in _REFRESH:
         if _on_load_or_undo not in h:
             h.append(_on_load_or_undo)
+    if _on_save not in bpy.app.handlers.save_pre:
+        bpy.app.handlers.save_pre.append(_on_save)
 
 
 @bpy.app.handlers.persistent
@@ -1984,6 +2057,8 @@ def unregister_props():
     for h in _REFRESH:
         if _on_load_or_undo in h:
             h.remove(_on_load_or_undo)
+    if _on_save in bpy.app.handlers.save_pre:
+        bpy.app.handlers.save_pre.remove(_on_save)
     for p in ("og_ca_bone", "og_ca_solid", "og_ca_touch", "og_ca_attack"):
         if hasattr(bpy.types.Object, p):
             delattr(bpy.types.Object, p)

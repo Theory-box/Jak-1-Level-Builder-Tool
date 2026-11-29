@@ -278,9 +278,60 @@ def even_collision_tris(js, binb, names):
     return fixed
 
 
-def post_process(data, anim_names, fix, coll_bones=None, spheres=None):
+# the custom properties build-actor reads (on nodes and materials: MercExtract / gltf_mesh_extract)
+EXTRA_KEYS = ("set_invisible", "set_collision", "ignore", "collide_material", "collide_event", "nolineofsight",
+              "noedge", "collide_mode", "nocamera", "noentity")
+
+
+def gather_extras(objs):
+    """({object name: extras}, {material name: extras}) of the keys build-actor reads. The glTF exporter's
+    own extras are off: they'd also write the whole scene's add-on data (huge, and deep enough to crash)."""
+    def read(idd):
+        out = {}
+        keys = set(idd.keys())
+        rna = idd.bl_rna.properties
+        for k in EXTRA_KEYS:
+            if k in keys:                                 # a plain custom property (our marks)
+                v = idd.get(k)
+            elif k in rna:                                # the add-on's registered collision settings
+                v = getattr(idd, k)
+                if rna[k].type == "ENUM":
+                    v = rna[k].enum_items[v].value if v in rna[k].enum_items else 0
+            else:
+                continue
+            if isinstance(v, (bool, int, float)):
+                out[k] = int(v)
+        return out
+    nodes, mats = {}, {}
+    for o in objs:
+        if o.type != "MESH":
+            continue
+        e = read(o)
+        if e:
+            nodes[o.name] = e
+        for m in o.data.materials:
+            if m is not None and m.name not in mats:
+                me = read(m)
+                if me:
+                    mats[m.name] = me
+    return nodes, mats
+
+
+def apply_extras(js, extras):
+    nodes, mats = extras
+    for n in js.get("nodes", []):
+        if n.get("name") in nodes:
+            n["extras"] = nodes[n["name"]]
+    for m in js.get("materials", []):
+        if m.get("name") in mats:
+            m["extras"] = mats[m["name"]]
+
+
+def post_process(data, anim_names, fix, coll_bones=None, spheres=None, extras=None):
     """Returns (glb bytes, [(collision mesh, joint)] in build-actor's order, [(sphere joint, centre)])."""
     js, binb = _chunks(data)
+    if extras is not None:
+        apply_extras(js, extras)
     dropped = order_animations(js, anim_names)
     unnest_from_joints(js)
     if dropped:
@@ -320,7 +371,7 @@ def _export_glb(scene, objs, path):
         vl.objects.active = objs[0]
         bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, export_yup=True,
                                   export_apply=False, export_skins=True, export_animations=True,
-                                  export_animation_mode="NLA_TRACKS", export_extras=True,
+                                  export_animation_mode="NLA_TRACKS", export_extras=False,
                                   export_vertex_color="ACTIVE", export_cameras=False, export_lights=False)
     finally:
         for o in objs:
@@ -389,6 +440,17 @@ def export_actor(scene, a, glb_only=False):
         for o in CA.used_spheres(a):
             c = CA.rest_world(o).translation - p0
             sph.append((o, CA.collision_bone(o), (c.x, c.z, -c.y), CA.sphere_radius(o)))
+        # the main sphere: last in the list (same bone handling), taken out after
+        mo = CA.main_sphere_object(a) if a.main_mode == "MANUAL" else None
+        if mo is not None:
+            c = CA.rest_world(mo).translation - p0
+            main = (mo, CA.collision_bone(mo), (c.x, c.z, -c.y), CA.sphere_radius(mo))
+        else:
+            mb = a.main_bone if a.armature is not None and a.main_bone in a.armature.data.bones else ""
+            c = (a.armature.matrix_world @ a.armature.data.bones[mb].head_local - p0) if mb else None
+            main = (None, mb, (c.x, c.z, -c.y) if c is not None else (0.0, 0.0, 0.0),
+                    CA.auto_bounds(a, a.main_mode == "AUTO_ANIM"))
+        sph.append(main)
         coll_bones = {o.name: CA.collision_bone(o) for o in CA.used_meshes(a)} if gen_mesh else None
         # collision meshes parented to a bone: out of the skeleton for the export, same place (their bone
         # is coll_bones'; the glTF exporter would nest them in the joints, which build-actor refuses)
@@ -413,6 +475,7 @@ def export_actor(scene, a, glb_only=False):
             o.matrix_world.translation -= p0
             moved.append(o)
         vl.update()
+        extras = gather_extras(objs)                      # (after the collision marks)
         fd, tmp = tempfile.mkstemp(suffix=".glb")
         os.close(fd)
         try:
@@ -431,7 +494,7 @@ def export_actor(scene, a, glb_only=False):
                 log(f"[custom actor] restore step failed: {e}")
         vl.update()
     data, joints, sj = post_process(data, anims, CA.bone_fix_on(scene), coll_bones,
-                                    [(b, c) for _o, b, c, _r in sph])
+                                    [(b, c) for _o, b, c, _r in sph], extras)
     js_out, _bb = _chunks(data)
     got = [x.get("name") for x in js_out.get("animations", [])]
     want = [anim_name(t) for t in anims]
@@ -439,6 +502,8 @@ def export_actor(scene, a, glb_only=False):
         missing = [w for w in want if w not in got]
         return (f"animation(s) {', '.join(missing) or '(order)'} not exported (a muted or empty NLA track, "
                 "or keys only on non-bones): fix or untick them")
+    (_mo, _mb, _mc, main_r), (main_j, main_c) = sph.pop(), sj.pop()
+    main = [main_j] + [round(v, 4) for v in main_c] + [round(main_r, 4)]
     prims = []
     for i, (mname, j) in enumerate(joints):
         o = bpy.data.objects.get(mname)
@@ -454,7 +519,7 @@ def export_actor(scene, a, glb_only=False):
         # (GLB Only still adds a missing build line: a new actor builds either way)
         skin = (js_out.get("skins") or [{}])[0]
         bones = {js_out["nodes"][j].get("name"): s for s, j in enumerate(skin.get("joints", []))}
-        a.coll_data = json.dumps({"sig": sig, "prims": prims, "bones": bones})
+        a.coll_data = json.dumps({"sig": sig, "prims": prims, "bones": bones, "main": main})
         register(name, gen_mesh=gen_mesh)
     if not glb_only:
         write_always(scene, a)
@@ -589,7 +654,28 @@ def _prim_core(p):
             "touch" if hit else "indestructible")
 
 
-def _collide_lines(prims, b, ride):
+def main_sphere(a, b):
+    """(transform-index, x, y, z, r) of the main (root) sphere: exported, else the bounds at the origin."""
+    try:
+        m = json.loads(a.coll_data).get("main") if a is not None else None
+    except (ValueError, AttributeError):
+        m = None
+    return tuple(m) if m and len(m) == 5 else (0, 0.0, 0.0, 0.0, b)
+
+
+def _group_sphere(main):
+    j, x, y, z, r = main
+    return [f"      (set! (-> group transform-index) {j})",
+            f"      (set-vector! (-> group local-sphere) (meters {_f(x)}) (meters {_f(y)}) (meters {_f(z)}) (meters {_f(r)}))"]
+
+
+def _nav_radius(a):
+    if a is not None and a.nav_mode == "MANUAL":
+        return f"(meters {_f(a.nav_value)})"
+    return "(* 0.75 (-> cshape root-prim local-sphere w))"
+
+
+def _collide_lines(prims, b, ride, a=None):
     """The collide-shape (a prim group of the exported prims) set as `this`'s root."""
     kinds, acts = set(), set()
     for p in prims:
@@ -605,10 +691,9 @@ def _collide_lines(prims, b, ride):
     out += [f"    (let ((group (new 'process 'collide-shape-prim-group cshape (the uint {len(prims)}) 0)))",
             f"      (set! (-> group prim-core collide-as) (collide-kind {' '.join(sorted(kinds))}))",
             "      (set! (-> group collide-with) (collide-kind target))",
-            f"      (set! (-> group prim-core action) (collide-action {' '.join(sorted(acts))}))",
-            "      (set! (-> group transform-index) 0)",
-            f"      (set-vector! (-> group local-sphere) 0.0 0.0 0.0 (meters {_f(b)}))",
-            "      (set-root-prim! cshape group)"]
+            f"      (set! (-> group prim-core action) (collide-action {' '.join(sorted(acts))}))"]
+    out += _group_sphere(main_sphere(a, b))
+    out += ["      (set-root-prim! cshape group)"]
     for p in prims:
         k, ac, off = _prim_core(p)
         pid = _bits(p)
@@ -627,7 +712,7 @@ def _collide_lines(prims, b, ride):
                 f"        (set-vector! (-> prim local-sphere) {sphere})",
                 "        (append-prim group prim))"]
     out[-1] += ")"
-    out += ["    (set! (-> cshape nav-radius) (* 0.75 (-> cshape root-prim local-sphere w)))",
+    out += [f"    (set! (-> cshape nav-radius) {_nav_radius(a)})",
             "    (backup-collide-with-as cshape)",
             "    (set! (-> this root) cshape))"]
     return out
@@ -640,7 +725,7 @@ def _art(a):
     return n, anims, [f"{x}-ja" for x in anims] or ["idle-ja"]
 
 
-def _nav_collide_lines(prims, b, nav_radius):
+def _nav_collide_lines(prims, b, nav_radius, main=None):
     """A nav enemy's collision (babak's way): spheres / meshes as enemy body (Jak's attacks reach them),
     'Hurts Jak' ones its attack (prim-id 1: nav-enemy's touch handler attacks Jak with those)."""
     out = ["  (let ((cshape (new 'process 'collide-shape-moving this (collide-list-enum usually-hit-by-player))))",
@@ -650,9 +735,9 @@ def _nav_collide_lines(prims, b, nav_radius):
            f"    (let ((group (new 'process 'collide-shape-prim-group cshape (the uint {len(prims)}) 0)))",
            "      (set! (-> group prim-core collide-as) (collide-kind enemy))",
            "      (set! (-> group collide-with) (collide-kind target))",
-           "      (set! (-> group prim-core action) (collide-action solid))",
-           f"      (set-vector! (-> group local-sphere) 0.0 0.0 0.0 (meters {_f(b)}))",
-           "      (set-root-prim! cshape group)"]
+           "      (set! (-> group prim-core action) (collide-action solid))"]
+    out += _group_sphere(main or (0, 0.0, 0.0, 0.0, b))
+    out += ["      (set-root-prim! cshape group)"]
     for p in prims:
         bite = p["touch"] == "HURT"
         if p["kind"] == "mesh":
@@ -720,7 +805,7 @@ def nav_enemy_gc(scene, a):
            f"    :use-flee #t :use-proximity-notice #t :use-jump-blocked {jump} :use-jump-patrol #f",
            "    :gnd-collide-with (collide-kind background) :debug-draw-neck #f :debug-draw-jump #f))",
            f"(defmethod initialize-collision ((this {n}))"]
-    out += _nav_collide_lines(prims, b, a.nav_radius)
+    out += _nav_collide_lines(prims, b, a.nav_radius, main_sphere(a, b))
     out += ["  0", "  (none))",
             f"(defmethod nav-enemy-method-48 ((this {n}))",
             f"  (initialize-skeleton this *{n}-sg* '())",
@@ -743,7 +828,7 @@ def door_gc(scene, a):
            f"(deftype {n} (eco-door)", "  ())",
            f"(def-actor {n} :bounds (0 0 0 {_f(b)}) :art ({' '.join(art)}))",
            f"(defmethod eco-door-method-24 ((this {n}))"]
-    out += _collide_lines(prims, b, ride=False)
+    out += _collide_lines(prims, b, ride=False, a=a)
     out += ["  0", "  (none))",
             f"(defmethod eco-door-method-25 ((this {n}))",
             f"  (initialize-skeleton this *{n}-sg* '())",
@@ -860,7 +945,7 @@ def crate_gc(scene, a):
            "      (set! (-> group collide-with) (collide-kind target))",
            "      (set! (-> group prim-core action) (collide-action solid rider-plat-sticky))",
            "      (set! (-> group prim-core offense) (collide-offense touch))",
-           f"      (set-vector! (-> group local-sphere) 0.0 0.0 0.0 (meters {_f(b)}))",
+           ] + _group_sphere(main_sphere(a, b)) + [
            "      (set-root-prim! cshape group)"]
     for p in prims:
         if p["kind"] == "mesh":
@@ -878,7 +963,7 @@ def crate_gc(scene, a):
                 f"        (set-vector! (-> prim local-sphere) {sphere})",
                 "        (append-prim group prim))"]
     out[-1] += ")"
-    out += ["    (set! (-> cshape nav-radius) (* 0.75 (-> cshape root-prim local-sphere w)))",
+    out += [f"    (set! (-> cshape nav-radius) {_nav_radius(a)})",
             "    (backup-collide-with-as cshape)",
             "    (set! (-> this root) cshape))",
             "  (set! (-> this fact) (new 'process 'fact-info this (pickup-type eco-pill-random) (-> *FACT-bank* default-pill-inc)))",
@@ -943,7 +1028,7 @@ def button_gc(scene, a):
            "  (ja-post)",
            "  (none))",
            f"(defmethod basebutton-method-27 ((this {n}))"]
-    out += _collide_lines(prims, b, ride=True)
+    out += _collide_lines(prims, b, ride=True, a=a)
     out += ["  (-> this root))"]
     # how it is pressed (Button panel): the game's up-idle with flop / touch / Flut Flut
     press = ["(basebutton-method-29 self (-> self event-going-down) (-> self notify-actor))",
@@ -997,7 +1082,7 @@ def platform_gc(scene, a):
     if not a.plat_particles:
         out += [f"(defmethod baseplat-method-25 ((this {n}))", "  (the-as sparticle-launch-group 0))"]
     out += [f"(defmethod baseplat-method-24 ((this {n}))"]
-    out += _collide_lines(prims, b, ride=True)
+    out += _collide_lines(prims, b, ride=True, a=a)
     out += ["  0", "  (none))"]
     return out
 
@@ -1122,11 +1207,13 @@ def actor_gc(scene, a):
     else:
         if ride:
             out += ["  (logior! (-> this mask) (process-mask platform))"]
-        out += _collide_lines(prims, b, ride)
+        out += _collide_lines(prims, b, ride, a=a)
     out += ["  (process-drawable-from-entity! this arg0)",
             f"  (initialize-skeleton this *{n}-sg* '())"]
     if prims:
         out += ["  (transform-post)"]
+        if a.nav_avoid:                                   # nav enemies on its nav mesh walk around it
+            out += ["  (nav-mesh-connect this (-> this root) (the-as nav-control #f))"]
     out += [f"  (go {n}-idle)", "  (none))"]
     return out
 
