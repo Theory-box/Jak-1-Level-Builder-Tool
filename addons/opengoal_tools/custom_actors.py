@@ -1415,7 +1415,8 @@ class OG_OT_CaCopyEnemySounds(bpy.types.Operator):
         n = 0
         for role, _f, _need, _fb in NAV_ROLES:
             tags = (e.get("roles") or {}).get(role) or []
-            snd = next((t.get("sound") for t in tags if t.get("sound")), "")
+            silent = set(e.get("silent") or [])         # (tags in no sound bank: silent in the game too)
+            snd = next((t.get("sound") for t in tags if t.get("sound") and t.get("sound") not in silent), "")
             setattr(a, "snd_" + role.replace("-", "_"), snd)
             n += bool(snd)
         banks = ", ".join(x for x in e.get("banks", []) if x != "common")

@@ -1,0 +1,1979 @@
+{
+ "aphid": {
+  "banks": [
+   "jungle"
+  ],
+  "label": "Aphid",
+  "roles": {
+   "die": [
+    {
+     "frame": 1,
+     "sound": "aphid-dies"
+    }
+   ],
+   "idle": [],
+   "notice": [],
+   "run": [
+    {
+     "frame": 0,
+     "sound": "aphid-step"
+    },
+    {
+     "frame": 2,
+     "sound": "aphid-step"
+    },
+    {
+     "frame": 6,
+     "sound": "aphid-step"
+    },
+    {
+     "frame": 8,
+     "sound": "aphid-step"
+    }
+   ],
+   "taunt": [
+    {
+     "frame": 1,
+     "sound": "aphid-roar"
+    }
+   ],
+   "turn": [],
+   "victory": [
+    {
+     "frame": 1,
+     "sound": "aphid-roar"
+    }
+   ],
+   "walk": [
+    {
+     "frame": 0,
+     "sound": "aphid-step"
+    },
+    {
+     "frame": 2,
+     "sound": "aphid-step"
+    },
+    {
+     "frame": 6,
+     "sound": "aphid-step"
+    },
+    {
+     "frame": 8,
+     "sound": "aphid-step"
+    }
+   ]
+  },
+  "silent": []
+ },
+ "babak": {
+  "banks": [
+   "common"
+  ],
+  "label": "Babak (Lurker)",
+  "roles": {
+   "die": [
+    {
+     "frame": 1,
+     "sound": "babak-dies"
+    }
+   ],
+   "idle": [
+    {
+     "frame": 21,
+     "sound": "babak-breathin"
+    },
+    {
+     "frame": 55,
+     "sound": "babak-breathout"
+    }
+   ],
+   "jump": [
+    {
+     "frame": 14,
+     "sound": "jump-low"
+    }
+   ],
+   "jump-land": [
+    {
+     "frame": 43,
+     "sound": "run-step-right"
+    },
+    {
+     "frame": 45,
+     "sound": "walk-step-left"
+    }
+   ],
+   "notice": [
+    {
+     "frame": 1,
+     "sound": "jump"
+    },
+    {
+     "frame": 5,
+     "sound": "babak-taunt"
+    }
+   ],
+   "run": [
+    {
+     "frame": 1,
+     "sound": "babak-taunt"
+    },
+    {
+     "frame": 17,
+     "sound": "babak-charge"
+    },
+    {
+     "frame": 39,
+     "sound": "run-step-right"
+    },
+    {
+     "frame": 44,
+     "sound": "walk-step-right"
+    }
+   ],
+   "taunt": [
+    {
+     "frame": 1,
+     "sound": "babak-roar"
+    },
+    {
+     "frame": 22,
+     "sound": "babak-win"
+    },
+    {
+     "frame": 33,
+     "sound": "babak-chest"
+    },
+    {
+     "frame": 45,
+     "sound": "babak-chest"
+    },
+    {
+     "frame": 53,
+     "sound": "babak-chest"
+    },
+    {
+     "frame": 62,
+     "sound": "babak-chest"
+    }
+   ],
+   "turn": [
+    {
+     "frame": 2,
+     "sound": "babak-taunt"
+    }
+   ],
+   "victory": [
+    {
+     "frame": 1,
+     "sound": "babak-roar"
+    },
+    {
+     "frame": 22,
+     "sound": "babak-win"
+    },
+    {
+     "frame": 33,
+     "sound": "babak-chest"
+    },
+    {
+     "frame": 45,
+     "sound": "babak-chest"
+    },
+    {
+     "frame": 53,
+     "sound": "babak-chest"
+    },
+    {
+     "frame": 62,
+     "sound": "babak-chest"
+    }
+   ],
+   "walk": [
+    {
+     "frame": 27,
+     "sound": "babk-taunt"
+    },
+    {
+     "frame": 30,
+     "joint": 22,
+     "sound": "slide-poof"
+    },
+    {
+     "frame": 69,
+     "sound": "walk-step-left"
+    },
+    {
+     "frame": 75,
+     "joint": 18,
+     "sound": "slide-poof"
+    }
+   ]
+  },
+  "silent": [
+   "babak-breathout",
+   "babak-charge",
+   "babak-giveup",
+   "babak-win",
+   "slide-poof"
+  ]
+ },
+ "babak-with-cannon": {
+  "banks": [
+   "common"
+  ],
+  "label": "Babak with cannon (Lurker)",
+  "roles": {
+   "die": [
+    {
+     "frame": 1,
+     "sound": "babak-dies"
+    }
+   ],
+   "idle": [
+    {
+     "frame": 21,
+     "sound": "babak-breathin"
+    },
+    {
+     "frame": 55,
+     "sound": "babak-breathout"
+    }
+   ],
+   "jump": [
+    {
+     "frame": 14,
+     "sound": "jump-low"
+    }
+   ],
+   "jump-land": [
+    {
+     "frame": 43,
+     "sound": "run-step-right"
+    },
+    {
+     "frame": 45,
+     "sound": "walk-step-left"
+    }
+   ],
+   "notice": [
+    {
+     "frame": 1,
+     "sound": "jump"
+    },
+    {
+     "frame": 5,
+     "sound": "babak-taunt"
+    }
+   ],
+   "run": [
+    {
+     "frame": 1,
+     "sound": "babak-taunt"
+    },
+    {
+     "frame": 17,
+     "sound": "babak-charge"
+    },
+    {
+     "frame": 39,
+     "sound": "run-step-right"
+    },
+    {
+     "frame": 44,
+     "sound": "walk-step-right"
+    }
+   ],
+   "taunt": [
+    {
+     "frame": 1,
+     "sound": "babak-roar"
+    },
+    {
+     "frame": 22,
+     "sound": "babak-win"
+    },
+    {
+     "frame": 33,
+     "sound": "babak-chest"
+    },
+    {
+     "frame": 45,
+     "sound": "babak-chest"
+    },
+    {
+     "frame": 53,
+     "sound": "babak-chest"
+    },
+    {
+     "frame": 62,
+     "sound": "babak-chest"
+    }
+   ],
+   "turn": [
+    {
+     "frame": 2,
+     "sound": "babak-taunt"
+    }
+   ],
+   "victory": [
+    {
+     "frame": 1,
+     "sound": "babak-roar"
+    },
+    {
+     "frame": 22,
+     "sound": "babak-win"
+    },
+    {
+     "frame": 33,
+     "sound": "babak-chest"
+    },
+    {
+     "frame": 45,
+     "sound": "babak-chest"
+    },
+    {
+     "frame": 53,
+     "sound": "babak-chest"
+    },
+    {
+     "frame": 62,
+     "sound": "babak-chest"
+    }
+   ],
+   "walk": [
+    {
+     "frame": 27,
+     "sound": "babk-taunt"
+    },
+    {
+     "frame": 30,
+     "joint": 22,
+     "sound": "slide-poof"
+    },
+    {
+     "frame": 69,
+     "sound": "walk-step-left"
+    },
+    {
+     "frame": 75,
+     "joint": 18,
+     "sound": "slide-poof"
+    }
+   ]
+  },
+  "silent": [
+   "babak-breathout",
+   "babak-charge",
+   "babak-giveup",
+   "babak-win",
+   "slide-poof"
+  ]
+ },
+ "baby-spider": {
+  "banks": [
+   "common",
+   "darkcave",
+   "jungle",
+   "jungleb",
+   "maincave",
+   "robocave"
+  ],
+  "label": "Baby Spider",
+  "roles": {
+   "die": [
+    {
+     "frame": 4,
+     "sound": "bab-spid-dies"
+    }
+   ],
+   "idle": [],
+   "jump": [
+    {
+     "frame": 1,
+     "sound": "jump"
+    }
+   ],
+   "jump-land": [],
+   "notice": [
+    {
+     "frame": 1,
+     "sound": "bab-spid-roar"
+    }
+   ],
+   "run": [
+    {
+     "frame": 0,
+     "sound": "bab-spid-roar"
+    },
+    {
+     "frame": 6,
+     "sound": "spider-step"
+    },
+    {
+     "frame": 10,
+     "sound": "spider-step"
+    },
+    {
+     "frame": 14,
+     "sound": "spider-step"
+    }
+   ],
+   "taunt": [
+    {
+     "frame": 1,
+     "sound": "bab-spid-roar"
+    }
+   ],
+   "turn": [
+    {
+     "frame": 0,
+     "sound": "bab-spid-roar"
+    },
+    {
+     "frame": 6,
+     "sound": "spider-step"
+    },
+    {
+     "frame": 10,
+     "sound": "spider-step"
+    },
+    {
+     "frame": 14,
+     "sound": "spider-step"
+    }
+   ],
+   "victory": [
+    {
+     "frame": 1,
+     "sound": "bab-spid-roar"
+    }
+   ],
+   "walk": [
+    {
+     "frame": 0,
+     "sound": "bab-spid-roar"
+    },
+    {
+     "frame": 6,
+     "sound": "spider-step"
+    },
+    {
+     "frame": 10,
+     "sound": "spider-step"
+    },
+    {
+     "frame": 14,
+     "sound": "spider-step"
+    }
+   ]
+  },
+  "silent": []
+ },
+ "billy-rat": {
+  "banks": [
+   "swamp"
+  ],
+  "label": "billy-rat",
+  "roles": {
+   "die": [
+    {
+     "frame": 1,
+     "sound": "lurkrat-dies"
+    }
+   ],
+   "idle": [
+    {
+     "frame": 1,
+     "sound": "lurkrat-idle"
+    }
+   ],
+   "jump": [
+    {
+     "frame": 1,
+     "sound": "lurkrat-walk"
+    }
+   ],
+   "jump-land": [
+    {
+     "frame": 1,
+     "sound": "lurkrat-bounce"
+    }
+   ],
+   "notice": [
+    {
+     "frame": 1,
+     "sound": "lurkrat-notice"
+    }
+   ],
+   "run": [
+    {
+     "frame": 1,
+     "sound": "lurkrat-walk"
+    }
+   ],
+   "taunt": [
+    {
+     "frame": 1,
+     "sound": "rat-celebrate"
+    }
+   ],
+   "turn": [
+    {
+     "frame": 1,
+     "sound": "lurkrat-walk"
+    }
+   ],
+   "victory": [
+    {
+     "frame": 1,
+     "sound": "rat-celebrate"
+    }
+   ],
+   "walk": [
+    {
+     "frame": 1,
+     "sound": "lurkrat-walk"
+    }
+   ]
+  },
+  "silent": [
+   "lurkrat-fall"
+  ]
+ },
+ "bonelurker": {
+  "banks": [
+   "common",
+   "misty"
+  ],
+  "label": "Bone Lurker",
+  "roles": {
+   "die": [
+    {
+     "frame": 2,
+     "sound": "bonelurker-dies"
+    }
+   ],
+   "idle": [],
+   "jump": [
+    {
+     "frame": 14,
+     "sound": "jump-low"
+    }
+   ],
+   "jump-land": [
+    {
+     "frame": 43,
+     "sound": "run-step-right"
+    },
+    {
+     "frame": 45,
+     "sound": "walk-step-left"
+    }
+   ],
+   "notice": [
+    {
+     "frame": 1,
+     "sound": "binelurk-roar"
+    },
+    {
+     "frame": 26,
+     "sound": "walk-step-left"
+    },
+    {
+     "frame": 26,
+     "sound": "bone-stepr"
+    }
+   ],
+   "run": [
+    {
+     "frame": 1,
+     "sound": "bonelurk-roar"
+    },
+    {
+     "frame": 21,
+     "sound": "run-step-left"
+    },
+    {
+     "frame": 21,
+     "sound": "bone-stepl"
+    },
+    {
+     "frame": 24,
+     "sound": "bone-smallswing"
+    },
+    {
+     "frame": 46,
+     "sound": "run-step-right"
+    },
+    {
+     "frame": 46,
+     "sound": "bone-stepr"
+    }
+   ],
+   "taunt": [],
+   "turn": [],
+   "victory": [],
+   "walk": [
+    {
+     "frame": 35,
+     "sound": "walk-step-left"
+    },
+    {
+     "frame": 35,
+     "sound": "bone-stepl"
+    },
+    {
+     "frame": 82,
+     "sound": "walk-step-right"
+    },
+    {
+     "frame": 82,
+     "sound": "bone-stepr"
+    }
+   ]
+  },
+  "silent": [
+   "binelurk-roar",
+   "bonelurk-raor"
+  ]
+ },
+ "citb-bunny": {
+  "banks": [
+   "common",
+   "citadel",
+   "snow"
+  ],
+  "label": "Citadel Bunny Lurker",
+  "roles": {
+   "die": [
+    {
+     "frame": 2,
+     "sound": "snow-bunny2"
+    }
+   ],
+   "idle": [],
+   "jump": [
+    {
+     "frame": 1,
+     "sound": "jump"
+    },
+    {
+     "frame": 1,
+     "sound": "snow-bunny2"
+    }
+   ],
+   "jump-land": [
+    {
+     "frame": 1,
+     "sound": "snow-bunny2"
+    }
+   ],
+   "notice": [
+    {
+     "frame": 1,
+     "sound": "snow-bunny1"
+    }
+   ],
+   "run": [],
+   "taunt": [
+    {
+     "frame": 1,
+     "sound": "snow-bunny1"
+    }
+   ],
+   "turn": [],
+   "victory": [
+    {
+     "frame": 1,
+     "sound": "snow-bunny1"
+    }
+   ],
+   "walk": []
+  },
+  "silent": []
+ },
+ "double-lurker": {
+  "banks": [
+   "common",
+   "sunken"
+  ],
+  "label": "Double Lurker",
+  "roles": {
+   "die": [
+    {
+     "frame": 0,
+     "sound": "splitb-dies"
+    }
+   ],
+   "idle": [
+    {
+     "frame": 2,
+     "sound": "splitb-breathin"
+    }
+   ],
+   "notice": [
+    {
+     "frame": 2,
+     "sound": "splitb-spot"
+    }
+   ],
+   "run": [
+    {
+     "frame": 3,
+     "sound": "split-steps"
+    },
+    {
+     "frame": 34,
+     "sound": "split-steps"
+    }
+   ],
+   "taunt": [
+    {
+     "frame": 2,
+     "sound": "splitb-roar"
+    },
+    {
+     "frame": 26,
+     "sound": "split-steps"
+    }
+   ],
+   "victory": [
+    {
+     "frame": 2,
+     "sound": "splitb-roar"
+    },
+    {
+     "frame": 26,
+     "sound": "split-steps"
+    }
+   ],
+   "walk": [
+    {
+     "frame": 40,
+     "sound": "split-steps"
+    },
+    {
+     "frame": 80,
+     "sound": "split-steps"
+    },
+    {
+     "frame": 120,
+     "sound": "split-steps"
+    },
+    {
+     "frame": 159,
+     "sound": "split-steps"
+    }
+   ]
+  },
+  "silent": [
+   "splitb-roars"
+  ]
+ },
+ "double-lurker-top": {
+  "banks": [
+   "common",
+   "sunken"
+  ],
+  "label": "double-lurker-top",
+  "roles": {
+   "die": [
+    {
+     "frame": 0,
+     "sound": "splita-dies"
+    }
+   ],
+   "idle": [
+    {
+     "frame": 0,
+     "sound": "splita-charge"
+    }
+   ],
+   "notice": [
+    {
+     "frame": 0,
+     "sound": "splita-spot"
+    }
+   ],
+   "run": [
+    {
+     "frame": 0,
+     "sound": "splita-taunt"
+    },
+    {
+     "frame": 3,
+     "sound": "split-steps"
+    },
+    {
+     "frame": 23,
+     "sound": "split-steps"
+    }
+   ],
+   "taunt": [
+    {
+     "frame": 0,
+     "sound": "splita-roar"
+    },
+    {
+     "frame": 26,
+     "sound": "split-steps"
+    }
+   ],
+   "victory": [
+    {
+     "frame": 0,
+     "sound": "splita-roar"
+    },
+    {
+     "frame": 26,
+     "sound": "split-steps"
+    }
+   ],
+   "walk": [
+    {
+     "frame": 0,
+     "sound": "splitb-taunt"
+    },
+    {
+     "frame": 30,
+     "sound": "split-steps"
+    },
+    {
+     "frame": 58,
+     "sound": "split-steps"
+    }
+   ]
+  },
+  "silent": []
+ },
+ "green-eco-lurker": {
+  "banks": [
+   "common",
+   "finalboss"
+  ],
+  "label": "Green Eco Lurker",
+  "roles": {
+   "die": [
+    {
+     "frame": 1,
+     "sound": "blob-dies"
+    }
+   ],
+   "idle": [
+    {
+     "frame": 21,
+     "sound": "babak-breathin"
+    },
+    {
+     "frame": 55,
+     "sound": "babak-breathout"
+    }
+   ],
+   "jump": [],
+   "jump-land": [
+    {
+     "frame": 31,
+     "sound": "blob-land"
+    }
+   ],
+   "notice": [
+    {
+     "frame": 2,
+     "sound": "babak-alarmed"
+    }
+   ],
+   "run": [
+    {
+     "frame": 1,
+     "sound": "babak-taunt"
+    },
+    {
+     "frame": 17,
+     "sound": "babak-charge"
+    },
+    {
+     "frame": 39,
+     "sound": "run-step-right"
+    },
+    {
+     "frame": 44,
+     "sound": "walk-step-right"
+    }
+   ],
+   "taunt": [
+    {
+     "frame": 1,
+     "sound": "blob-roar"
+    },
+    {
+     "frame": 22,
+     "sound": "babak-win"
+    },
+    {
+     "frame": 33,
+     "sound": "babak-chest"
+    },
+    {
+     "frame": 45,
+     "sound": "babak-chest"
+    },
+    {
+     "frame": 53,
+     "sound": "babak-chest"
+    },
+    {
+     "frame": 62,
+     "sound": "babak-chest"
+    }
+   ],
+   "turn": [],
+   "victory": [
+    {
+     "frame": 1,
+     "sound": "blob-roar"
+    },
+    {
+     "frame": 22,
+     "sound": "babak-win"
+    },
+    {
+     "frame": 33,
+     "sound": "babak-chest"
+    },
+    {
+     "frame": 45,
+     "sound": "babak-chest"
+    },
+    {
+     "frame": 53,
+     "sound": "babak-chest"
+    },
+    {
+     "frame": 62,
+     "sound": "babak-chest"
+    }
+   ],
+   "walk": [
+    {
+     "frame": 1,
+     "sound": "babak-taunt"
+    },
+    {
+     "frame": 17,
+     "sound": "babak-charge"
+    },
+    {
+     "frame": 39,
+     "sound": "run-step-right"
+    },
+    {
+     "frame": 44,
+     "sound": "walk-step-right"
+    }
+   ]
+  },
+  "silent": [
+   "babak-alarmed",
+   "babak-breathout",
+   "babak-charge",
+   "babak-win"
+  ]
+ },
+ "hopper": {
+  "banks": [
+   "common",
+   "jungle",
+   "jungleb"
+  ],
+  "label": "Hopper",
+  "roles": {
+   "die": [
+    {
+     "frame": 1,
+     "sound": "frog-dies"
+    }
+   ],
+   "idle": [
+    {
+     "frame": 1,
+     "sound": "frog-idle"
+    }
+   ],
+   "jump": [
+    {
+     "frame": 1,
+     "sound": "jump"
+    },
+    {
+     "frame": 15,
+     "sound": "frog-jump"
+    }
+   ],
+   "jump-land": [
+    {
+     "frame": 37,
+     "sound": "walk-step-left"
+    }
+   ],
+   "notice": [
+    {
+     "frame": 1,
+     "sound": "frog-idle"
+    }
+   ],
+   "run": [
+    {
+     "frame": 1,
+     "sound": "frog-idle"
+    }
+   ],
+   "taunt": [
+    {
+     "frame": 1,
+     "sound": "frogspeak"
+    }
+   ],
+   "turn": [
+    {
+     "frame": 7,
+     "sound": "frog-idle"
+    }
+   ],
+   "victory": [
+    {
+     "frame": 1,
+     "sound": "frogspeak"
+    }
+   ],
+   "walk": [
+    {
+     "frame": 1,
+     "sound": "frog-idle"
+    }
+   ]
+  },
+  "silent": [
+   "frog-jump"
+  ]
+ },
+ "ice-cube": {
+  "banks": [
+   "common",
+   "snow"
+  ],
+  "label": "Ice Cube",
+  "roles": {
+   "die": [
+    {
+     "frame": 1,
+     "sound": "jump"
+    },
+    {
+     "frame": 2,
+     "sound": "ice-monster2"
+    }
+   ],
+   "idle": [
+    {
+     "frame": 21,
+     "sound": "babak-breathin"
+    },
+    {
+     "frame": 55,
+     "sound": "babak-breathout"
+    }
+   ],
+   "jump": [
+    {
+     "frame": 1,
+     "sound": "icelurk-step"
+    },
+    {
+     "frame": 2,
+     "sound": "ice-monster4"
+    },
+    {
+     "frame": 10,
+     "sound": "icelurk-step"
+    }
+   ],
+   "jump-land": [
+    {
+     "frame": 1,
+     "sound": "icelurk-step"
+    },
+    {
+     "frame": 2,
+     "sound": "ice-monster4"
+    },
+    {
+     "frame": 10,
+     "sound": "icelurk-step"
+    }
+   ],
+   "notice": [
+    {
+     "frame": 1,
+     "sound": "jump"
+    },
+    {
+     "frame": 2,
+     "sound": "ice-monster2"
+    }
+   ],
+   "run": [
+    {
+     "frame": 1,
+     "sound": "icelurk-step"
+    },
+    {
+     "frame": 2,
+     "sound": "ice-monster4"
+    },
+    {
+     "frame": 10,
+     "sound": "icelurk-step"
+    }
+   ],
+   "taunt": [
+    {
+     "frame": 1,
+     "sound": "jump"
+    },
+    {
+     "frame": 2,
+     "sound": "ice-monster2"
+    }
+   ],
+   "victory": [
+    {
+     "frame": 1,
+     "sound": "jump"
+    },
+    {
+     "frame": 2,
+     "sound": "ice-monster2"
+    }
+   ],
+   "walk": [
+    {
+     "frame": 1,
+     "sound": "icelurk-step"
+    },
+    {
+     "frame": 2,
+     "sound": "ice-monster4"
+    },
+    {
+     "frame": 10,
+     "sound": "icelurk-step"
+    }
+   ]
+  },
+  "silent": [
+   "babak-breathout"
+  ]
+ },
+ "junglefish": {
+  "banks": [
+   "common",
+   "jungle",
+   "jungleb"
+  ],
+  "label": "Jungle Fish",
+  "roles": {
+   "die": [
+    {
+     "frame": 1,
+     "sound": "lurkerfish-swim"
+    },
+    {
+     "frame": 14,
+     "sound": "lurkerfish-dies"
+    }
+   ],
+   "idle": [
+    {
+     "frame": 1,
+     "sound": "lurkerfish-swim"
+    }
+   ],
+   "notice": [
+    {
+     "frame": 1,
+     "sound": "lurkerfish-swim"
+    }
+   ],
+   "run": [
+    {
+     "frame": 1,
+     "sound": "lurkerfish-swim"
+    }
+   ],
+   "taunt": [
+    {
+     "frame": 1,
+     "sound": "lurkerfish-swim"
+    }
+   ],
+   "victory": [
+    {
+     "frame": 1,
+     "sound": "lurkerfish-swim"
+    }
+   ],
+   "walk": [
+    {
+     "frame": 1,
+     "sound": "lurkerfish-swim"
+    }
+   ]
+  },
+  "silent": []
+ },
+ "kermit": {
+  "banks": [
+   "swamp"
+  ],
+  "label": "Kermit (Lurker)",
+  "roles": {
+   "die": [
+    {
+     "frame": 0,
+     "sound": "kermit-dies"
+    }
+   ],
+   "idle": [],
+   "jump": [
+    {
+     "frame": 2,
+     "sound": "kermit-speak1"
+    }
+   ]
+  },
+  "silent": []
+ },
+ "lightning-mole": {
+  "banks": [
+   "rolling"
+  ],
+  "label": "Lightning Mole",
+  "roles": {
+   "idle": [
+    {
+     "frame": 1,
+     "sound": "mole-taunt-2"
+    }
+   ],
+   "notice": [
+    {
+     "frame": 0,
+     "sound": "mole-taunt-1"
+    }
+   ],
+   "run": [],
+   "victory": [
+    {
+     "frame": 1,
+     "sound": "mole-taunt-2"
+    }
+   ],
+   "walk": []
+  },
+  "silent": []
+ },
+ "lurkercrab": {
+  "banks": [
+   "common",
+   "beach"
+  ],
+  "label": "Lurker Crab",
+  "roles": {
+   "die": [
+    {
+     "frame": 2,
+     "sound": "lurkercrab-dies"
+    }
+   ],
+   "idle": [
+    {
+     "frame": 8,
+     "sound": "shell-up"
+    }
+   ],
+   "jump": [
+    {
+     "frame": 3,
+     "sound": "crab-walk2"
+    },
+    {
+     "frame": 7,
+     "sound": "crab-walk1"
+    },
+    {
+     "frame": 11,
+     "sound": "crab-walk2"
+    },
+    {
+     "frame": 15,
+     "sound": "crab-walk3"
+    },
+    {
+     "frame": 19,
+     "sound": "crab-walk2"
+    },
+    {
+     "frame": 23,
+     "sound": "crab-walk1"
+    },
+    {
+     "frame": 27,
+     "sound": "crab-walk2"
+    }
+   ],
+   "jump-land": [
+    {
+     "frame": 3,
+     "sound": "crab-walk2"
+    },
+    {
+     "frame": 7,
+     "sound": "crab-walk1"
+    },
+    {
+     "frame": 11,
+     "sound": "crab-walk2"
+    },
+    {
+     "frame": 15,
+     "sound": "crab-walk3"
+    },
+    {
+     "frame": 19,
+     "sound": "crab-walk2"
+    },
+    {
+     "frame": 23,
+     "sound": "crab-walk1"
+    },
+    {
+     "frame": 27,
+     "sound": "crab-walk2"
+    }
+   ],
+   "notice": [
+    {
+     "frame": 8,
+     "sound": "shell-up"
+    }
+   ],
+   "run": [
+    {
+     "frame": 3,
+     "sound": "crab-walk2"
+    },
+    {
+     "frame": 7,
+     "sound": "crab-walk1"
+    },
+    {
+     "frame": 11,
+     "sound": "crab-walk2"
+    },
+    {
+     "frame": 15,
+     "sound": "crab-walk3"
+    },
+    {
+     "frame": 19,
+     "sound": "crab-walk2"
+    },
+    {
+     "frame": 23,
+     "sound": "crab-walk1"
+    },
+    {
+     "frame": 27,
+     "sound": "crab-walk2"
+    }
+   ],
+   "taunt": [
+    {
+     "frame": 8,
+     "sound": "shell-up"
+    }
+   ],
+   "victory": [
+    {
+     "frame": 8,
+     "sound": "shell-up"
+    }
+   ],
+   "walk": [
+    {
+     "frame": 3,
+     "sound": "crab-walk2"
+    },
+    {
+     "frame": 7,
+     "sound": "crab-walk1"
+    },
+    {
+     "frame": 11,
+     "sound": "crab-walk2"
+    },
+    {
+     "frame": 15,
+     "sound": "crab-walk3"
+    },
+    {
+     "frame": 19,
+     "sound": "crab-walk2"
+    },
+    {
+     "frame": 23,
+     "sound": "crab-walk1"
+    },
+    {
+     "frame": 27,
+     "sound": "crab-walk2"
+    }
+   ]
+  },
+  "silent": []
+ },
+ "lurkerpuppy": {
+  "banks": [
+   "common",
+   "beach"
+  ],
+  "label": "Lurker Puppy",
+  "roles": {
+   "die": [
+    {
+     "frame": 1,
+     "sound": "lurkerdog-dies"
+    }
+   ],
+   "idle": [
+    {
+     "frame": 6,
+     "sound": "lurkerdog-idle"
+    }
+   ],
+   "jump": [
+    {
+     "frame": 1,
+     "sound": "jump"
+    },
+    {
+     "frame": 4,
+     "sound": "lurkerdog-bite"
+    }
+   ],
+   "jump-land": [],
+   "notice": [
+    {
+     "frame": 0,
+     "sound": "puppy-bark"
+    },
+    {
+     "frame": 8,
+     "sound": "run-step-left"
+    },
+    {
+     "frame": 9,
+     "sound": "walk-step-right"
+    }
+   ],
+   "run": [
+    {
+     "frame": 2,
+     "sound": "run-step-left"
+    },
+    {
+     "frame": 3,
+     "sound": "run-step-right"
+    },
+    {
+     "frame": 4,
+     "sound": "walk-step-right"
+    }
+   ],
+   "taunt": [
+    {
+     "frame": 0,
+     "sound": "puppy-bark"
+    },
+    {
+     "frame": 8,
+     "sound": "run-step-left"
+    },
+    {
+     "frame": 9,
+     "sound": "walk-step-right"
+    }
+   ],
+   "turn": [
+    {
+     "frame": 8,
+     "sound": "walk-step-right"
+    },
+    {
+     "frame": 14,
+     "sound": "walk-step-left"
+    }
+   ],
+   "victory": [
+    {
+     "frame": 0,
+     "sound": "puppy-bark"
+    },
+    {
+     "frame": 8,
+     "sound": "run-step-left"
+    },
+    {
+     "frame": 9,
+     "sound": "walk-step-right"
+    }
+   ],
+   "walk": [
+    {
+     "frame": 8,
+     "sound": "walk-step-right"
+    },
+    {
+     "frame": 14,
+     "sound": "walk-step-left"
+    }
+   ]
+  },
+  "silent": []
+ },
+ "muse": {
+  "banks": [
+   "common",
+   "misty"
+  ],
+  "label": "Muse",
+  "roles": {
+   "die": [],
+   "idle": [],
+   "jump": [
+    {
+     "frame": 2,
+     "sound": "muse-taunt-2"
+    }
+   ],
+   "jump-land": [
+    {
+     "frame": 2,
+     "sound": "muse-taunt-1"
+    }
+   ],
+   "notice": [],
+   "run": [
+    {
+     "frame": 2,
+     "sound": "walk-sand2"
+    },
+    {
+     "frame": 5,
+     "sound": "run-step-left"
+    },
+    {
+     "frame": 8,
+     "sound": "run-step-right"
+    }
+   ],
+   "taunt": [],
+   "victory": [],
+   "walk": [
+    {
+     "frame": 2,
+     "sound": "walk-sand2"
+    },
+    {
+     "frame": 5,
+     "sound": "run-step-left"
+    },
+    {
+     "frame": 8,
+     "sound": "run-step-right"
+    }
+   ]
+  },
+  "silent": []
+ },
+ "ram-boss": {
+  "banks": [
+   "common",
+   "snow"
+  ],
+  "label": "Ram Boss",
+  "roles": {
+   "die": [
+    {
+     "frame": 1,
+     "sound": "ice-monster3"
+    }
+   ],
+   "idle": [],
+   "jump": [],
+   "jump-land": [],
+   "notice": [
+    {
+     "frame": 1,
+     "sound": "ice-monster1"
+    }
+   ],
+   "run": [
+    {
+     "frame": 0,
+     "joint": 39,
+     "sound": "ramboss-step"
+    },
+    {
+     "frame": 4,
+     "joint": 43,
+     "sound": "ramboss-step"
+    }
+   ],
+   "taunt": [
+    {
+     "frame": 0,
+     "sound": "ramboss-laugh"
+    }
+   ],
+   "victory": [
+    {
+     "frame": 0,
+     "sound": "ramboss-laugh"
+    }
+   ],
+   "walk": [
+    {
+     "frame": 0,
+     "joint": 39,
+     "sound": "ramboss-step"
+    },
+    {
+     "frame": 4,
+     "joint": 43,
+     "sound": "ramboss-step"
+    }
+   ]
+  },
+  "silent": []
+ },
+ "sharkey": {
+  "banks": [],
+  "label": "Lurker Shark",
+  "roles": {
+   "die": [],
+   "idle": [],
+   "notice": [],
+   "run": [],
+   "taunt": [],
+   "victory": [],
+   "walk": []
+  },
+  "silent": []
+ },
+ "snow-bunny": {
+  "banks": [
+   "common",
+   "citadel",
+   "snow"
+  ],
+  "label": "Snow Bunny Lurker",
+  "roles": {
+   "die": [
+    {
+     "frame": 11,
+     "sound": "snow-bunny2"
+    }
+   ],
+   "idle": [],
+   "jump": [
+    {
+     "frame": 1,
+     "sound": "snow-bunny2"
+    },
+    {
+     "frame": 15,
+     "sound": "jump"
+    }
+   ],
+   "jump-land": [
+    {
+     "frame": 1,
+     "sound": "snow-bunny2"
+    }
+   ],
+   "notice": [
+    {
+     "frame": 1,
+     "sound": "snow-bunny1"
+    }
+   ],
+   "run": [],
+   "taunt": [
+    {
+     "frame": 1,
+     "sound": "snow-bunny1"
+    }
+   ],
+   "turn": [],
+   "victory": [
+    {
+     "frame": 1,
+     "sound": "snow-bunny1"
+    }
+   ],
+   "walk": []
+  },
+  "silent": []
+ },
+ "starfish": {
+  "banks": [],
+  "label": "starfish",
+  "roles": {},
+  "silent": []
+ },
+ "swamp-rat": {
+  "banks": [
+   "swamp"
+  ],
+  "label": "Swamp Rat",
+  "roles": {
+   "die": [
+    {
+     "frame": 1,
+     "sound": "lurkrat-dies"
+    }
+   ],
+   "idle": [
+    {
+     "frame": 1,
+     "sound": "lurkrat-idle"
+    }
+   ],
+   "jump": [
+    {
+     "frame": 1,
+     "sound": "lurkrat-walk"
+    }
+   ],
+   "jump-land": [
+    {
+     "frame": 1,
+     "sound": "lurkrat-bounce"
+    }
+   ],
+   "notice": [
+    {
+     "frame": 1,
+     "sound": "lurkrat-notice"
+    }
+   ],
+   "run": [
+    {
+     "frame": 1,
+     "sound": "lurkrat-walk"
+    }
+   ],
+   "taunt": [
+    {
+     "frame": 1,
+     "sound": "rat-celebrate"
+    }
+   ],
+   "turn": [
+    {
+     "frame": 1,
+     "sound": "lurkrat-walk"
+    }
+   ],
+   "victory": [
+    {
+     "frame": 1,
+     "sound": "rat-celebrate"
+    }
+   ],
+   "walk": [
+    {
+     "frame": 1,
+     "sound": "lurkrat-walk"
+    }
+   ]
+  },
+  "silent": [
+   "lurkrat-fall"
+  ]
+ },
+ "yeti-slave": {
+  "banks": [
+   "common",
+   "snow"
+  ],
+  "label": "yeti-slave",
+  "roles": {
+   "die": [
+    {
+     "frame": 2,
+     "sound": "babak-death"
+    },
+    {
+     "frame": 5,
+     "sound": "babak-dies"
+    }
+   ],
+   "idle": [
+    {
+     "frame": 21,
+     "sound": "babak-breathin"
+    },
+    {
+     "frame": 55,
+     "sound": "babak-breathout"
+    }
+   ],
+   "jump": [
+    {
+     "frame": 1,
+     "sound": "ice-monster2"
+    },
+    {
+     "frame": 14,
+     "sound": "jump-low"
+    }
+   ],
+   "jump-land": [
+    {
+     "frame": 43,
+     "sound": "run-step-right"
+    },
+    {
+     "frame": 45,
+     "sound": "walk-step-left"
+    }
+   ],
+   "notice": [
+    {
+     "frame": 0,
+     "sound": "burst-out"
+    },
+    {
+     "frame": 4,
+     "sound": "jump"
+    },
+    {
+     "frame": 8,
+     "sound": "ice-monster3"
+    }
+   ],
+   "run": [
+    {
+     "frame": 1,
+     "sound": "run-step-left"
+    },
+    {
+     "frame": 17,
+     "sound": "babak-charge"
+    },
+    {
+     "frame": 39,
+     "sound": "run-step-right"
+    },
+    {
+     "frame": 44,
+     "sound": "walk-step-right"
+    }
+   ],
+   "taunt": [
+    {
+     "frame": 1,
+     "sound": "babak-roar"
+    },
+    {
+     "frame": 22,
+     "sound": "babak-win"
+    },
+    {
+     "frame": 33,
+     "sound": "babak-chest"
+    },
+    {
+     "frame": 45,
+     "sound": "babak-chest"
+    },
+    {
+     "frame": 53,
+     "sound": "babak-chest"
+    },
+    {
+     "frame": 62,
+     "sound": "babak-chest"
+    }
+   ],
+   "victory": [
+    {
+     "frame": 1,
+     "sound": "babak-roar"
+    },
+    {
+     "frame": 22,
+     "sound": "babak-win"
+    },
+    {
+     "frame": 33,
+     "sound": "babak-chest"
+    },
+    {
+     "frame": 45,
+     "sound": "babak-chest"
+    },
+    {
+     "frame": 53,
+     "sound": "babak-chest"
+    },
+    {
+     "frame": 62,
+     "sound": "babak-chest"
+    }
+   ],
+   "walk": [
+    {
+     "frame": 27,
+     "sound": "walk-step-right"
+    },
+    {
+     "frame": 30,
+     "joint": 44,
+     "sound": "slide-poof"
+    },
+    {
+     "frame": 69,
+     "sound": "walk-step-left"
+    },
+    {
+     "frame": 75,
+     "joint": 39,
+     "sound": "slide-poof"
+    }
+   ]
+  },
+  "silent": [
+   "babak-breathout",
+   "babak-charge",
+   "babak-death",
+   "babak-giveup",
+   "babak-win",
+   "slide-poof"
+  ]
+ }
+}
