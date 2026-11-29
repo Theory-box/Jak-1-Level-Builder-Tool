@@ -383,7 +383,10 @@ def export_actor(scene, a, glb_only=False):
     for (o, _b, _c, r), (j, c) in zip(sph, sj):
         prims.append(_prim("sphere", o, j, sphere=[round(v, 4) for v in c] + [round(r, 4)]))
     if not glb_only:
-        a.coll_data = json.dumps({"sig": sig, "prims": prims})
+        jsb, _bb = _chunks(data)
+        skin = (jsb.get("skins") or [{}])[0]
+        bones = {jsb["nodes"][j].get("name"): s for s, j in enumerate(skin.get("joints", []))}
+        a.coll_data = json.dumps({"sig": sig, "prims": prims, "bones": bones})
     p = glb_path(name)
     if not (p.exists() and p.read_bytes() == data):
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -493,7 +496,7 @@ def _f(x):
 
 def coll_prims(a):
     """The exported collision prims (custom_actors.coll_data, written by the export)."""
-    if a.template not in ("basic", "platform"):
+    if a.template not in ("basic", "platform", "nav_enemy"):
         return []
     try:
         return list(json.loads(a.coll_data).get("prims") or [])
@@ -567,6 +570,96 @@ def _art(a):
     return n, anims, [f"{x}-ja" for x in anims] or ["idle-ja"]
 
 
+def _nav_collide_lines(prims, b, nav_radius):
+    """A nav enemy's collision (babak's way): spheres / meshes as enemy body (Jak's attacks reach them),
+    'Hurts Jak' ones its attack (prim-id 1: nav-enemy's touch handler attacks Jak with those)."""
+    out = ["  (let ((cshape (new 'process 'collide-shape-moving this (collide-list-enum usually-hit-by-player))))",
+           "    (set! (-> cshape dynam) (copy *standard-dynamics* 'process))",
+           "    (set! (-> cshape reaction) default-collision-reaction)",
+           "    (set! (-> cshape no-reaction) (the (function collide-shape-moving collide-shape-intersect vector vector none) nothing))",
+           f"    (let ((group (new 'process 'collide-shape-prim-group cshape (the uint {len(prims)}) 0)))",
+           "      (set! (-> group prim-core collide-as) (collide-kind enemy))",
+           "      (set! (-> group collide-with) (collide-kind target))",
+           "      (set! (-> group prim-core action) (collide-action solid))",
+           f"      (set-vector! (-> group local-sphere) 0.0 0.0 0.0 (meters {_f(b)}))",
+           "      (set-root-prim! cshape group)"]
+    for p in prims:
+        bite = p["touch"] == "HURT"
+        if p["kind"] == "mesh":
+            out += [f"      (let ((prim (new 'process 'collide-shape-prim-mesh cshape (the uint {p['mesh']}) (the uint {1 if bite else 3}))))"]
+            sphere = f"0.0 0.0 0.0 (meters {_f(b)})"
+        else:
+            x, y, z, r = p["sphere"]
+            out += [f"      (let ((prim (new 'process 'collide-shape-prim-sphere cshape (the uint {1 if bite else 3}))))"]
+            sphere = f"(meters {_f(x)}) (meters {_f(y)}) (meters {_f(z)}) (meters {_f(r)})"
+        out += ["        (set! (-> prim prim-core collide-as) (collide-kind enemy))",
+                "        (set! (-> prim collide-with) (collide-kind target))"]
+        if not bite:
+            out += ["        (set! (-> prim prim-core action) (collide-action solid))"]
+        out += [f"        (set! (-> prim prim-core offense) (collide-offense {'normal-attack' if bite else 'touch'}))",
+                f"        (set! (-> prim transform-index) {p['joint']})",
+                f"        (set-vector! (-> prim local-sphere) {sphere})",
+                "        (append-prim group prim))"]
+    out[-1] += ")"
+    out += [f"    (set! (-> cshape nav-radius) (meters {_f(nav_radius)}))",
+            "    (backup-collide-with-as cshape)",
+            "    (set! (-> cshape max-iteration-count) (the uint 2))",
+            "    (set! (-> this collide-info) cshape))"]
+    return out
+
+
+def nav_enemy_gc(scene, a):
+    """The Nav enemy template: a child of the game's nav-enemy (babak's setup): its nav-enemy-info
+    (animations by role, speeds, distances), collision and skeleton."""
+    from .. import custom_actors as CA
+    n, anims, art = _art(a)
+    roles = CA.role_tracks(a)
+    idx = {x: i + 2 for i, x in enumerate(anims)}             # art group elements: jg, mg, then the anims
+
+    def anim(role):
+        return idx.get(anim_name(roles.get(role) or ""), 2)
+    try:
+        bones = json.loads(a.coll_data).get("bones") or {}
+    except (ValueError, AttributeError):
+        bones = {}
+    neck = bones.get(a.nav_neck, -2) + 1 if a.nav_neck else -1      # game joint = skin index + 1
+    prims = coll_prims(a)
+    b = CA.bounds(a)
+    jump = "#t" if a.nav_can_jump else "#f"
+    info = " ".join(f":{field} {anim(role)}" for role, field, _n, _fb in CA.NAV_ROLES)
+    out = ["", f";; ---- custom actor {n} (OpenGOAL Actors tab: Nav enemy) ----",
+           f"(deftype {n} (nav-enemy)", "  ())",
+           f"(def-actor {n} :bounds (0 0 0 {_f(b)}) :art ({' '.join(art)}))",
+           f"(define *{n}-nav-enemy-info*",
+           "  (new 'static 'nav-enemy-info",
+           f"    {info}",
+           f"    :neck-joint {neck} :player-look-at-joint 5",
+           f"    :run-travel-speed (meters {_f(a.nav_run_speed)}) :run-rotate-speed (degrees 2880)"
+           " :run-acceleration (meters 1) :run-turn-time (seconds 0.1)",
+           f"    :walk-travel-speed (meters {_f(a.nav_walk_speed)}) :walk-rotate-speed (degrees 720)"
+           " :walk-acceleration (meters 1) :walk-turn-time (seconds 0.5)",
+           "    :attack-shove-back (meters 3) :attack-shove-up (meters 2) :shadow-size (meters 2)",
+           "    :notice-nav-radius (meters 2) :nav-nearest-y-threshold (meters 10)",
+           f"    :notice-distance (meters {_f(a.nav_notice)}) :proximity-notice-distance (meters {_f(a.nav_proximity)})"
+           f" :stop-chase-distance (meters {_f(a.nav_stop_chase)})",
+           "    :frustration-distance (meters 8) :frustration-time (seconds 4)",
+           "    :die-anim-hold-frame 10000000000.0 :jump-anim-start-frame 0.0 :jump-land-anim-end-frame 10000000000.0",
+           "    :jump-height-min (meters 3) :jump-height-factor 0.5 :jump-start-anim-speed 1.0",
+           "    :shadow-max-y (meters 1) :shadow-min-y (meters -1) :shadow-locus-dist (meters 150)",
+           "    :use-align #f :draw-shadow #f :move-to-ground #t :hover-if-no-ground #f :use-momentum #f",
+           f"    :use-flee #t :use-proximity-notice #t :use-jump-blocked {jump} :use-jump-patrol #f",
+           "    :gnd-collide-with (collide-kind background) :debug-draw-neck #f :debug-draw-jump #f))",
+           f"(defmethod initialize-collision ((this {n}))"]
+    out += _nav_collide_lines(prims, b, a.nav_radius)
+    out += ["  0", "  (none))",
+            f"(defmethod nav-enemy-method-48 ((this {n}))",
+            f"  (initialize-skeleton this *{n}-sg* '())",
+            f"  (init-defaults! this *{n}-nav-enemy-info*)",
+            "  0",
+            "  (none))"]
+    return out
+
+
 def platform_gc(scene, a):
     """The Platform template: a child of the game's plat (path, sync, bounce, riders) with this art
     group and its exported collision."""
@@ -594,6 +687,8 @@ def actor_gc(scene, a):
     from .. import custom_actors as CA
     if a.template == "platform":
         return platform_gc(scene, a)
+    if a.template == "nav_enemy":
+        return nav_enemy_gc(scene, a)
     n, anims, art = _art(a)
     idle = f"{n}-{art[0]}"
     trig = None
@@ -710,7 +805,7 @@ def level_code(scene, objs):
     out = []
     for n in level_models(scene, objs):
         a = CA.actor_by_name(scene, n)
-        if a is not None and a.template in ("basic", "platform"):
+        if a is not None and a.template in ("basic", "platform", "nav_enemy"):
             if a.code_text is not None:                   # its own code (Edit Code)
                 out += ["", f";; ---- custom actor {n}: its own code (text '{a.code_text.name}') ----"]
                 out += a.code_text.as_string().splitlines()

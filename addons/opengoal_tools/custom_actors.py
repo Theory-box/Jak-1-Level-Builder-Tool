@@ -29,9 +29,20 @@ TEMPLATES = [("art_group", "Art group", "Only the art group (model, skeleton, an
              ("platform", "Platform", "A floating platform (a child of the game's plat): your model and "
                                       "collision; placed, it gets the Path / Sync settings like the Floating "
                                       "Platform, Jak rides it, it bobs when landed on"),
+             ("nav_enemy", "Nav enemy", "An enemy (a child of the game's nav-enemy, like babak): walks its nav "
+                                        "mesh, notices and chases Jak, dies when attacked; its animations by role"),
              ("camera", "Camera animation", "A camera art group: a bone named 'camera' (its animations are the "
                                             "shots). Played by a Camera animation actor or an actor's camera choice")]
-TEMPLATE_PARENT = {"platform": "plat"}         # the game type a template's placed actors are a child of
+TEMPLATE_PARENT = {"platform": "plat", "nav_enemy": "nav-enemy"}   # the game type placed actors are a child of
+# the list's / spawn list's icon per template: the Spawn Objects category icons (spawn_items.CATEGORY_ICONS)
+TEMPLATE_ICONS = {"art_group": "BRUSH_DATA", "basic": "PACKAGE", "platform": "MESH_PLANE",
+                  "nav_enemy": "MOD_ARMATURE", "camera": "CAMERA_DATA"}
+# nav enemy animation roles: (role, nav-enemy-info field, needed: True / "jump" (Can jump) / False, fallback role)
+NAV_ROLES = [("idle", "idle-anim", True, None), ("walk", "walk-anim", True, "idle"),
+             ("notice", "notice-anim", True, "idle"), ("run", "run-anim", True, "walk"),
+             ("die", "die-anim", True, "idle"), ("turn", "turn-anim", False, "walk"),
+             ("victory", "victory-anim", False, "idle"), ("taunt", "taunt-anim", False, "victory"),
+             ("jump", "jump-anim", "jump", "run"), ("jump-land", "jump-land-anim", "jump", "idle")]
 CAM_BONE = "camera"
 FOV_K = 14.941477 / 20.3          # the game's FOV from the camera joint's x scale: 2 atan(FOV_K / sx)
 ORIGINS = [("MODEL", "Model's position", "The model mesh's origin (the first mesh of the Model collection)"),
@@ -72,6 +83,26 @@ def template_parent(etype):
 def _db_changed(self, ctx):
     from . import db
     db.invalidate()                       # the placed actors' settings follow the template
+    _rename_collections(self)
+    try:
+        from .spawn_items import populate_spawn_list
+        if ctx is not None and ctx.scene is not None:
+            populate_spawn_list(ctx.scene)   # its Custom Types row
+    except Exception:
+        pass
+
+
+def _rename_collections(a):
+    """The actor's collections follow its name (<name>, <name>.Model ...)."""
+    c = a.collection
+    n = clean(a.name)
+    if c is None or not n or c.name == n or n in bpy.data.collections:
+        return
+    old = c.name
+    for ch in c.children:
+        if ch.name.startswith(old + "."):
+            ch.name = n + ch.name[len(old):]
+    c.name = n
 
 
 def _armature_poll(self, ob):
@@ -124,6 +155,30 @@ class OGCustomActor(bpy.types.PropertyGroup):
     # Basic actor
     anim_reach: FloatProperty(default=0.0, options={"HIDDEN"},
                               description="Written by the export: how far its bones move in its animations")
+    # Nav enemy
+    nav_can_jump: BoolProperty(name="Can jump", default=False,
+                               description="It jumps over gaps / up ledges of its nav mesh (needs jump + jump-land)")
+    nav_walk_speed: FloatProperty(name="Walk speed (m/s)", default=3.0, min=0.1)
+    nav_run_speed: FloatProperty(name="Run speed (m/s)", default=6.0, min=0.1)
+    nav_notice: FloatProperty(name="Notice distance (m)", default=30.0, min=0.0,
+                              description="It notices Jak this close (in view)")
+    nav_proximity: FloatProperty(name="Proximity notice (m)", default=20.0, min=0.0,
+                                 description="It notices Jak this close, even behind it")
+    nav_stop_chase: FloatProperty(name="Stop chase distance (m)", default=40.0, min=0.0)
+    nav_radius: FloatProperty(name="Nav radius (m)", default=1.5, min=0.1,
+                              description="Its size on the nav mesh (how close it gets to walls / others)")
+    nav_neck: StringProperty(name="Head bone", default="",
+                             description="A bone that turns to look at Jak (empty: none)")
+    nav_idle: StringProperty(name="idle", default="")
+    nav_walk: StringProperty(name="walk", default="")
+    nav_notice_anim: StringProperty(name="notice", default="")
+    nav_run: StringProperty(name="run", default="")
+    nav_die: StringProperty(name="die", default="")
+    nav_turn: StringProperty(name="turn", default="")
+    nav_victory: StringProperty(name="victory", default="")
+    nav_taunt: StringProperty(name="taunt", default="")
+    nav_jump: StringProperty(name="jump", default="")
+    nav_jump_land: StringProperty(name="jump-land", default="")
     plat_particles: BoolProperty(name="Eco particles", default=False,
                                  description="The Floating Platform's blue eco particles under it")
     coll_meshes: BoolProperty(name="Collision meshes", default=False,
@@ -192,11 +247,48 @@ def sphere_radius(o):
 
 def used_meshes(a):
     """Collision meshes that become collision (Basic actor, Collision meshes on)."""
-    return collision_objects(a) if a.template in ("basic", "platform") and a.coll_meshes else []
+    return collision_objects(a) if a.template in COLLIDING and a.coll_meshes else []
+
+
+COLLIDING = ("basic", "platform", "nav_enemy")
 
 
 def used_spheres(a):
-    return collision_spheres(a) if a.template in ("basic", "platform") else []
+    return collision_spheres(a) if a.template in COLLIDING else []
+
+
+def role_prop(role):
+    return {"notice": "nav_notice_anim", "jump-land": "nav_jump_land"}.get(role, "nav_" + role)
+
+
+def role_track(a, role):
+    """The track playing a nav enemy role: the picked one, else one named like the role ('walk',
+    '<anything>-walk'); '' when none."""
+    inc = [x.track for x in a.anims if x.include and x.track]
+    pick = getattr(a, role_prop(role), "")
+    if pick in inc:
+        return pick
+    for t in inc:
+        c = clean(t)
+        if c == role or c.endswith("-" + role):
+            return t
+    return ""
+
+
+def role_tracks(a):
+    """{role: track} with the fallbacks applied (a missing role plays another one)."""
+    out = {}
+    for role, _f, _need, _fb in NAV_ROLES:
+        out[role] = role_track(a, role)
+    for role, _f, _need, fb in NAV_ROLES:
+        r = role
+        seen = set()
+        while not out[r] and fb and r not in seen:
+            seen.add(r)
+            r = fb
+            fb = next(x[3] for x in NAV_ROLES if x[0] == r)
+        out[role] = out[role] or out.get(r) or out["idle"]
+    return out
 
 
 def collision_signature(a):
@@ -474,18 +566,31 @@ def checks(scene, a):
             out.append(("no animation (NLA track): it gets a still idle", False))
     if meshes and not any(o.data.color_attributes for o in meshes) and not _has_textures(meshes):
         out.append(("no colour attribute or texture: material colours are ignored (white)", False))
+    if a.template == "nav_enemy":
+        if not (used_meshes(a) or used_spheres(a)):
+            out.append(("a nav enemy needs collision (Collision panel spheres: its body; 'Hurts Jak' ones attack)", True))
+        if a.armature is None:
+            out.append(("a nav enemy needs an armature (its animations)", True))
+        for role, _f, need, fb in NAV_ROLES:
+            if (need is True or (need == "jump" and a.nav_can_jump)) and not role_track(a, role):
+                out.append((f"no '{role}' animation (a track named {role}, or pick one): it plays "
+                            f"'{fb or 'the idle'}' instead", False))
+        if a.nav_neck and (a.armature is None or a.nav_neck not in a.armature.data.bones):
+            out.append((f"head bone '{a.nav_neck}' isn't in the armature", True))
+        if any(o.og_ca_touch not in ("NONE", "HURT") or o.og_ca_attack != "NONE" for o in used_meshes(a) + used_spheres(a)):
+            out.append(("a nav enemy only uses 'Hurts Jak' (its attack); any attack kills it", False))
     if a.template == "platform" and not (used_meshes(a) or used_spheres(a)):
         out.append(("a platform needs collision (Collision panel: meshes or spheres)", True))
     if a.template == "platform" and any(o.og_ca_touch != "NONE" or o.og_ca_attack != "NONE"
                                         for o in used_meshes(a) + used_spheres(a)):
         out.append(("touch / attack reactions only work on a Basic actor", False))
-    if a.template in ("basic", "platform") and a.coll_meshes and not collision_objects(a):
+    if a.template in COLLIDING and a.coll_meshes and not collision_objects(a):
         out.append(("Collision meshes: its Collision collection has no mesh", True))
     for o in used_meshes(a) + used_spheres(a):
         b = collision_bone(o)
         if b and (arm is None or b not in arm.data.bones):
             out.append((f"collision '{o.name}' follows bone '{b}', which the armature doesn't have", True))
-    if a.template in ("basic", "platform"):
+    if a.template in COLLIDING:
         prims = used_meshes(a) + used_spheres(a)
         if any("TRIGGER" in (o.og_ca_touch, o.og_ca_attack) for o in prims) and a.trigger_anim in ("", "NONE"):
             out.append(("a collision plays the 'trigger animation, but none is picked (Basic Actor)", False))
@@ -539,11 +644,30 @@ class OG_OT_CaAdd(bpy.types.Operator):
     bl_idname = "og.ca_add"
     bl_label = "Add Custom Actor"
     bl_options = {"REGISTER", "UNDO"}
+    name: StringProperty(name="Name", default="my-actor",
+                         description="The art group is <name>-ag; placed actors are etype <name>")
+    template: EnumProperty(name="Template", items=TEMPLATES, default="basic")
+
+    def invoke(self, ctx, event):
+        self.name = _unique(ctx.scene, "my-actor")
+        return ctx.window_manager.invoke_props_dialog(self)
+
+    def draw(self, ctx):
+        self.layout.prop(self, "name")
+        self.layout.prop(self, "template")
+        n = clean(self.name)
+        if n != self.name:
+            r = self.layout.row(); r.enabled = False
+            r.label(text=f"Saved as '{n}'", icon="INFO")
 
     def execute(self, ctx):
         sc = ctx.scene
+        n = _unique(sc, clean(self.name) or "my-actor")
+        while n in bpy.data.collections:
+            n = n + "-2"
         a = sc.og_custom_actors.add()
-        a.name = _unique(sc, "my-actor")
+        a["name"] = n                                    # (no callbacks yet: no collection)
+        a.template = self.template
         root = root_collection(sc, create=True)
         c = bpy.data.collections.new(a.name)
         c["skip_export"] = True
@@ -552,6 +676,7 @@ class OG_OT_CaAdd(bpy.types.Operator):
         sub(a, "Model", create=True)
         sub(a, "Collision", create=True)
         sc.og_custom_actor_index = len(sc.og_custom_actors) - 1
+        _db_changed(a, ctx)
         return {"FINISHED"}
 
 
@@ -567,6 +692,8 @@ class OG_OT_CaRemove(bpy.types.Operator):
         if 0 <= i < len(sc.og_custom_actors):
             sc.og_custom_actors.remove(i)
             sc.og_custom_actor_index = max(0, i - 1)
+            from .spawn_items import populate_spawn_list
+            populate_spawn_list(sc)
         return {"FINISHED"}
 
 
@@ -794,7 +921,7 @@ class OG_OT_CaCodeEdit(bpy.types.Operator):
 
     def execute(self, ctx):
         a = active(ctx.scene)
-        if a is None or a.template not in ("basic", "platform"):
+        if a is None or a.template not in COLLIDING:
             return {"CANCELLED"}
         if a.code_text is None:
             from .export.actors_export import actor_gc
@@ -915,9 +1042,10 @@ class OG_OT_CaPlace(bpy.types.Operator):
     bl_idname = "og.ca_place"
     bl_label = "Place in Level"
     bl_options = {"REGISTER", "UNDO"}
+    name: StringProperty(options={"SKIP_SAVE"}, description="The custom actor (empty: the active one)")
 
     def execute(self, ctx):
-        a = active(ctx.scene)
+        a = actor_by_name(ctx.scene, self.name) if self.name else active(ctx.scene)
         from .collections import _active_level_col
         if a is None or not clean(a.name) or _active_level_col(ctx.scene) is None:
             self.report({"ERROR"}, "Needs a named custom actor and a level")
@@ -1064,7 +1192,7 @@ def actor_by_name(scene, name):
 
 class OG_UL_CustomActors(bpy.types.UIList):
     def draw_item(self, ctx, layout, data, item, icon, active_data, active_propname):
-        layout.prop(item, "name", text="", emboss=False, icon="ARMATURE_DATA" if item.armature else "MESH_CUBE")
+        layout.prop(item, "name", text="", emboss=False, icon=TEMPLATE_ICONS.get(item.template, "OBJECT_DATA"))
 
 
 class OG_UL_CaAnims(bpy.types.UIList):
@@ -1189,6 +1317,9 @@ def _prim_box(l, a, o, sphere):
     else:
         r.label(text="the actor")
     c = box.column(align=True)
+    if a.template == "nav_enemy":
+        c.prop(o, "og_ca_touch", text="Touched")
+        return
     c.prop(o, "og_ca_solid", text="Acts as")
     if a.template == "basic":
         c.prop(o, "og_ca_touch", text="Touched")
@@ -1204,7 +1335,7 @@ class OG_PT_CaCollision(_Tab, bpy.types.Panel):
     @classmethod
     def poll(cls, ctx):
         a = active(ctx.scene)
-        return a is not None and a.template in ("basic", "platform")
+        return a is not None and a.template in COLLIDING
 
     def draw(self, ctx):
         a = active(ctx.scene)
@@ -1241,6 +1372,45 @@ def _code_box(l, a):
         r.operator("og.ca_code_reset", icon="FILE_REFRESH")
         g = box.column(); g.enabled = False; g.scale_y = 0.7
         g.label(text="Settings above no longer change its code", icon="INFO")
+
+
+class OG_PT_CaNavEnemy(_Tab, bpy.types.Panel):
+    bl_label = "Nav Enemy"
+    bl_idname = "OG_PT_ca_nav_enemy"
+    bl_order = 2
+
+    @classmethod
+    def poll(cls, ctx):
+        a = active(ctx.scene)
+        return a is not None and a.template == "nav_enemy"
+
+    def draw(self, ctx):
+        a = active(ctx.scene)
+        l = self.layout
+        c = l.column(align=True)
+        c.prop(a, "nav_walk_speed"); c.prop(a, "nav_run_speed")
+        c = l.column(align=True)
+        c.prop(a, "nav_notice"); c.prop(a, "nav_proximity"); c.prop(a, "nav_stop_chase")
+        l.prop(a, "nav_radius")
+        if a.armature is not None:
+            l.prop_search(a, "nav_neck", a.armature.data, "bones", icon="BONE_DATA")
+        l.prop(a, "nav_can_jump")
+        box = l.box()
+        box.label(text="Animations (empty: a track named like the role)", icon="NLA")
+        res = role_tracks(a)
+        for role, _f, need, _fb in NAV_ROLES:
+            if need == "jump" and not a.nav_can_jump:
+                continue
+            r = box.row(align=True)
+            r.prop_search(a, role_prop(role), a, "anims", text=role)
+            got = role_track(a, role)
+            r2 = r.row(); r2.enabled = False
+            r2.label(text=got if got else f"-> {res[role] or '?'}",
+                     icon="CHECKMARK" if got else ("ERROR" if need is True or need == "jump" else "BLANK1"))
+        g = l.column(); g.enabled = False; g.scale_y = 0.7
+        g.label(text="Placed: it needs a nav mesh and a path (its patrol points)", icon="INFO")
+        g.label(text="Jak's attacks kill it; 'Hurts Jak' collision is its bite", icon="BLANK1")
+        _code_box(l, a)
 
 
 class OG_PT_CaPlatform(_Tab, bpy.types.Panel):
@@ -1355,7 +1525,7 @@ CLASSES = (OGCustomActorAnim, OGCustomActor, OGCustomActorSettings, OG_OT_CaAdd,
            OG_OT_CaMoveAnim, OG_OT_CaTrackAdd, OG_OT_CaTrackRemove, OG_OT_CaTrackDuplicate, OG_OT_CaTrackEdit,
            OG_OT_CaTrackPlay, OG_OT_CaTrackStart, OG_OT_CaCodeEdit, OG_OT_CaCodeReset, OG_OT_CaSphereAdd, OG_OT_CaSphereRemove, OG_OT_CaSelect, OG_OT_CaExport,
            OG_OT_CaPlace, OG_OT_CaCameraRig, OG_OT_CaCameraView, OG_OT_CaCameraFov, OG_UL_CustomActors, OG_UL_CaAnims,
-           OG_PT_CaList, OG_PT_CaSettings, OG_PT_CaBasic, OG_PT_CaPlatform, OG_PT_CaCollision, OG_PT_CaCamera, OG_PT_CaAnims,
+           OG_PT_CaList, OG_PT_CaSettings, OG_PT_CaBasic, OG_PT_CaPlatform, OG_PT_CaNavEnemy, OG_PT_CaCollision, OG_PT_CaCamera, OG_PT_CaAnims,
            OG_PT_CaBuild)
 
 

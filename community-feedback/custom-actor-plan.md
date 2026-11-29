@@ -127,6 +127,19 @@ game's own screenshot (`pc-screen-shot`, saved in `%APPDATA%/OpenGOAL/jak1/scree
   bones move in the animations (measured at export); and the bones only update after the post, so the post runs
   `do-joint-math!` before pulling the riders. Checked: Jak rides a box on a sliding bone.
 
+## Step 6 results (Nav enemy, in game on v0.3.5 and mod-base, Blender 5.3)
+
+- **Nav enemy** template: `(deftype <name> (nav-enemy))` with its own nav-enemy-info (babak's values; animations
+  by role, speeds, notice / proximity / stop-chase distances, a head bone for the look-at, Can jump), its
+  collision (spheres / meshes = the enemy body; "Hurts Jak" ones = its attack, prim-id 1 as nav-enemy's touch
+  handler expects) and skeleton. Roles are picked, or found by track name ('walk', '<x>-walk'); a missing one
+  is a grey warning and plays a fallback (run -> walk -> idle ...); jump / jump-land only with Can jump.
+- Placed, it is a child of nav-enemy for the add-on: nav-mesh link, path, activation ... A **path is required**
+  (nav-enemy's patrol reads it; without one the game crashes in the patrol post, like the vanilla enemies).
+- Checked: it patrols, notices Jak, chases, bites (Jak 3 -> 1 health), plays its victory, and a punch kills it.
+- Also: custom actors (not cameras) are listed in Spawn Objects > Custom Types; Add asks for the name and template;
+  renaming renames the collections; the list's icons follow the template (spawn category icons).
+
 ## Proposal
 
 ### Its own sidebar tab
