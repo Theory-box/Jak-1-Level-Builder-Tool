@@ -292,9 +292,20 @@ def _attach_custom_preview(ctx, etype: str, actor_empty: bpy.types.Object) -> bo
     model = CA.sub(a, "Model") if a is not None and a.template != "camera" else None
     if model is None:
         return False
+    # its meshes only (not the armature): a collection outside the scene holding them, kept in step
+    name = f"{a.collection.name}.Preview"
+    shown = bpy.data.collections.get(name) or bpy.data.collections.new(name)
+    shown["skip_export"] = True
+    meshes = {o for o in model.all_objects if o.type == "MESH"}
+    for o in list(shown.objects):
+        if o not in meshes:
+            shown.objects.unlink(o)
+    for o in meshes:
+        if o.name not in shown.objects:
+            shown.objects.link(o)
     inst = bpy.data.objects.new(f"{actor_empty.name}_preview", None)
     inst.instance_type = "COLLECTION"
-    inst.instance_collection = model
+    inst.instance_collection = shown
     inst.empty_display_size = 0.01
     inst.location = -CA.origin_point(a)
     inst.parent = actor_empty

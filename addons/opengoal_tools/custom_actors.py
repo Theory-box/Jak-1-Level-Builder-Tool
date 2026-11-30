@@ -251,7 +251,7 @@ def _rename_collections(a):
     if c is None or not n or c.name == n or n in bpy.data.collections:
         return
     old = c.name
-    for ch in c.children:
+    for ch in list(c.children) + [x for x in (bpy.data.collections.get(f"{old}.Preview"),) if x is not None]:
         if ch.name.startswith(old + "."):
             ch.name = n + ch.name[len(old):]
     c.name = n
@@ -1372,7 +1372,8 @@ class OG_OT_CaDelete(bpy.types.Operator):
                         if isinstance(data, kind):
                             coll.remove(data)
                             break
-            for x in reversed(cols):
+            pv = bpy.data.collections.get(f"{c.name}.Preview")       # (its placed ones' preview meshes)
+            for x in reversed(cols + ([pv] if pv is not None else [])):
                 bpy.data.collections.remove(x)
         return bpy.ops.og.ca_remove()
 
@@ -2838,7 +2839,7 @@ class OG_PT_CaBridge(_Tab, bpy.types.Panel):
         box.prop(a, "br_show_holes", icon="TRIA_DOWN" if a.br_show_holes else "TRIA_RIGHT", emboss=False)
         if a.br_show_holes:
             holes = bridge_holes(a)
-            g = box.grid_flow(columns=8, even_columns=True, align=True)
+            g = box.grid_flow(row_major=True, columns=8, even_columns=True, align=True)
             for i in range(1, a.br_planks + 1):
                 g.operator("og.ca_bridge_hole", text=str(i), depress=i not in holes).plank = i
             r = box.row(); r.enabled = False; r.scale_y = 0.7
