@@ -525,8 +525,11 @@ class OGCustomActor(bpy.types.PropertyGroup):
                            description="Number of planks (springs; the game allows 35)")
     br_plank_len: FloatProperty(name="Plank length (m)", default=2.0, min=0.25, max=10.0,
                                 description="Length of each plank along the bridge (the game's: 2 m)")
-    br_width: FloatProperty(name="Width (m)", default=2.5, min=0.25,
+    br_width: FloatProperty(name="Width (m)", default=6.0, min=0.25,
                             description="Width of the placeholder planks (Make Bridge Rig)")
+    br_show_holes: BoolProperty(name="Add holes", default=False,
+                                description="Pick planks to leave out (holes, like the game's bridges)")
+    br_holes: StringProperty(default="", options={"HIDDEN"}, description="The planks left out (1-based, comma list)")
     br_sag: FloatProperty(name="Sag (m)", default=1.0, min=0.0,
                           description="How far its middle hangs below its ends at rest (where it starts)")
     show_br_tuning: BoolProperty(name="Tuning", default=False)
@@ -637,6 +640,15 @@ BRIDGE_START, BRIDGE_END = "bridge_a_start", "bridge_z_end"
 def plank_bone(i):
     """The i-th plank's bone (1-based)."""
     return f"bridge_p{i:02d}"
+
+
+def bridge_holes(a):
+    """The planks left out (1-based numbers within the plank count)."""
+    out = set()
+    for x in (a.br_holes or "").split(","):
+        if x.strip().isdigit() and 1 <= int(x) <= a.br_planks:
+            out.add(int(x))
+    return out
 
 
 def bridge_bones(a):
@@ -1321,6 +1333,48 @@ class OG_OT_CaRemove(bpy.types.Operator):
                 self.report({"WARNING"}, f"{len(placed)} placed '{n}' left in the level: they won't build "
                                          "until you delete them (or add the actor back)")
         return {"FINISHED"}
+
+
+class OG_OT_CaDelete(bpy.types.Operator):
+    """Delete the active custom actor: its list entry, its collections and every object in them (placed ones in
+    levels stay: delete those yourself)"""
+    bl_idname = "og.ca_delete"
+    bl_label = "Delete Custom Actor"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, ctx):
+        return active(ctx.scene) is not None
+
+    def invoke(self, ctx, event):
+        a = active(ctx.scene)
+        objs = len(a.collection.all_objects) if a.collection is not None else 0
+        return ctx.window_manager.invoke_confirm(
+            self, event, title=f"Delete '{a.name}'?", confirm_text="Delete", icon="WARNING",
+            message=f"The custom actor, its collections and their {objs} object(s) are deleted")
+
+    def execute(self, ctx):
+        sc = ctx.scene
+        a = active(sc)
+        if a is None:
+            return {"CANCELLED"}
+        if ctx.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        c = a.collection
+        if c is not None:
+            cols = [c] + list(c.children_recursive)
+            for o in {o for x in cols for o in x.objects}:
+                data = o.data
+                bpy.data.objects.remove(o, do_unlink=True)
+                if data is not None and data.users == 0:          # (its mesh / armature ... too)
+                    for kind, coll in ((bpy.types.Mesh, bpy.data.meshes), (bpy.types.Armature, bpy.data.armatures),
+                                       (bpy.types.Camera, bpy.data.cameras), (bpy.types.Curve, bpy.data.curves)):
+                        if isinstance(data, kind):
+                            coll.remove(data)
+                            break
+            for x in reversed(cols):
+                bpy.data.collections.remove(x)
+        return bpy.ops.og.ca_remove()
 
 
 class OG_OT_CaSyncAnims(bpy.types.Operator):
@@ -2075,6 +2129,7 @@ class OG_PT_CaList(_Tab, bpy.types.Panel):
         c = r.column(align=True)
         c.operator("og.ca_add", text="", icon="ADD")
         c.operator("og.ca_remove", text="", icon="REMOVE")
+        c.operator("og.ca_delete", text="", icon="TRASH")
         r = l.row(align=True)
         r.operator("og.ca_export", text="Export This", icon="EXPORT").all = False
         op = r.operator("og.ca_export", text="GLB Only")
@@ -2698,6 +2753,7 @@ class OG_OT_CaBridgeRig(bpy.types.Operator):
         ys = [half - i * L for i in range(N + 1)]      # spring points (Blender y; the bridge runs along -Y)
         arm_d = bpy.data.armatures.new(f"{n}-rig")
         arm = bpy.data.objects.new(f"{n}-rig", arm_d)
+        arm.location = ctx.scene.cursor.location          # (at the 3D cursor: its export origin)
         model.objects.link(arm)
         vl = ctx.view_layer
         prev = vl.objects.active
@@ -2711,9 +2767,11 @@ class OG_OT_CaBridgeRig(bpy.types.Operator):
         vl.objects.active = prev
         bones = [plank_bone(i + 1) for i in range(N)] + [BRIDGE_END]
         boxes = []
+        holes = bridge_holes(a)
         for i in range(N):
             y0, y1 = ys[i], ys[i + 1] + 0.05 * L
-            boxes.append((-w / 2, w / 2, y1, y0, -0.12, 0.0, lambda v, b=bones[i]: [(b, 1.0)]))
+            if i + 1 not in holes:                    # (a hole: its bone stays, no plank)
+                boxes.append((-w / 2, w / 2, y1, y0, -0.12, 0.0, lambda v, b=bones[i]: [(b, 1.0)]))
             for x in (-w / 2, w / 2):                 # ropes: bend between this plank and the next
                 def rope(v, i=i):
                     t = max(0.0, min(1.0, (ys[i] - v[1]) / L))
@@ -2728,6 +2786,7 @@ class OG_OT_CaBridgeRig(bpy.types.Operator):
         mo.modifiers.new("Armature", "ARMATURE").object = arm
         # the plank collision (on plank_01; each plank uses it)
         co = _boxes_mesh(f"{n}-plank-collision", [(-w / 2, w / 2, ys[1], ys[0], -0.3, 0.0, lambda v: [])], None)
+        co.location = arm.location
         coll.objects.link(co)
         co.display_type = "WIRE"
         a.armature = arm
@@ -2735,7 +2794,28 @@ class OG_OT_CaBridgeRig(bpy.types.Operator):
         a.coll_meshes = True
         vl.update()
         co.og_ca_bone = plank_bone(1)
-        self.report({"INFO"}, f"Bridge rig: {N} planks of {L:g} m ({N * L:g} m)")
+        self.report({"INFO"}, f"Bridge rig: {N} planks of {L:g} m ({N * L:g} m)"
+                              + (f", {len(holes)} hole(s)" if holes else ""))
+        return {"FINISHED"}
+
+
+class OG_OT_CaBridgeHole(bpy.types.Operator):
+    """Plank in (pressed) or a hole (no plank there, no collision): Make Bridge Rig uses it"""
+    bl_idname = "og.ca_bridge_hole"
+    bl_label = "Bridge Plank / Hole"
+    bl_options = {"REGISTER", "UNDO", "INTERNAL"}
+    plank: IntProperty()
+
+    def execute(self, ctx):
+        a = active(ctx.scene)
+        if a is None or a.template != "bridge":
+            return {"CANCELLED"}
+        h = bridge_holes(a)
+        h.symmetric_difference_update({self.plank})
+        if len(h) >= a.br_planks:
+            self.report({"WARNING"}, "A bridge needs at least one plank")
+            return {"CANCELLED"}
+        a.br_holes = ",".join(str(x) for x in sorted(h))
         return {"FINISHED"}
 
 
@@ -2754,6 +2834,15 @@ class OG_PT_CaBridge(_Tab, bpy.types.Panel):
         l = self.layout
         c = l.column(align=True)
         c.prop(a, "br_planks"); c.prop(a, "br_plank_len"); c.prop(a, "br_width")
+        box = l.box()
+        box.prop(a, "br_show_holes", icon="TRIA_DOWN" if a.br_show_holes else "TRIA_RIGHT", emboss=False)
+        if a.br_show_holes:
+            holes = bridge_holes(a)
+            g = box.grid_flow(columns=8, even_columns=True, align=True)
+            for i in range(1, a.br_planks + 1):
+                g.operator("og.ca_bridge_hole", text=str(i), depress=i not in holes).plank = i
+            r = box.row(); r.enabled = False; r.scale_y = 0.7
+            r.label(text=f"Unpressed: a hole ({len(holes)}); Make Bridge Rig uses them", icon="INFO")
         g = l.row(); g.enabled = False; g.scale_y = 0.7
         g.label(text=f"Length: {a.br_planks * a.br_plank_len:g} m (placed: its middle; it runs along its -Y)",
                 icon="INFO")
@@ -2864,10 +2953,10 @@ class OG_PT_CaBuild(_Tab, bpy.types.Panel):
         g.label(text="Bone index fix: " + ("on" if bone_fix_on(sc) else "off"), icon="BLANK1")
 
 
-CLASSES = (OGCustomActorAnim, OGCustomActor, OGCustomActorSettings, OG_OT_CaAdd, OG_OT_CaRemove, OG_OT_CaSyncAnims,
+CLASSES = (OGCustomActorAnim, OGCustomActor, OGCustomActorSettings, OG_OT_CaAdd, OG_OT_CaRemove, OG_OT_CaDelete, OG_OT_CaSyncAnims,
            OG_OT_CaMoveAnim, OG_OT_CaPickSound, OG_OT_CaPickPart, OG_OT_CaCopyEnemySounds, OG_OT_CaTrackAdd, OG_OT_CaTrackRemove, OG_OT_CaTrackDuplicate, OG_OT_CaTrackEdit,
            OG_OT_CaTrackPlay, OG_OT_CaTrackStart, OG_OT_CaCodeEdit, OG_OT_CaCodeOpen, OG_OT_CaCodeReset, OG_OT_CaSphereAdd, OG_OT_CaSphereRemove, OG_OT_CaSelect, OG_OT_CaExport,
-           OG_OT_CaPlace, OG_OT_CaBridgeRig, OG_OT_CaCameraRig, OG_OT_CaCameraView, OG_OT_CaCameraFov, OG_UL_CustomActors, OG_UL_CaAnims,
+           OG_OT_CaPlace, OG_OT_CaBridgeRig, OG_OT_CaBridgeHole, OG_OT_CaCameraRig, OG_OT_CaCameraView, OG_OT_CaCameraFov, OG_UL_CustomActors, OG_UL_CaAnims,
            OG_PT_CaList, OG_PT_CaSettings, OG_PT_CaBasic, OG_PT_CaPlatform, OG_PT_CaNavEnemy, OG_PT_CaButton, OG_PT_CaCrate, OG_PT_CaDoor, OG_PT_CaCollectable, OG_PT_CaRigid, OG_PT_CaBridge, OG_PT_CaLife, OG_PT_CaExploder, OG_PT_CaCollision, OG_PT_CaCamera, OG_PT_CaAnims,
            OG_PT_CaBuild)
 

@@ -1776,7 +1776,33 @@ def bridge_gc(scene, a):
             f"       :max-bonk-influence-dist (meters {_f(a.br_bonk_dist)}) :rider-bonk-force (meters {_f(a.br_bonk_force)})",
             f"       :rider-bonk-min (meters {_f(a.br_bonk_min)}) :rider-bonk-max (meters {_f(a.br_bonk_max)})",
             f"       :normal-board-len (meters {_f(L)}) :bridge-end-to-end-len (meters {_f(total)})",
-            f"       :rest-state '*{n}-rest-state*))",
+            f"       :rest-state '*{n}-rest-state*))"]
+    holes = CA.bridge_holes(a)
+    if holes:
+        # holes: no collision there (the game's adds a mesh prim on every plank; the plank's bone still moves)
+        solid = [i for i in range(N) if i + 1 not in holes]
+        out += [f"(defmethod add-collision-meshes ((this {n}))",
+                "  (let* ((cs (-> this root))",
+                "         (tu (-> this tuning))",
+                f"         (g (new 'process 'collide-shape-prim-group cs (the uint {len(solid)}) 0)))",
+                "    (set! (-> g prim-core collide-as) (collide-kind ground-object))",
+                "    (set! (-> g collide-with) (collide-kind target))",
+                "    (set-vector! (-> g local-sphere) 0.0 0.0 0.0 (-> tu root-prim-radius))",
+                "    (set! (-> g transform-index) (+ (/ (-> tu num-springs) 2) 4))",
+                "    (set! (-> g prim-core action) (collide-action solid rider-plat-sticky))",
+                "    (set-root-prim! cs g)"]
+        for i in solid:
+            out += [f"    (let ((m (new 'process 'collide-shape-prim-mesh cs (the uint {mesh}) (the uint {i}))))",
+                    "      (set! (-> m prim-core action) (collide-action solid rider-plat-sticky))",
+                    "      (set! (-> m prim-core collide-as) (collide-kind ground-object))",
+                    "      (set! (-> m collide-with) (collide-kind target))",
+                    "      (set! (-> m prim-core offense) (collide-offense indestructible))",
+                    f"      (set-vector! (-> m local-sphere) 0.0 6144.0 4096.0 18022.4)",
+                    f"      (set! (-> m transform-index) {i + 4})",
+                    "      (append-prim g m))"]
+        out[-1] += ")"
+        out += ["  (none))"]
+    out += [
             # the game's init (ropebridge.gc) with this tuning and skeleton group
             f"(defmethod init-from-entity! ((this {n}) (arg0 entity-actor))",
             f"  (set! (-> this subtype-name) \"{n}\")",
