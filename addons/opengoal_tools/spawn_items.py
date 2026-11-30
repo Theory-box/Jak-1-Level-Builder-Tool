@@ -321,11 +321,45 @@ SPAWN_INDEX: dict[str, SpawnItem] = {}
 
 
 def get_spawn_index() -> dict[str, SpawnItem]:
-    """Return the (lazily-built) spawn index."""
+    """Return the (lazily-built) spawn index, with the scene's custom actors (OpenGOAL Actors tab)
+    at the end of Custom Types."""
     global SPAWN_INDEX
     if not SPAWN_INDEX:
         SPAWN_INDEX = build_spawn_index()
-    return SPAWN_INDEX
+    extra = _custom_actor_items()
+    if not extra:
+        return SPAWN_INDEX
+    key = tuple(extra)
+    if _WITH_CUSTOM.get("key") != key or _WITH_CUSTOM.get("base") is not SPAWN_INDEX:
+        merged = dict(SPAWN_INDEX)
+        merged.update(extra)
+        _WITH_CUSTOM.update(key=key, base=SPAWN_INDEX, index=merged)
+    return _WITH_CUSTOM["index"]
+
+
+_WITH_CUSTOM: dict = {}
+_CA_ITEMS: dict = {}
+
+
+def _custom_actor_items() -> dict:
+    """{"custom_actor:<name>": SpawnItem} for the scene's placeable custom actors (cached per names)."""
+    sc = getattr(bpy.context, "scene", None)
+    acts = getattr(sc, "og_custom_actors", None)
+    if not acts:
+        return {}
+    from .custom_actors import clean, TEMPLATE_ICONS, TEMPLATES
+    key = tuple((clean(a.name), a.template) for a in acts if clean(a.name) and a.template != "camera")
+    if _CA_ITEMS.get("key") != key:
+        labels = {t[0]: t[1] for t in TEMPLATES}
+        _CA_ITEMS["key"] = key
+        _CA_ITEMS["items"] = {
+            f"custom_actor:{n}": SpawnItem(
+                spawn_id=f"custom_actor:{n}", label=n, category="Custom Types",
+                description=f"Custom actor ({labels.get(t, t)}) from the OpenGOAL Actors tab. Export it there "
+                            "before building the level.",
+                operator="og.ca_place", op_kwargs=(("name", n),), icon=TEMPLATE_ICONS.get(t, "OBJECT_DATA"))
+            for n, t in key}
+    return _CA_ITEMS["items"]
 
 
 # ---------------------------------------------------------------------------

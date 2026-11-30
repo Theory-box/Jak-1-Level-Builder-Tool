@@ -372,7 +372,7 @@ def write_gc(name, has_triggers=False, has_aggro_triggers=False, has_custom_trig
             lines += ["", ";; --- battlecontrollers with an intro camera ---"] + _bcl
             log(f"  [write_gc] {sum(1 for l in _bcl if l.startswith('(deftype'))} battlecontroller type(s)")
         from .. import pov as _pov
-        _pl = _pov.skel_lines(_pov.level_groups(_level_objects(scene)))
+        _pl = _pov.skel_lines(_pov.level_groups(_level_objects(scene)), scene)
         if _pl:
             lines += ["", ";; --- camera animations (pov-camera) the level's actors play ---"] + _pl
         from . import edited as _ed
@@ -380,6 +380,11 @@ def write_gc(name, has_triggers=False, has_aggro_triggers=False, has_custom_trig
         if _sl:
             lines += ["", ";; --- edited actors (export/edited.py) ---"] + _sl
             log(f"  [write_gc] {sum(1 for l in _sl if l.startswith('(deftype'))} edited actor type(s)")
+        # the custom actors' code (OpenGOAL Actors tab: Basic actor)
+        from .actors_export import level_code as _ca_code
+        _cl = _ca_code(scene, _level_objects(scene))
+        if _cl:
+            lines += ["", ";; --- custom actors (OpenGOAL Actors tab) ---"] + _cl
         # the level's ocean map when it is loaded with its levels (Oceans panel)
         from .oceans_export import level_lines as _ocean_lines
         from ..collections import _active_level_col
@@ -577,7 +582,7 @@ def write_jsonc(name, actors, ambients, camera_actors=None, base_id=10000, scene
         "gltf_file": f"custom_assets/jak1/levels/{name}/{name}.glb",
         **_collision_json(scene), "base_id": base_id,
         "art_groups": _ag_names,
-        "custom_models": [], "textures": _textures,
+        "custom_models": _custom_models(scene), "textures": _textures,
         "tex_remap": _tex_remap, "sky": _sky_src, "tpages": _tpages,
         "ambients": ambients,
         "actors": [{k: v for k, v in a.items() if k not in _INTERNAL_ACTOR_KEYS}
@@ -591,6 +596,14 @@ def write_jsonc(name, actors, ambients, camera_actors=None, base_id=10000, scene
                            f" + {len(cameras)} built-in cameras)")
 
 from .navmesh import nav_gc_path as _nav_gc_path, nav_gc_deps as _nav_gc_deps
+
+
+def _custom_models(scene):
+    """The custom actors (OpenGOAL Actors tab) the level places: their models go in its FR3."""
+    if scene is None:
+        return []
+    from .actors_export import level_models
+    return level_models(scene, _level_objects(scene))
 
 
 def write_gd(name, ags, code_deps, tpages=None, scene=None, extras_ags=None):
@@ -1118,6 +1131,11 @@ def export_glb(ctx, name):
         _export_glb_impl(ctx, name)
     finally:
         _bviz.restore_viz_modifiers(_stripped)
+    # the custom actors the level places are exported from the OpenGOAL Actors tab only
+    from .actors_export import missing_for_level
+    miss = missing_for_level(ctx.scene, _level_objects(ctx.scene))
+    if miss:
+        raise RuntimeError(f"Custom actor(s) {', '.join(miss)} not exported yet: OpenGOAL Actors tab > Export")
 
 
 def _export_glb_impl(ctx, name):

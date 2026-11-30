@@ -552,12 +552,16 @@ class OG_PT_ActorFields(Panel):
         # bespoke panel keep it hidden ("show-panel": false) and this container
         # just parents their sub-panels.
         actor = _db.find_actor(etype)
+        if not actor:                        # a custom actor: its template's game type (basebutton ...)
+            from ..custom_actors import template_parent
+            tp = template_parent(etype)
+            actor = _db.find_actor(tp) if tp else None
         if not actor:
             self.layout.label(text=f"No DB entry for {etype!r}", icon="ERROR")
             return
         # Include etype on actor_info dict so per-etype defaults work for
         # shared field groups (e.g. lavaballoon=3.0 vs darkecobarrel=15.0)
-        actor_info = {"etype": etype, **actor}
+        actor_info = {**actor, "etype": etype}
         if _db.has_panel(etype, "custom-fields"):
             fields = [f for f in _db.ui_fields(etype) if f.get("show-field") is not False]   # DB: hidden but still exported
             done = set()

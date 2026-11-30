@@ -284,6 +284,38 @@ def draw_special_toggle(layout, o):
     layout.prop(o, "og_special_preview", text="Show preview")
 
 
+def _attach_custom_preview(ctx, etype: str, actor_empty: bpy.types.Object) -> bool:
+    """A custom actor of this file (OpenGOAL Actors tab): an instance of its Model collection, its export
+    origin at the actor's position (live: edits to the model show at once)."""
+    from . import custom_actors as CA
+    a = CA.actor_by_name(ctx.scene, etype) if getattr(ctx.scene, "og_custom_actors", None) else None
+    model = CA.sub(a, "Model") if a is not None and a.template != "camera" else None
+    if model is None:
+        return False
+    # its meshes only (not the armature): a collection outside the scene holding them, kept in step
+    name = f"{a.collection.name}.Preview"
+    shown = bpy.data.collections.get(name) or bpy.data.collections.new(name)
+    shown["skip_export"] = True
+    meshes = {o for o in model.all_objects if o.type == "MESH"}
+    for o in list(shown.objects):
+        if o not in meshes:
+            shown.objects.unlink(o)
+    for o in meshes:
+        if o.name not in shown.objects:
+            shown.objects.link(o)
+    inst = bpy.data.objects.new(f"{actor_empty.name}_preview", None)
+    inst.instance_type = "COLLECTION"
+    inst.instance_collection = shown
+    inst.empty_display_size = 0.01
+    inst.location = -CA.origin_point(a)
+    inst.parent = actor_empty
+    inst.matrix_parent_inverse = mathutils.Matrix()
+    inst[_PREVIEW_PROP] = True
+    _ensure_preview_collection(ctx.scene).objects.link(inst)
+    inst.hide_select = not _select_via_preview()
+    return True
+
+
 def attach_preview(ctx, etype: str, actor_empty: bpy.types.Object) -> bool:
     """Import and attach a preview mesh to the given ACTOR empty.
 
@@ -295,6 +327,8 @@ def attach_preview(ctx, etype: str, actor_empty: bpy.types.Object) -> bool:
     from .data import ENTITY_DEFS
     from . import db as _db
 
+    if _attach_custom_preview(ctx, etype, actor_empty):
+        return True
     info = ENTITY_DEFS.get(etype, {})
     glb_rel = info.get("glb")
 
