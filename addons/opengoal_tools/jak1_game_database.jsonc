@@ -4956,11 +4956,12 @@
       "etype": "custom-actor",
       "parent": "process",
       "panels": [
+        {"panel": "game-task", "show-panel": true},
         {"panel": "path", "show-panel": true},
         {"panel": "nav-mesh", "show-panel": true},
         {"panel": "volume", "show-panel": true}
       ],
-      "description": "Parent of every etype the database doesn't have (Spawn Custom Type, imported actors of other types): path, nav-mesh and volume links, the rest as custom lumps."
+      "description": "Parent of every etype the database doesn't have (Spawn Custom Type, imported actors of other types, OpenGOAL Actors tab custom actors after their template's game type): game task, path, nav-mesh and volume links, the rest as custom lumps."
     },
     {
       "etype": "process-drawable",

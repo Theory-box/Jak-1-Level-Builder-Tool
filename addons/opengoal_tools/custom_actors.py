@@ -1860,7 +1860,7 @@ def _prim_box(l, a, o, sphere):
     if a.template == "nav_enemy":
         c.prop(o, "og_ca_touch", text="Touched")
         return
-    if a.template not in ("button", "crate", "door", "collectable"):
+    if a.template not in ("button", "crate", "door"):
         c.prop(o, "og_ca_solid", text="Acts as")
     if a.template == "basic":
         c.prop(o, "og_ca_touch", text="Touched")
@@ -1918,10 +1918,9 @@ class OG_PT_CaCollision(_Tab, bpy.types.Panel):
         r.prop(a, "nav_mode")
         if a.nav_mode == "MANUAL":
             r.prop(a, "nav_value", text="")
-        if a.template == "basic":
-            box.prop(a, "nav_avoid")
         g = box.column(); g.enabled = False; g.scale_y = 0.7
         g.label(text="Nav sphere: a radius at the actor's position (nav enemies keep out)", icon="INFO")
+        g.label(text="Placed: link a nav mesh (Nav Mesh settings / nav-mesh-actor link)", icon="BLANK1")
         g = l.column(); g.enabled = False; g.scale_y = 0.7
         g.label(text="Follows: empty = the whole actor; or parent it to a bone", icon="INFO")
         g.label(text="Carries Jak: he moves with it as it moves / animates", icon="BLANK1")

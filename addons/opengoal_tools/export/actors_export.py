@@ -853,7 +853,8 @@ def door_gc(scene, a):
             f"  (initialize-skeleton this *{n}-sg* '())",
             f"  (set! (-> this open-distance) (meters {_f(a.door_open_dist)}))",
             f"  (set! (-> this close-distance) (meters {_f(a.door_close_dist)}))",
-            f"  (set! (-> this speed) {_f(a.door_speed)})"]
+            f"  (set! (-> this speed) {_f(a.door_speed)})",
+            "  (nav-mesh-connect this (-> this root) (the-as nav-control #f))"]   # (nav enemies keep out)
     for k, snd in (("open-sound", a.door_open_sound), ("close-sound", a.door_close_sound)):
         if sound_ok(snd):
             out += [f"  (set! (-> this {k}) (static-sound-name \"{snd.strip()}\"))"]
@@ -946,7 +947,7 @@ def collectable_gc(scene, a):
     from .. import custom_actors as CA
     n, anims, art = _art(a)
     b = CA.bounds(a)
-    prims = [dict(p, touch="NONE", attack="NONE", solid="NONE") for p in coll_prims(a)]
+    prims = [dict(p, touch="NONE", attack="NONE") for p in coll_prims(a)]   # (Acts as: solid or not)
     saved = a.col_respawn == "SAVED"
     idle_snd = a.col_idle_sound if sound_ok(a.col_idle_sound) else ""
     col_snd = a.col_collect_sound if sound_ok(a.col_collect_sound) else ""
@@ -1023,6 +1024,7 @@ def collectable_gc(scene, a):
                 f"        ({n}-collect))",
                 "      (clear-collide-with-as (-> self root))",
                 "      (logior! (-> self draw status) (draw-status hidden))",
+                "      (if (nonzero? (-> self part)) (kill-and-free-particles (-> self part)))",
                 "      (if (nonzero? (-> self sound)) (stop! (-> self sound)))"]
         if a.col_respawn == "SAVED":
             out += ["      (process-entity-status! self (entity-perm-status complete) #t)",
@@ -1048,9 +1050,11 @@ def collectable_gc(scene, a):
             "    (set! (-> cshape no-reaction) (the (function collide-shape-moving collide-shape-intersect vector vector none) nothing))"]
     kind = "(collide-kind powerup blue-eco-suck)"
     if prims:
+        acts = sorted({x for p in prims for x in _SOLID_ACT.get(p["solid"], ())})
         out += [f"    (let ((group (new 'process 'collide-shape-prim-group cshape (the uint {len(prims)}) 0)))",
                 f"      (set! (-> group prim-core collide-as) {kind})",
-                "      (set! (-> group collide-with) (collide-kind target))"]
+                "      (set! (-> group collide-with) (collide-kind target))",
+                f"      (set! (-> group prim-core action) (collide-action {' '.join(acts)}))"]
         out += _group_sphere(main_sphere(a, b))
         out += ["      (set-root-prim! cshape group)"]
         for p in prims:
@@ -1063,6 +1067,7 @@ def collectable_gc(scene, a):
                 sphere = f"(meters {_f(x)}) (meters {_f(y)}) (meters {_f(z)}) (meters {_f(r)})"
             out += [f"        (set! (-> prim prim-core collide-as) {kind})",
                     "        (set! (-> prim collide-with) (collide-kind target))",
+                    f"        (set! (-> prim prim-core action) (collide-action {' '.join(_SOLID_ACT.get(p['solid'], ()))}))",
                     f"        (set! (-> prim transform-index) {p['joint']})",
                     f"        (set-vector! (-> prim local-sphere) {sphere})",
                     "        (append-prim group prim))"]
@@ -1083,7 +1088,8 @@ def collectable_gc(scene, a):
         out += [f"  (set! (-> this part) (create-launch-control {ipart} this))"]
     if idle_snd:
         out += [f'  (set! (-> this sound) (new \'process \'ambient-sound (static-sound-spec "{idle_snd.strip()}" :fo-max 15) (-> this root trans)))']
-    out += ["  (transform-post)"]
+    out += ["  (transform-post)",
+            "  (nav-mesh-connect this (-> this root) (the-as nav-control #f))"]   # (nav enemies keep out)
     if saved:
         # collected before (saved): counted again for this session, then hidden
         out += ["  (cond",
@@ -1274,7 +1280,8 @@ def platform_gc(scene, a):
         out += [f"(defmethod baseplat-method-25 ((this {n}))", "  (the-as sparticle-launch-group 0))"]
     out += [f"(defmethod baseplat-method-24 ((this {n}))"]
     out += _collide_lines(prims, b, ride=True, a=a)
-    out += ["  0", "  (none))"]
+    out += ["  (if (-> this entity) (nav-mesh-connect this (-> this root) (the-as nav-control #f)))",
+            "  0", "  (none))"]
     return out
 
 
@@ -1404,9 +1411,9 @@ def actor_gc(scene, a):
     out += ["  (process-drawable-from-entity! this arg0)",
             f"  (initialize-skeleton this *{n}-sg* '())"]
     if prims:
-        out += ["  (transform-post)"]
-        if a.nav_avoid:                                   # nav enemies on its nav mesh walk around it
-            out += ["  (nav-mesh-connect this (-> this root) (the-as nav-control #f))"]
+        # nav enemies on its nav mesh (its own, or its nav-mesh-actor link) walk around its nav sphere
+        out += ["  (transform-post)",
+                "  (nav-mesh-connect this (-> this root) (the-as nav-control #f))"]
     out += [f"  (go {n}-idle)", "  (none))"]
     return out
 

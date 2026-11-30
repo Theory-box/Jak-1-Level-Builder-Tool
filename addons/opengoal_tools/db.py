@@ -266,6 +266,7 @@ def _parent_chain(etype: str) -> list[dict]:
         if current:                         # an OpenGOAL Actors tab template's game parent (plat ...)
             from .custom_actors import template_parent
             current = template_parent(etype) or current
+    templated = not actor and current not in (None, "custom-actor")
     seen: set[str] = set()
     while current and current not in seen:
         seen.add(current)
@@ -274,6 +275,11 @@ def _parent_chain(etype: str) -> list[dict]:
             break
         chain.append(p)
         current = p.get("parent")
+    if templated and "custom-actor" not in seen:
+        # a template's actors keep the custom actors' common settings too (game task, links ...)
+        ca = find_parent("custom-actor")
+        if ca is not None:
+            chain.append(ca)
     return chain
 
 
