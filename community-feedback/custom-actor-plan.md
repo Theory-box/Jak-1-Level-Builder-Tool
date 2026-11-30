@@ -172,6 +172,15 @@ game's own screenshot (`pc-screen-shot`, saved in `%APPDATA%/OpenGOAL/jak1/scree
   the root's children by name; the game moves joints by index), bones pointing up (identity joints once
   exported), one skinned placeholder mesh (planks, ropes weighted between planks, posts) and one plank collision
   mesh on bridge_p01 used by every plank. Checked: it sags and Jak walks on it.
+- **Code: Own file, in the levels that place it**: lt-ca-<name>.gc built by game.gp, listed in the placing
+  levels' DGOs (like the game's enemy files), not in GAME.CGO. Checked: the level loads it.
+- **Nav sphere**: Auto / Manual (a sphere empty: its radius; the game centres it on the main sphere) / None (no
+  navf0).
+- **Collectable**: solid / carries Jak spheres are solid now (ground-object with an indestructible offense:
+  without one Jak goes through; touching collects through an overlap check). Checked: Jak stands on it, a
+  punch still collects it.
+- Code box: pick the text (or link a .gc file on disk); placed custom actors get a preview (an instance of the
+  Model collection at the export origin).
 
 ## Proposal
 

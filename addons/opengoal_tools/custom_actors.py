@@ -129,7 +129,7 @@ def changed(scene, a):
         return "never exported"
     if is_dirty(scene, a) or a.export_sig != export_inputs(a):
         return "model, collision or animations changed"
-    if a.code_place == "ALWAYS" and a.code_sig != code_signature(scene, a):
+    if a.code_place in ("ALWAYS", "OWN") and a.code_sig != code_signature(scene, a):
         return "code changed"
     return ""
 
@@ -594,13 +594,30 @@ def collision_spheres(a):
     """The Collision collection's sphere empties (in name order)."""
     c = sub(a, "Collision")
     return (sorted((o for o in c.all_objects if o.type == "EMPTY" and o.empty_display_type == "SPHERE"
-                    and not o.get("og_ca_main")), key=lambda o: o.name) if c is not None else [])
+                    and not o.get("og_ca_main") and not o.get("og_ca_nav")), key=lambda o: o.name)
+            if c is not None else [])
 
 
 def main_sphere_object(a):
     """The Manual main sphere's empty (og_ca_main), or None."""
     c = sub(a, "Collision")
     return next((o for o in c.all_objects if o.type == "EMPTY" and o.get("og_ca_main")), None) if c else None
+
+
+def nav_sphere_object(a):
+    """The Manual nav sphere's empty (og_ca_nav), or None."""
+    c = sub(a, "Collision")
+    return next((o for o in c.all_objects if o.type == "EMPTY" and o.get("og_ca_nav")), None) if c else None
+
+
+def nav_radius(a):
+    """The nav sphere's radius in m (Manual: its empty; older files: the typed radius), None when None."""
+    if a.nav_mode == "NONE":
+        return None
+    if a.nav_mode == "MANUAL":
+        o = nav_sphere_object(a)
+        return sphere_radius(o) if o is not None else a.nav_value
+    return 0.0                                  # (Auto: 3/4 of the main sphere, in the code)
 
 
 def sphere_radius(o):
@@ -650,8 +667,13 @@ MAIN_MODES = [("AUTO_ANIM", "Auto, with animations", "Holds the model, its colli
                                                    "it moves with the bone)"),
               ("MANUAL", "Manual", "A sphere empty you place / scale (it can follow a bone like the others)")]
 NAV_MODES = [("AUTO", "Auto", "3/4 of the main sphere's radius (the game's default)"),
-             ("MANUAL", "Manual", "Its own radius")]
+             ("MANUAL", "Manual", "A sphere empty you scale (Add the Nav Sphere): its radius; the game centres it "
+                                  "on the main sphere"),
+             ("NONE", "None", "No nav sphere: nav enemies walk through it")]
 CODE_PLACES = [("LEVEL", "In the level's -obs", "Written into each level that places it, at the level's build"),
+               ("OWN", "Own file, in the levels that place it", "Its own file (lt-ca-<name>.gc), loaded with each "
+                                                               "level that places it (like the game's enemies): one "
+                                                               "definition, only in those levels"),
                ("ALWAYS", "Own file, always loaded", "Its own file (lt-ca-<name>.gc) in GAME.CGO, written when you "
                                                      "export it: one definition however many levels place it")]
 _CRATE_ITEMS: list = []
@@ -1170,9 +1192,15 @@ def _checks(scene, a):
         c = actor_by_name(scene, clean(a.crate_custom)) if scene is not None else None
         if c is None or c.template != "collectable":
             out.append((f"Custom contents '{a.crate_custom}' isn't a Collectable custom actor", True))
-        elif (c.code_place == "ALWAYS") != (a.code_place == "ALWAYS"):
-            out.append((f"Custom contents: '{clean(c.name)}' needs the same Code placement as the crate "
-                        "(both in the level, or both always loaded)", True))
+        elif (c.code_place == "LEVEL") != (a.code_place == "LEVEL") or (
+                a.code_place == "ALWAYS" and c.code_place != "ALWAYS"):
+            out.append((f"Custom contents: '{clean(c.name)}' needs a Code placement matching the crate's "
+                        "(both in the level's -obs, or both in own files; an always-loaded crate: an always-"
+                        "loaded collectable)", True))
+    if a.template in COLLIDING and a.template not in ("nav_enemy", "bridge") and a.nav_mode == "MANUAL" \
+            and nav_sphere_object(a) is None:
+        out.append((f"Nav sphere is Manual without its sphere: {a.nav_value:.2f} m (Collision panel: Add the "
+                    "Nav Sphere)", False))
     if a.template in COLLIDING and a.main_mode == "MANUAL" and main_sphere_object(a) is None:
         out.append(("Main sphere is Manual but there is no main sphere (Collision panel: Add the Main Sphere)", True))
     if a.template in COLLIDING and a.coll_meshes and not collision_objects(a):
@@ -1537,6 +1565,38 @@ class OG_OT_CaCodeEdit(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class OG_OT_CaCodeOpen(bpy.types.Operator):
+    """Use a .gc file on disk as this actor's code (opened as a text linked to the file: the level build reads
+    the text; reload it in the Text Editor after editing the file elsewhere)"""
+    bl_idname = "og.ca_code_open"
+    bl_label = "Link a Code File"
+    bl_options = {"REGISTER", "UNDO"}
+    filepath: StringProperty(subtype="FILE_PATH")
+    filter_glob: StringProperty(default="*.gc", options={"HIDDEN"})
+
+    def invoke(self, ctx, event):
+        ctx.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+
+    def execute(self, ctx):
+        a = active(ctx.scene)
+        if a is None or a.template not in COLLIDING or not self.filepath:
+            return {"CANCELLED"}
+        import os
+        path = bpy.path.abspath(self.filepath)
+        t = next((x for x in bpy.data.texts if x.filepath and os.path.normcase(bpy.path.abspath(x.filepath))
+                  == os.path.normcase(path)), None)
+        if t is None:
+            try:
+                t = bpy.data.texts.load(path)
+            except (OSError, RuntimeError) as e:
+                self.report({"ERROR"}, f"Can't open {path}: {e}")
+                return {"CANCELLED"}
+        a.code_text = t
+        self.report({"INFO"}, f"Code: {t.name} ({path})")
+        return {"FINISHED"}
+
+
 class OG_OT_CaCodeReset(bpy.types.Operator):
     """Go back to the generated code (the text stays in the file, unused)"""
     bl_idname = "og.ca_code_reset"
@@ -1561,18 +1621,28 @@ class OG_OT_CaSphereAdd(bpy.types.Operator):
     bl_label = "Add Collision Sphere"
     bl_options = {"REGISTER", "UNDO"}
     main: BoolProperty(options={"SKIP_SAVE"}, description="The main sphere (Manual)")
+    nav: BoolProperty(options={"SKIP_SAVE"}, description="The nav sphere (Manual)")
 
     def execute(self, ctx):
         a = active(ctx.scene)
         if a is None or a.collection is None:
             return {"CANCELLED"}
         c = sub(a, "Collision", create=True)
-        o = bpy.data.objects.new(f"{clean(a.name) or 'actor'}-{'main-' if self.main else ''}sphere", None)
+        kind = "main-" if self.main else ("nav-" if self.nav else "")
+        o = bpy.data.objects.new(f"{clean(a.name) or 'actor'}-{kind}sphere", None)
         o.empty_display_type = "SPHERE"
-        o.empty_display_size = auto_bounds(a) if self.main else 1.0
+        o.empty_display_size = auto_bounds(a) if self.main else (0.75 * auto_bounds(a) if self.nav else 1.0)
         o.location = origin_point(a)
+        if self.nav:                            # (at the main sphere's centre: where the game puts it)
+            mo = main_sphere_object(a) if a.main_mode == "MANUAL" else None
+            if mo is not None:
+                o.location = rest_world(mo).translation
+            o.empty_display_size = a.nav_value if a.nav_value != 1.0 else o.empty_display_size
         if self.main:
             o["og_ca_main"] = 1
+            o.show_name = True
+        if self.nav:
+            o["og_ca_nav"] = 1
             o.show_name = True
         c.objects.link(o)
         from .collections import select_only
@@ -1813,7 +1883,7 @@ class OG_OT_CaPlace(bpy.types.Operator):
             return {"CANCELLED"}
         from .operators.spawn import make_actor
         from .collections import select_only
-        o = make_actor(ctx, clean(a.name), ctx.scene.cursor.location, preview=False)
+        o = make_actor(ctx, clean(a.name), ctx.scene.cursor.location)   # (its preview: the Model collection)
         if a.template == "crate":                         # its Crate settings start from the template's
             o["og_crate_type"] = a.crate_type
             o["og_crate_pickup"] = a.crate_pickup
@@ -2158,10 +2228,23 @@ class OG_PT_CaCollision(_Tab, bpy.types.Panel):
         r = box.row(align=True)
         r.prop(a, "nav_mode")
         if a.nav_mode == "MANUAL":
-            r.prop(a, "nav_value", text="")
+            no = nav_sphere_object(a)
+            if no is None:
+                box.operator("og.ca_sphere_add", text="Add the Nav Sphere", icon="ADD").nav = True
+                g = box.row(); g.enabled = False; g.scale_y = 0.7
+                g.label(text=f"Until then: {a.nav_value:.2f} m", icon="INFO")
+            else:
+                r = box.row(align=True)
+                r.operator("og.ca_select", text="", icon="RESTRICT_SELECT_OFF", emboss=False).name = no.name
+                r.label(text=f"{no.name}  ({sphere_radius(no):.2f} m)", icon="SPHERE")
+                r.operator("og.ca_sphere_remove", text="", icon="X", emboss=False).name = no.name
         g = box.column(); g.enabled = False; g.scale_y = 0.7
-        g.label(text="Nav sphere: a radius at the actor's position (nav enemies keep out)", icon="INFO")
-        g.label(text="Placed: link a nav mesh (Nav Mesh settings / nav-mesh-actor link)", icon="BLANK1")
+        if a.nav_mode == "NONE":
+            g.label(text="No nav sphere: nav enemies walk through it", icon="INFO")
+        else:
+            g.label(text="Nav sphere: nav enemies keep out (the game centres it on the main", icon="INFO")
+            g.label(text="sphere: only its radius counts)", icon="BLANK1")
+            g.label(text="Placed: link a nav mesh (Nav Mesh settings / nav-mesh-actor link)", icon="BLANK1")
         g = l.column(); g.enabled = False; g.scale_y = 0.7
         g.label(text="Follows: empty = the whole actor; or parent it to a bone", icon="INFO")
         g.label(text="Carries Jak: he moves with it as it moves / animates", icon="BLANK1")
@@ -2268,11 +2351,19 @@ def _code_box(l, a):
     box = l.box()
     if a.code_text is None:
         box.label(text="Code: generated at each level build", icon="FILE_SCRIPT")
-        box.operator("og.ca_code_edit", text="Edit Code (make it my own)", icon="GREASEPENCIL")
+        r = box.row(align=True)
+        r.operator("og.ca_code_edit", text="Edit Code (make it my own)", icon="GREASEPENCIL")
+        r.operator("og.ca_code_open", text="", icon="FILE_FOLDER")
+        box.prop(a, "code_text", text="Or a text")
     else:
-        box.label(text=f"Code: your text '{a.code_text.name}'", icon="TEXT")
+        box.prop(a, "code_text", text="Code")
+        t = a.code_text
+        g = box.row(); g.enabled = False; g.scale_y = 0.7
+        g.label(text=(f"File: {t.filepath}" if t.filepath and not t.is_in_memory else "In this .blend (no file)"),
+                icon="FILE" if t.filepath and not t.is_in_memory else "BLENDER")
         r = box.row(align=True)
         r.operator("og.ca_code_edit", text="Open", icon="GREASEPENCIL")
+        r.operator("og.ca_code_open", text="Link a File", icon="FILE_FOLDER")
         r.operator("og.ca_code_reset", icon="FILE_REFRESH")
         g = box.column(); g.enabled = False; g.scale_y = 0.7
         g.label(text="Settings above no longer change its code", icon="INFO")
@@ -2775,7 +2866,7 @@ class OG_PT_CaBuild(_Tab, bpy.types.Panel):
 
 CLASSES = (OGCustomActorAnim, OGCustomActor, OGCustomActorSettings, OG_OT_CaAdd, OG_OT_CaRemove, OG_OT_CaSyncAnims,
            OG_OT_CaMoveAnim, OG_OT_CaPickSound, OG_OT_CaPickPart, OG_OT_CaCopyEnemySounds, OG_OT_CaTrackAdd, OG_OT_CaTrackRemove, OG_OT_CaTrackDuplicate, OG_OT_CaTrackEdit,
-           OG_OT_CaTrackPlay, OG_OT_CaTrackStart, OG_OT_CaCodeEdit, OG_OT_CaCodeReset, OG_OT_CaSphereAdd, OG_OT_CaSphereRemove, OG_OT_CaSelect, OG_OT_CaExport,
+           OG_OT_CaTrackPlay, OG_OT_CaTrackStart, OG_OT_CaCodeEdit, OG_OT_CaCodeOpen, OG_OT_CaCodeReset, OG_OT_CaSphereAdd, OG_OT_CaSphereRemove, OG_OT_CaSelect, OG_OT_CaExport,
            OG_OT_CaPlace, OG_OT_CaBridgeRig, OG_OT_CaCameraRig, OG_OT_CaCameraView, OG_OT_CaCameraFov, OG_UL_CustomActors, OG_UL_CaAnims,
            OG_PT_CaList, OG_PT_CaSettings, OG_PT_CaBasic, OG_PT_CaPlatform, OG_PT_CaNavEnemy, OG_PT_CaButton, OG_PT_CaCrate, OG_PT_CaDoor, OG_PT_CaCollectable, OG_PT_CaRigid, OG_PT_CaBridge, OG_PT_CaLife, OG_PT_CaExploder, OG_PT_CaCollision, OG_PT_CaCamera, OG_PT_CaAnims,
            OG_PT_CaBuild)

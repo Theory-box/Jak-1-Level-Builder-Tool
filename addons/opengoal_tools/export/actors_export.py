@@ -671,7 +671,8 @@ def _group_sphere(main):
 
 def _nav_radius(a):
     if a is not None and a.nav_mode == "MANUAL":
-        return f"(meters {_f(a.nav_value)})"
+        from ..custom_actors import nav_radius
+        return f"(meters {_f(nav_radius(a))})"
     return "(* 0.75 (-> cshape root-prim local-sphere w))"
 
 
@@ -715,10 +716,15 @@ def _collide_lines(prims, b, ride, a=None, extra_kind=""):
                 f"        (set-vector! (-> prim local-sphere) {sphere})",
                 "        (append-prim group prim))"]
     out[-1] += ")"
-    out += [f"    (set! (-> cshape nav-radius) {_nav_radius(a)})",
+    out += [f"    (set! (-> cshape nav-radius) {_nav_radius(a)})"] + _nav_none(a) + [
             "    (backup-collide-with-as cshape)",
             "    (set! (-> this root) cshape))"]
     return out
+
+
+def _nav_none(a, cs="cshape"):
+    """Nav sphere None: nav enemies ignore it (no navf0)."""
+    return [f"    (logclear! (-> {cs} nav-flags) (nav-flags navf0))"] if a is not None and a.nav_mode == "NONE" else []
 
 
 def _art(a):
@@ -1061,7 +1067,7 @@ def door_gc(scene, a):
             "  :code",
             "    (behavior ()",
             "      (ja :num-func num-func-identity :frame-num 0.0)",
-            "      (logior! (-> self root nav-flags) (nav-flags navf0))",     # (closed: nav enemies keep out)
+            "      (logior! (-> self root nav-flags) (nav-flags navf0))" if a.nav_mode != "NONE" else "      0",
             "      (suspend)",
             "      (update-transforms! (-> self root))",
             "      (ja-post)",
@@ -1190,7 +1196,17 @@ def collectable_gc(scene, a):
     out[-1] += ")"
     out += ["  :code", "    (behavior ()"]
     out += _idle_loop(a, idle) if idle else ["      (loop (suspend)))"]
-    out += ["  :post transform-post)"]
+    if any(p["solid"] != "NONE" for p in prims) and a.col_on != "ATTACK":
+        # solid ones aren't touched like a pickup: it looks for Jak touching it itself ('touch)
+        out += ["  :post",
+                "    (behavior ()",
+                "      (transform-post)",
+                "      (let ((o (new 'stack-no-clear 'overlaps-others-params)))",
+                "        (set! (-> o options) (the uint 1))",
+                "        (set! (-> o tlist) *touching-list*)",
+                "        (find-overlapping-shapes (-> self root) o))))"]
+    else:
+        out += ["  :post transform-post)"]
     # collected: its collect animation / explosion, hidden, then back as chosen
     stay = a.col_respawn == "STAY"
     out += [f"(defstate {n}-collected ({n})",
@@ -1241,10 +1257,15 @@ def collectable_gc(scene, a):
             "    (set! (-> cshape reaction) default-collision-reaction)",
             "    (set! (-> cshape no-reaction) (the (function collide-shape-moving collide-shape-intersect vector vector none) nothing))"]
     kind = "(collide-kind powerup blue-eco-suck)"
+    # solid ones are ground (Jak passes through powerups: he only touches them)
+    solid_kind = "(collide-kind ground-object blue-eco-suck)"
     if prims:
         acts = sorted({x for p in prims for x in _SOLID_ACT.get(p["solid"], ())})
+        if any(p["solid"] == "RIDE" for p in prims):
+            out += ["    (alloc-riders cshape 1)"]
         out += [f"    (let ((group (new 'process 'collide-shape-prim-group cshape (the uint {len(prims)}) 0)))",
-                f"      (set! (-> group prim-core collide-as) {kind})",
+                f"      (set! (-> group prim-core collide-as) (collide-kind {'ground-object ' if acts else ''}"
+                f"{'powerup ' if any(p['solid'] == 'NONE' for p in prims) else ''}blue-eco-suck))",
                 "      (set! (-> group collide-with) (collide-kind target))",
                 f"      (set! (-> group prim-core action) (collide-action {' '.join(acts)}))"]
         out += _group_sphere(main_sphere(a, b))
@@ -1257,9 +1278,11 @@ def collectable_gc(scene, a):
                 x, y, z, r = p["sphere"]
                 out += ["      (let ((prim (new 'process 'collide-shape-prim-sphere cshape (the uint 0))))"]
                 sphere = f"(meters {_f(x)}) (meters {_f(y)}) (meters {_f(z)}) (meters {_f(r)})"
-            out += [f"        (set! (-> prim prim-core collide-as) {kind})",
+            out += [f"        (set! (-> prim prim-core collide-as) {solid_kind if p['solid'] != 'NONE' else kind})",
                     "        (set! (-> prim collide-with) (collide-kind target))",
                     f"        (set! (-> prim prim-core action) (collide-action {' '.join(_SOLID_ACT.get(p['solid'], ()))}))",
+                    ] + (["        (set! (-> prim prim-core offense) (collide-offense indestructible))"]   # (else Jak goes through)
+                         if p["solid"] != "NONE" else []) + [
                     f"        (set! (-> prim transform-index) {p['joint']})",
                     f"        (set-vector! (-> prim local-sphere) {sphere})",
                     "        (append-prim group prim))"]
@@ -1270,7 +1293,7 @@ def collectable_gc(scene, a):
                 "      (set! (-> s collide-with) (collide-kind target))",
                 f"      (set-vector! (-> s local-sphere) 0.0 (meters {_f(a.col_radius)}) 0.0 (meters {_f(a.col_radius)}))",
                 "      (set-root-prim! cshape s))"]
-    out += ["    (set! (-> cshape nav-radius) (* 0.75 (-> cshape root-prim local-sphere w)))",
+    out += [f"    (set! (-> cshape nav-radius) {_nav_radius(a)})"] + _nav_none(a) + [
             "    (backup-collide-with-as cshape)",
             "    (set! (-> this root) cshape))",
             "  (none))",
@@ -1373,7 +1396,7 @@ def crate_gc(scene, a):
                 f"        (set-vector! (-> prim local-sphere) {sphere})",
                 "        (append-prim group prim))"]
     out[-1] += ")"
-    out += [f"    (set! (-> cshape nav-radius) {_nav_radius(a)})",
+    out += [f"    (set! (-> cshape nav-radius) {_nav_radius(a)})"] + _nav_none(a) + [
             "    (backup-collide-with-as cshape)",
             "    (set! (-> this root) cshape))",
             "  (set! (-> this fact) (new 'process 'fact-info this (pickup-type eco-pill-random) (-> *FACT-bank* default-pill-inc)))",
@@ -1948,7 +1971,8 @@ def actor_code(scene, a):
 
 
 def write_always(scene, a):
-    """Code placement "Own file, always loaded": lt-ca-<name>.gc in GAME.CGO (else removed)."""
+    """Code placements with its own file (lt-ca-<name>.gc, built by game.gp): "always loaded" puts it in
+    GAME.CGO, "in the levels that place it" in those levels' DGOs (level_ags); else the file is removed."""
     from .. import custom_actors as CA
     from .moods_export import LT_DIR, _DGO_GAME
     from .paths import _goal_src
@@ -1956,9 +1980,11 @@ def write_always(scene, a):
     n = CA.clean(a.name)
     fname = f"lt-ca-{n}"
     f = _goal_src() / LT_DIR / f"{fname}.gc"
-    if a.template in CA.CODED and a.code_place == "ALWAYS":
+    own = a.template in CA.CODED and a.code_place in ("ALWAYS", "OWN")
+    if own:
+        where = "always loaded" if a.code_place == "ALWAYS" else "loaded with the levels that place it"
         lines = [";;-*-Lisp-*-", "(in-package goal)",
-                 f";; {fname}.gc -- custom actor {n} (OpenGOAL Actors tab), always loaded"] + actor_code(scene, a)
+                 f";; {fname}.gc -- custom actor {n} (OpenGOAL Actors tab), {where}"] + actor_code(scene, a)
         write_if_changed(f, "\n".join(lines) + "\n")
         deps = [ALWAYS_DEPS.get(a.template, "process-drawable")]
         if a.template == "platform" and a.plat_blue:
@@ -1966,13 +1992,17 @@ def write_always(scene, a):
         if explodes(a):
             deps.append("joint-exploder")
         if crate_content(a, scene):
-            deps.append(f"lt-ca-{crate_content(a, scene)}")      # (its collectable, always loaded too)
+            deps.append(f"lt-ca-{crate_content(a, scene)}")      # (its collectable, in its own file too)
         line = f'(goal-src "{LT_DIR}/{fname}.gc" {" ".join(chr(34) + d + chr(34) for d in deps)}) {_TAG}'
         # (its line again when the dependencies changed)
         rewrite(_game_gp(), lambda t: "".join(l for l in t.splitlines(True)
                                               if not (f'"{LT_DIR}/{fname}.gc"' in l and l.strip() != line)))
         patch(_game_gp(), [line], '(group-list "all-code"', f"{fname} goal-src")
-        patch(_goal_src().joinpath(*_DGO_GAME), [f'  "{fname}.o" {_TAG.replace(";", ";;", 1)}'], " ))", f"{fname} object")
+        cgo = _goal_src().joinpath(*_DGO_GAME)
+        if a.code_place == "ALWAYS":
+            patch(cgo, [f'  "{fname}.o" {_TAG.replace(";", ";;", 1)}'], " ))", f"{fname} object")
+        elif cgo.exists():
+            rewrite(cgo, lambda t: "".join(l for l in t.splitlines(True) if f"{fname}." not in l))
     elif f.exists():
         f.unlink()
         for p in (_game_gp(), _goal_src().joinpath(*_DGO_GAME)):
@@ -1988,7 +2018,11 @@ def level_code(scene, objs):
     # collectables first (a crate's custom contents is spawned by the crate's code)
     acts.sort(key=lambda a: a is None or a.template != "collectable")
     for a in acts:
-        if a is not None and a.template in CA.CODED and a.code_place != "ALWAYS":
+        if a is None or a.template not in CA.CODED:
+            continue
+        if a.code_place == "OWN":
+            write_always(scene, a)            # (its file: the level's DGO lists lt-ca-<name>.o)
+        elif a.code_place != "ALWAYS":
             out += actor_code(scene, a)
     return out                       # (Camera animations: pov.skel_lines defines their skeleton group)
 
@@ -2019,7 +2053,16 @@ def level_models(scene, objs):
 
 def level_ags(scene, objs):
     """The level's custom art groups (+ the level particle files its collectables use)."""
-    return [f"{n}-ag.go" for n in level_models(scene, objs)] + level_part_objects(scene, objs)
+    from .. import custom_actors as CA
+    names = level_models(scene, objs)
+    own = []
+    for n in names:                                 # code in its own file, loaded with this level
+        a = CA.actor_by_name(scene, n)
+        if a is not None and a.template in CA.CODED and a.code_place == "OWN":
+            own.append(f"lt-ca-{n}.o")
+    own.sort(key=lambda x: x[len("lt-ca-"):-2] not in
+             [CA.clean(c.name) for c in scene.og_custom_actors if c.template == "collectable"])
+    return [f"{n}-ag.go" for n in names] + own + level_part_objects(scene, objs)
 
 
 def missing_for_level(scene, objs):
