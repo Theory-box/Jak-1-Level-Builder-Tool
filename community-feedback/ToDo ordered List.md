@@ -106,6 +106,8 @@ If it's well organised and easy to read for human too, it'd allow for users to n
 
 Maybe we can even have a function somewhere that generate all of that data from existing level and files in the addon somewhere to generate it once.
 
+In the blender's addon "Level > Settings > Project Settings" we can add a new setting that indicate what name does this blend file uses in that main project file so it's editable in case users change the name of the blend file. This name could also be used for other files that are generated and using the blender name. If left out blank, it just use the file name as before for both.
+
 ---
 
 ## Modifiers on actors (mirror/array/scatter/etc)
