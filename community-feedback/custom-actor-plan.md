@@ -166,6 +166,12 @@ game's own screenshot (`pc-screen-shot`, saved in `%APPDATA%/OpenGOAL/jak1/scree
   rigid-body-platform-constants field; collision like a Basic actor's (riders, hurts / deadly, breaks), the game's
   event handler first (bonk, flop, ride). No resting on the ground (the game's rigid body has no collision).
   Checked: a raft floating 1 m up sinks 0.3 m and tilts with Jak on it.
+- **Rope bridge** template: a child of ropebridge with its own tuning (planks <= 35, custom plank length:
+  desired spring length = half a plank like the game's), a generated rest table (its sag) and the game's init
+  with its skeleton group. Make Bridge Rig: root, bridge_a_start, bridge_pNN, bridge_z_end (the exporter sorts
+  the root's children by name; the game moves joints by index), bones pointing up (identity joints once
+  exported), one skinned placeholder mesh (planks, ropes weighted between planks, posts) and one plank collision
+  mesh on bridge_p01 used by every plank. Checked: it sags and Jak walks on it.
 
 ## Proposal
 

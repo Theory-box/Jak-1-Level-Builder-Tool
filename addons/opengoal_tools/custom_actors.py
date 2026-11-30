@@ -46,14 +46,17 @@ TEMPLATES = [("art_group", "Art group", "Only the art group (model, skeleton, an
              ("rigid", "Rigid body", "A physics platform (a child of the game's rigid-body-platform, like the "
                                     "pontoons): floats on water or in mid-air, tilts and sinks under Jak, pushed "
                                     "by flops / bonks; collision like a Basic actor's (stand on it, hurts, breaks)"),
+             ("bridge", "Rope bridge", "A rope bridge (a child of the game's ropebridge): planks on bones that "
+                                       "sag and swing under Jak (Make Bridge Rig makes the skeleton, placeholder "
+                                       "planks / ropes and the plank collision)"),
              ("camera", "Camera animation", "A camera art group: a bone named 'camera' (its animations are the "
                                             "shots). Played by a Camera animation actor or an actor's camera choice")]
 TEMPLATE_PARENT = {"platform": "plat", "nav_enemy": "nav-enemy", "button": "basebutton", "crate": "crate", "door": "eco-door",
-                   "rigid": "rigid-body-platform"}   # the game type placed actors are a child of
+                   "rigid": "rigid-body-platform", "bridge": "process-drawable"}   # the game type placed actors are a child of
 # the list's / spawn list's icon per template: the Spawn Objects category icons (spawn_items.CATEGORY_ICONS)
 TEMPLATE_ICONS = {"art_group": "BRUSH_DATA", "basic": "PACKAGE", "platform": "MESH_PLANE",
                   "nav_enemy": "MOD_ARMATURE", "camera": "CAMERA_DATA", "button": "EVENT_RETURN", "crate": "OUTLINER_OB_LIGHT", "door": "EVENT_RETURN", "collectable": "OUTLINER_OB_LIGHT",
-                  "rigid": "PHYSICS"}
+                  "rigid": "PHYSICS", "bridge": "MOD_ARRAY"}
 # nav enemy animation roles: (role, nav-enemy-info field, needed: True / "jump" (Can jump) / False, fallback role)
 NAV_ROLES = [("idle", "idle-anim", True, None), ("walk", "walk-anim", True, "idle"),
              ("notice", "notice-anim", True, "idle"), ("run", "run-anim", True, "walk"),
@@ -517,6 +520,31 @@ class OGCustomActor(bpy.types.PropertyGroup):
     rb_idle_dist: FloatProperty(name="Wake distance (m)", default=50.0, min=1.0,
                                 description="It simulates while Jak is this close")
     rb_sound: StringProperty(name="Push sound", default="", description="Played when Jak pushes it (empty: none)")
+    # Rope bridge (ropebridge-tuning)
+    br_planks: IntProperty(name="Planks", default=16, min=2, max=35,
+                           description="Number of planks (springs; the game allows 35)")
+    br_plank_len: FloatProperty(name="Plank length (m)", default=2.0, min=0.25, max=10.0,
+                                description="Length of each plank along the bridge (the game's: 2 m)")
+    br_width: FloatProperty(name="Width (m)", default=2.5, min=0.25,
+                            description="Width of the placeholder planks (Make Bridge Rig)")
+    br_sag: FloatProperty(name="Sag (m)", default=1.0, min=0.0,
+                          description="How far its middle hangs below its ends at rest (where it starts)")
+    show_br_tuning: BoolProperty(name="Tuning", default=False)
+    br_gravity: FloatProperty(name="Gravity", default=-22.755556, description="Pull on the planks (the game's: -22.76)")
+    br_spring: FloatProperty(name="Spring coefficient", default=0.16384, min=0.0,
+                             description="How stiffly the planks pull on each other (the game's: 0.16384)")
+    br_mass: FloatProperty(name="Spring mass", default=0.018, min=0.0001, precision=4,
+                           description="The planks' mass (the game's: 0.018)")
+    br_friction: FloatProperty(name="Friction", default=0.97, min=0.0, max=1.0,
+                               description="Velocity kept each step (the game's: 0.97; lower: calmer)")
+    br_influence: FloatProperty(name="Rider reach (m)", default=12.0, min=0.0,
+                                description="How far along the bridge Jak's weight pulls planks down")
+    br_rider_gravity: FloatProperty(name="Rider weight", default=-56.88889,
+                                    description="Pull of Jak's weight (the game's: -56.89)")
+    br_bonk_dist: FloatProperty(name="Bonk reach (m)", default=12.0, min=0.0)
+    br_bonk_force: FloatProperty(name="Bonk force (m)", default=12.0, min=0.0)
+    br_bonk_min: FloatProperty(name="Bonk min (m)", default=2.0, min=0.0)
+    br_bonk_max: FloatProperty(name="Bonk max (m)", default=19.0, min=0.0)
     crate_custom: StringProperty(name="Custom contents", default="",
                                  description="A Collectable custom actor it releases when broken (instead of its "
                                              "Crate settings' contents; empty: those)")
@@ -584,7 +612,19 @@ def used_meshes(a):
     return collision_objects(a) if a.template in COLLIDING and a.coll_meshes else []
 
 
-COLLIDING = ("basic", "platform", "nav_enemy", "button", "crate", "door", "collectable", "rigid")
+COLLIDING = ("basic", "platform", "nav_enemy", "button", "crate", "door", "collectable", "rigid", "bridge")
+# (named so the exporter keeps them in order: it sorts the root's children by name)
+BRIDGE_START, BRIDGE_END = "bridge_a_start", "bridge_z_end"
+
+
+def plank_bone(i):
+    """The i-th plank's bone (1-based)."""
+    return f"bridge_p{i:02d}"
+
+
+def bridge_bones(a):
+    """The bones a bridge needs, in skeleton order (after the root)."""
+    return [BRIDGE_START] + [plank_bone(i + 1) for i in range(a.br_planks)] + [BRIDGE_END]
 RB_FLOATS = [("PLACED", "Its placed height", "Floats at the height it is placed at: on water placed at the surface, "
                                              "or in mid-air (an optional wave)"),
              ("OCEAN", "Ocean / water actor", "Floats on the level's ocean (Oceans tool; Y = 0 without one) or on a "
@@ -1073,6 +1113,23 @@ def _checks(scene, a):
             out.append(("a crate needs collision (Collision panel): what Jak hits and stands on", True))
         if any(o.og_ca_touch != "NONE" or o.og_ca_attack != "NONE" for o in used_meshes(a) + used_spheres(a)):
             out.append(("touch / attack reactions only work on a Basic actor (a crate breaks by its type)", False))
+    if a.template == "bridge":
+        bones = set(arm.data.bones.keys()) if arm is not None else set()
+        missing = [b for b in bridge_bones(a) if b not in bones]
+        if arm is None or missing:
+            out.append((f"a bridge needs its rig: Make Bridge Rig (missing: {', '.join(missing[:3]) or 'an armature'}"
+                        f"{' ...' if len(missing) > 3 else ''})", True))
+        elif len(bones) != len(bridge_bones(a)) + 1:
+            out.append((f"the bridge armature has {len(bones)} bones; it should have {len(bridge_bones(a)) + 1} "
+                        "(root, start, a plank each, end): the game moves them by their order", True))
+        ms = used_meshes(a)
+        if not ms:
+            out.append(("a bridge needs a plank collision mesh (Collision meshes on, a mesh parented to a plank "
+                        "bone)", True))
+        elif not collision_bone(ms[0]).startswith("bridge_p"):
+            out.append((f"collision '{ms[0].name}' should follow a plank bone (it is used on every plank)", True))
+        if used_spheres(a):
+            out.append(("a bridge only uses its collision mesh (spheres are left out)", False))
     if a.template == "rigid":
         if not (used_meshes(a) or used_spheres(a)):
             out.append(("a rigid body needs collision (Collision panel): what Jak stands on", True))
@@ -2040,7 +2097,7 @@ def _prim_box(l, a, o, sphere):
     if a.template == "nav_enemy":
         c.prop(o, "og_ca_touch", text="Touched")
         return
-    if a.template not in ("button", "crate", "door"):
+    if a.template not in ("button", "crate", "door", "bridge"):
         c.prop(o, "og_ca_solid", text="Acts as")
     if a.template in ("basic", "rigid"):
         c.prop(o, "og_ca_touch", text="Touched")
@@ -2069,6 +2126,10 @@ class OG_PT_CaCollision(_Tab, bpy.types.Panel):
             if not ms:
                 r = l.row(); r.alert = True
                 r.label(text="No mesh in the Collision collection", icon="ERROR")
+        if a.template == "bridge":
+            g = l.column(); g.enabled = False; g.scale_y = 0.7
+            g.label(text="A bridge: one collision mesh, parented to a plank bone (each plank uses it)", icon="INFO")
+            return
         r = l.row()
         r.label(text=f"Spheres ({len(collision_spheres(a))})", icon="SPHERE")
         r.operator("og.ca_sphere_add", text="", icon="ADD")
@@ -2485,6 +2546,143 @@ class OG_PT_CaRigid(_Tab, bpy.types.Panel):
         _code_box(l, a)
 
 
+def _boxes_mesh(name, boxes, color):
+    """One mesh of boxes [(x0, x1, y0, y1, z0, z1, weights(v) -> [(bone, w)])] with a colour attribute and
+    the bones' vertex groups."""
+    me = bpy.data.meshes.new(name)
+    verts, faces, wts = [], [], []
+    for x0, x1, y0, y1, z0, z1, weigh in boxes:
+        b = len(verts)
+        for z in (z0, z1):
+            for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1)):
+                verts.append((x, y, z))
+                wts.append(weigh((x, y, z)))
+        faces += [(b, b + 3, b + 2, b + 1), (b + 4, b + 5, b + 6, b + 7), (b, b + 1, b + 5, b + 4),
+                  (b + 1, b + 2, b + 6, b + 5), (b + 2, b + 3, b + 7, b + 6), (b + 3, b, b + 4, b + 7)]
+    me.from_pydata(verts, [], faces)
+    me.update()
+    if color is not None:
+        ca = me.color_attributes.new("Col", "BYTE_COLOR", "CORNER")
+        for i in range(len(ca.data)):
+            ca.data[i].color = color
+    ob = bpy.data.objects.new(name, me)
+    for i, ws in enumerate(wts):
+        for bone, w in ws:
+            g = ob.vertex_groups.get(bone) or ob.vertex_groups.new(name=bone)
+            g.add([i], w, "ADD")
+    return ob
+
+
+class OG_OT_CaBridgeRig(bpy.types.Operator):
+    """Make the bridge's skeleton (root, start anchor, a bone per plank, end anchor; the game moves them by this
+    order), placeholder planks / ropes / posts on it and the plank collision mesh. An existing armature and
+    meshes are kept (unlinked from the actor)"""
+    bl_idname = "og.ca_bridge_rig"
+    bl_label = "Make Bridge Rig"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def invoke(self, ctx, event):
+        a = active(ctx.scene)
+        if a is not None and (a.armature is not None or model_objects(a)):
+            return ctx.window_manager.invoke_confirm(self, event, title="Make Bridge Rig",
+                                                     message="Make a new rig? Its current armature / meshes "
+                                                             "stay in the file but leave the actor's collections")
+        return self.execute(ctx)
+
+    def execute(self, ctx):
+        a = active(ctx.scene)
+        if a is None or a.template != "bridge":
+            return {"CANCELLED"}
+        if ctx.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        n = clean(a.name) or "bridge"
+        model, coll = sub(a, "Model", True), sub(a, "Collision", True)
+        for c in (model, coll):                       # the old rig leaves the actor (kept in the file)
+            for o in list(c.objects):
+                c.objects.unlink(o)
+                if not o.users_collection:
+                    ctx.scene.collection.objects.link(o)
+        N, L, w = a.br_planks, a.br_plank_len, a.br_width
+        half = N * L / 2
+        ys = [half - i * L for i in range(N + 1)]      # spring points (Blender y; the bridge runs along -Y)
+        arm_d = bpy.data.armatures.new(f"{n}-rig")
+        arm = bpy.data.objects.new(f"{n}-rig", arm_d)
+        model.objects.link(arm)
+        vl = ctx.view_layer
+        prev = vl.objects.active
+        vl.objects.active = arm
+        bpy.ops.object.mode_set(mode="EDIT")
+        root = arm_d.edit_bones.new("root"); root.head = (0, 0, 0); root.tail = (0, 0, 0.3)
+        # bones pointing up, no roll: identity joints once exported (the bridge sets their rotation itself)
+        for nm, y in [(BRIDGE_START, half + L)] + [(plank_bone(i + 1), ys[i]) for i in range(N)] + [(BRIDGE_END, ys[N])]:
+            b = arm_d.edit_bones.new(nm); b.head = (0, y, 0); b.tail = (0, y, 0.3); b.parent = root
+        bpy.ops.object.mode_set(mode="OBJECT")
+        vl.objects.active = prev
+        bones = [plank_bone(i + 1) for i in range(N)] + [BRIDGE_END]
+        boxes = []
+        for i in range(N):
+            y0, y1 = ys[i], ys[i + 1] + 0.05 * L
+            boxes.append((-w / 2, w / 2, y1, y0, -0.12, 0.0, lambda v, b=bones[i]: [(b, 1.0)]))
+            for x in (-w / 2, w / 2):                 # ropes: bend between this plank and the next
+                def rope(v, i=i):
+                    t = max(0.0, min(1.0, (ys[i] - v[1]) / L))
+                    return [(bones[i], 1.0 - t), (bones[i + 1], t)] if 0 < t < 1 else [(bones[i] if t == 0 else bones[i + 1], 1.0)]
+                boxes.append((x - 0.04, x + 0.04, ys[i + 1], ys[i], 0.95, 1.03, rope))
+        for x in (-w / 2, w / 2):                     # posts at both ends
+            boxes.append((x - 0.1, x + 0.1, ys[0] - 0.1, ys[0] + 0.1, -0.5, 1.2, lambda v: [(BRIDGE_START, 1.0)]))
+            boxes.append((x - 0.1, x + 0.1, ys[N] - 0.1, ys[N] + 0.1, -0.5, 1.2, lambda v: [(BRIDGE_END, 1.0)]))
+        mo = _boxes_mesh(f"{n}-planks", boxes, (0.45, 0.28, 0.12, 1.0))
+        model.objects.link(mo)
+        mo.parent = arm
+        mo.modifiers.new("Armature", "ARMATURE").object = arm
+        # the plank collision (on plank_01; each plank uses it)
+        co = _boxes_mesh(f"{n}-plank-collision", [(-w / 2, w / 2, ys[1], ys[0], -0.3, 0.0, lambda v: [])], None)
+        coll.objects.link(co)
+        co.display_type = "WIRE"
+        a.armature = arm
+        a.origin = "ARMATURE"
+        a.coll_meshes = True
+        vl.update()
+        co.og_ca_bone = plank_bone(1)
+        self.report({"INFO"}, f"Bridge rig: {N} planks of {L:g} m ({N * L:g} m)")
+        return {"FINISHED"}
+
+
+class OG_PT_CaBridge(_Tab, bpy.types.Panel):
+    bl_label = "Rope Bridge"
+    bl_idname = "OG_PT_ca_bridge"
+    bl_order = 2
+
+    @classmethod
+    def poll(cls, ctx):
+        a = active(ctx.scene)
+        return a is not None and a.template == "bridge"
+
+    def draw(self, ctx):
+        a = active(ctx.scene)
+        l = self.layout
+        c = l.column(align=True)
+        c.prop(a, "br_planks"); c.prop(a, "br_plank_len"); c.prop(a, "br_width")
+        g = l.row(); g.enabled = False; g.scale_y = 0.7
+        g.label(text=f"Length: {a.br_planks * a.br_plank_len:g} m (placed: its middle; it runs along its -Y)",
+                icon="INFO")
+        l.operator("og.ca_bridge_rig", icon="ARMATURE_DATA")
+        l.prop(a, "br_sag")
+        box = l.box()
+        box.prop(a, "show_br_tuning", icon="TRIA_DOWN" if a.show_br_tuning else "TRIA_RIGHT", emboss=False)
+        if a.show_br_tuning:
+            for grp in (("br_gravity", "br_spring", "br_mass", "br_friction"), ("br_influence", "br_rider_gravity"),
+                        ("br_bonk_dist", "br_bonk_force", "br_bonk_min", "br_bonk_max")):
+                c = box.column(align=True)
+                for p_ in grp:
+                    c.prop(a, p_)
+        g = l.column(); g.enabled = False; g.scale_y = 0.7
+        g.label(text="Model each plank on its bridge_pNN bone; ropes weighted between planks bend", icon="INFO")
+        g.label(text="The game sets the plank bones (animations don't move them)", icon="BLANK1")
+        g.label(text="Planks / length changed: Make Bridge Rig again (the game uses the bones by order)", icon="BLANK1")
+        _code_box(l, a)
+
+
 class OG_PT_CaCamera(_Tab, bpy.types.Panel):
     bl_label = "Camera Animation"
     bl_idname = "OG_PT_ca_camera"
@@ -2578,8 +2776,8 @@ class OG_PT_CaBuild(_Tab, bpy.types.Panel):
 CLASSES = (OGCustomActorAnim, OGCustomActor, OGCustomActorSettings, OG_OT_CaAdd, OG_OT_CaRemove, OG_OT_CaSyncAnims,
            OG_OT_CaMoveAnim, OG_OT_CaPickSound, OG_OT_CaPickPart, OG_OT_CaCopyEnemySounds, OG_OT_CaTrackAdd, OG_OT_CaTrackRemove, OG_OT_CaTrackDuplicate, OG_OT_CaTrackEdit,
            OG_OT_CaTrackPlay, OG_OT_CaTrackStart, OG_OT_CaCodeEdit, OG_OT_CaCodeReset, OG_OT_CaSphereAdd, OG_OT_CaSphereRemove, OG_OT_CaSelect, OG_OT_CaExport,
-           OG_OT_CaPlace, OG_OT_CaCameraRig, OG_OT_CaCameraView, OG_OT_CaCameraFov, OG_UL_CustomActors, OG_UL_CaAnims,
-           OG_PT_CaList, OG_PT_CaSettings, OG_PT_CaBasic, OG_PT_CaPlatform, OG_PT_CaNavEnemy, OG_PT_CaButton, OG_PT_CaCrate, OG_PT_CaDoor, OG_PT_CaCollectable, OG_PT_CaRigid, OG_PT_CaLife, OG_PT_CaExploder, OG_PT_CaCollision, OG_PT_CaCamera, OG_PT_CaAnims,
+           OG_OT_CaPlace, OG_OT_CaBridgeRig, OG_OT_CaCameraRig, OG_OT_CaCameraView, OG_OT_CaCameraFov, OG_UL_CustomActors, OG_UL_CaAnims,
+           OG_PT_CaList, OG_PT_CaSettings, OG_PT_CaBasic, OG_PT_CaPlatform, OG_PT_CaNavEnemy, OG_PT_CaButton, OG_PT_CaCrate, OG_PT_CaDoor, OG_PT_CaCollectable, OG_PT_CaRigid, OG_PT_CaBridge, OG_PT_CaLife, OG_PT_CaExploder, OG_PT_CaCollision, OG_PT_CaCamera, OG_PT_CaAnims,
            OG_PT_CaBuild)
 
 

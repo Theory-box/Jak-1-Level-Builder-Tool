@@ -1720,6 +1720,69 @@ def rigid_gc(scene, a):
     return out
 
 
+def bridge_gc(scene, a):
+    """The Rope bridge template: a child of the game's ropebridge with its own tuning (planks, plank length,
+    the rope values), a generated rest table (its sag) and the game's init with this skeleton group. The
+    game's spring physics, riders, bonks and plank collision (one collision mesh on every plank) as is."""
+    from .. import custom_actors as CA
+    n, anims, art = _art(a)
+    N, L = int(a.br_planks), float(a.br_plank_len)
+    total = N * L
+    r = total / 2 + 4.0
+    mesh = next((p["mesh"] for p in coll_prims(a) if p["kind"] == "mesh"), 0)
+    rest = []
+    for i in range(1, N + 1):                 # points 1 .. N: (x = local y, y = local z, z / w = velocity)
+        t = i / N
+        y = -a.br_sag * 4.0 * t * (1.0 - t)
+        rest.append(f"       (new 'static 'vector :x (meters {_f(y)}) :y (meters {_f(i * L)}))")
+    out = ["", f";; ---- custom actor {n} (OpenGOAL Actors tab: Rope bridge) ----",
+           f"(deftype {n} (ropebridge)", "  ())",
+           f"(def-actor {n} :bounds (0 0 0 {_f(r)}) :art ({' '.join(art)}))",
+           f"(define *{n}-rest-state*",
+           f"  (new 'static 'inline-array vector {N}"] + rest
+    out[-1] += "))"
+    out += [f"(define *{n}-tuning*",
+            "  (new 'static 'ropebridge-tuning",
+            f"       :num-springs {N} :num-spring-points {N + 1}",
+            f"       :col-mesh-indexes (new 'static 'array uint8 {N} {' '.join([str(mesh)] * N)})",
+            f"       :view-frustum-radius (meters {_f(r)}) :root-prim-radius (meters {_f(r)})",
+            f"       :desired-spring-len (meters {_f(L / 2)})",
+            f"       :gravity {_f(a.br_gravity)} :spring-coefficient {a.br_spring:.6f} :spring-mass {a.br_mass:.6f}"
+            f" :friction {_f(a.br_friction)}",
+            f"       :max-influence-dist (meters {_f(a.br_influence)}) :rider-max-gravity {_f(a.br_rider_gravity)}",
+            f"       :max-bonk-influence-dist (meters {_f(a.br_bonk_dist)}) :rider-bonk-force (meters {_f(a.br_bonk_force)})",
+            f"       :rider-bonk-min (meters {_f(a.br_bonk_min)}) :rider-bonk-max (meters {_f(a.br_bonk_max)})",
+            f"       :normal-board-len (meters {_f(L)}) :bridge-end-to-end-len (meters {_f(total)})",
+            f"       :rest-state '*{n}-rest-state*))",
+            # the game's init (ropebridge.gc) with this tuning and skeleton group
+            f"(defmethod init-from-entity! ((this {n}) (arg0 entity-actor))",
+            f"  (set! (-> this subtype-name) \"{n}\")",
+            "  (set! (-> this subtype) (the-as uint 0))",
+            f"  (set! (-> this tuning) *{n}-tuning*)",
+            "  (set-time! (-> this agitated-time-stamp))",
+            "  (set-time! (-> this bonk-time-stamp))",
+            "  (set-time! (-> this attack-flop-time-stamp))",
+            "  (set-vector! (-> this extra-trans) 0.0 0.0 (- (/ (-> this tuning bridge-end-to-end-len) 2)) 1.0)",
+            "  (set! (-> this do-physics?) #t)",
+            "  (let ((cs (new 'process 'collide-shape this (collide-list-enum hit-by-player))))",
+            "    (set! (-> this root) cs)",
+            "    (alloc-riders cs 3))",
+            "  (add-collision-meshes this)",
+            "  (process-drawable-from-entity! this arg0)",
+            f"  (initialize-skeleton this *{n}-sg* '())",
+            "  (logior! (-> this skel status) (janim-status inited))",
+            "  (let ((tu (-> this tuning)))",
+            "    (set! (-> this draw bounds w) (-> tu view-frustum-radius))",
+            "    (set! (-> this sleep-dist) (+ 40960.0 (/ (-> tu bridge-end-to-end-len) 2))))",
+            "  (set! (-> this skel postbind-function) ropebridge-joint-callback)",
+            "  (matrix<-transformq+trans! (-> this world-matrix) (the-as transformq (-> this root trans)) (-> this extra-trans))",
+            "  (matrix-4x4-inverse! (-> this inv-world-matrix) (-> this world-matrix))",
+            "  (set-to-rest-state this)",
+            "  (go ropebridge-idle)",
+            "  (none))"]
+    return out
+
+
 def actor_gc(scene, a):
     """The custom actor's GOAL for a level's -obs.gc: Basic actor (deftype <name>, def-actor, states,
     init) or Platform (platform_gc)."""
@@ -1738,6 +1801,8 @@ def actor_gc(scene, a):
         return collectable_gc(scene, a)
     if a.template == "rigid":
         return rigid_gc(scene, a)
+    if a.template == "bridge":
+        return bridge_gc(scene, a)
     n, anims, art = _art(a)
     idle = f"{n}-{_idle_ja(a, anims)}" if anims else f"{n}-{art[0]}"
     trig = None
@@ -1870,7 +1935,7 @@ def actor_gc(scene, a):
 
 
 ALWAYS_DEPS = {"collectable": "collectables", "basic": "process-drawable", "platform": "plat", "nav_enemy": "nav-enemy", "button": "basebutton",
-               "crate": "crates", "door": "baseplat", "rigid": "rigid-body"}
+               "crate": "crates", "door": "baseplat", "rigid": "rigid-body", "bridge": "ropebridge"}
 
 
 def actor_code(scene, a):
