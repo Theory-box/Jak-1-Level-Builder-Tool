@@ -54,6 +54,17 @@ NAV_ROLES = [("idle", "idle-anim", True, None), ("walk", "walk-anim", True, "idl
              ("die", "die-anim", True, "idle"), ("turn", "turn-anim", False, "walk"),
              ("victory", "victory-anim", False, "idle"), ("taunt", "taunt-anim", False, "victory"),
              ("jump", "jump-anim", "jump", "run"), ("jump-land", "jump-land-anim", "jump", "idle")]
+NAV_KINDS = [("WALK", "Walking", "Walks its nav mesh (like babak)"),
+             ("FLOAT", "Floating", "Flies over its nav mesh, bobbing, and climbs / dives after Jak (like the "
+                                   "puffer)"),
+             ("SWIM", "Swimming", "Swims at a depth below the water surface over its nav mesh (like the "
+                                  "jungle fish); placed: its Water height")]
+# templates getting the Idle & Death panel, and which parts of it
+LIFE = ("basic", "platform", "button", "crate", "door", "collectable")
+IDLE_ANIM = ("basic", "platform", "crate", "collectable")     # (door: its open animation; button: its press)
+DYING = ("basic", "crate", "collectable")                     # (basic: when a collision breaks it)
+SYNCED = ("basic", "crate", "collectable")
+EXPLODING = ("basic", "crate", "collectable")                 # Explode on death
 CAM_BONE = "camera"
 FOV_K = 14.941477 / 20.3          # the game's FOV from the camera joint's x scale: 2 atan(FOV_K / sx)
 ORIGINS = [("MODEL", "Model's position", "The model mesh's origin (the first mesh of the Model collection)"),
@@ -166,13 +177,46 @@ def _on_save(*_args):
                 a.needs_export = True
 
 
+def _custom(etype):
+    sc = getattr(bpy.context, "scene", None)
+    return next((a for a in getattr(sc, "og_custom_actors", ()) if clean(a.name) == etype), None)
+
+
+def actor_parent(a):
+    """The game type the actor's code is a child of (by its template and options), or None."""
+    if a.template == "platform" and a.plat_blue:
+        return "plat-eco"
+    if a.template == "nav_enemy" and a.nav_kind == "SWIM":
+        return "junglefish"                   # (its Water height setting)
+    return TEMPLATE_PARENT.get(a.template)
+
+
 def template_parent(etype):
     """The game type a placed custom actor inherits its settings from (db.parent_chain), or None."""
-    sc = getattr(bpy.context, "scene", None)
-    for a in getattr(sc, "og_custom_actors", ()):
-        if clean(a.name) == etype:
-            return TEMPLATE_PARENT.get(a.template)
-    return None
+    a = _custom(etype)
+    return actor_parent(a) if a is not None else None
+
+
+def template_extra_parents(etype):
+    """Database parents a placed custom actor also gets by its options (its Sync setting)."""
+    a = _custom(etype)
+    return ["custom-actor-sync"] if a is not None and a.use_sync and a.template in SYNCED else []
+
+
+EXPLODE_RE = re.compile(r"_explode", re.I)
+
+
+def explode_bones(a):
+    """The armature's bones that fly apart (name with '_explode')."""
+    return [b.name for b in a.armature.data.bones if EXPLODE_RE.search(b.name)] if a.armature is not None else []
+
+
+def life_props(a):
+    """(idle particles, idle sound, dying particles, dying sound) property names: the collectable's are
+    its own (collect particles / sound)."""
+    if a.template == "collectable":
+        return "col_idle_part", "col_idle_sound", "col_collect_part", "col_collect_sound"
+    return "idle_part", "idle_sound", "die_part", "die_sound"
 
 
 def _db_changed(self, ctx):
@@ -234,7 +278,7 @@ class OGCustomActorAnim(bpy.types.PropertyGroup):
 
 
 # string properties naming a track (followed on rename)
-REF_PROPS = ("trigger_anim", "button_press", "nav_idle", "nav_walk", "nav_notice_anim", "nav_run", "nav_die",
+REF_PROPS = ("trigger_anim", "button_press", "idle_anim", "die_anim", "door_open_anim", "nav_idle", "nav_walk", "nav_notice_anim", "nav_run", "nav_die",
              "nav_turn", "nav_victory", "nav_taunt", "nav_jump", "nav_jump_land")
 
 
@@ -382,6 +426,50 @@ class OGCustomActor(bpy.types.PropertyGroup):
     trigger_anim: StringProperty(name="On 'trigger", default="",
                                  description="Animation played once when another actor sends it 'trigger "
                                              "(a button's notify list ...), then back to the idle (empty: none)")
+    # Idle & death (every template with code but the nav enemy; the collectable's particles / sounds are its
+    # col_ ones)
+    idle_anim: StringProperty(name="Idle", default="",
+                              description="The animation it loops while idle (empty: the first exported one)")
+    die_anim: StringProperty(name="Dying", default="",
+                             description="Played once when it is destroyed / collected, before it disappears "
+                                         "(empty: none)")
+    idle_part: StringProperty(name="Idle particles", default="")
+    idle_sound: StringProperty(name="Idle sound", default="", description="A looping sound while it is there")
+    die_part: StringProperty(name="Dying particles", default="")
+    die_sound: StringProperty(name="Dying sound", default="")
+    use_sync: BoolProperty(name="Sync", default=False, update=_db_changed,
+                           description="Placed ones get a Sync setting: the idle animation's speed (1: as made) "
+                                       "and phase (0-1: where it starts, to play copies in or out of step)")
+    door_open_anim: StringProperty(name="Open", default="",
+                                   description="The open animation: closed at its first frame, open at its last "
+                                               "(empty: the first exported one)")
+    # Exploder joints (the game's joint-exploder: bones named <bone>_explode fly apart)
+    exploder: BoolProperty(name="Exploder joints", default=False,
+                           description="Bones whose name has '_explode' (arm_explode, arm_explode.01 ...) fly "
+                                       "apart when it explodes (<name>-explode in its code)")
+    explode_death: BoolProperty(name="Explode on death", default=True,
+                                description="It explodes when destroyed / collected")
+    explode_time: FloatProperty(name="Pieces last (s)", default=2.0, min=0.1, max=5.0,
+                                description="How long the pieces fly before disappearing")
+    # Platform: Blue eco (a child of the game's plat-eco)
+    plat_blue: BoolProperty(name="Activated by blue eco", default=False, update=_db_changed,
+                            description="Still until Jak touches it with blue eco (or comes within its notice "
+                                        "distance with it), then it follows its path (the Eco Platform: a child "
+                                        "of the game's plat-eco)")
+    # Nav enemy kinds
+    nav_kind: EnumProperty(name="Kind", items=NAV_KINDS, default="WALK", update=_db_changed)
+    float_low: FloatProperty(name="Lowest (m)", default=-2.0, max=0.0,
+                             description="How far below its placed height it goes after Jak")
+    float_high: FloatProperty(name="Highest (m)", default=4.0, min=0.0,
+                              description="How far above its placed height it goes after Jak")
+    float_bob: FloatProperty(name="Bob (m)", default=0.5, min=0.0,
+                             description="How far it bobs up and down while not chasing")
+    swim_depth: FloatProperty(name="Depth (m)", default=1.0, min=0.0,
+                              description="How far below the water surface (placed: Water height) it swims")
+    # Crate: a custom collectable as its contents
+    crate_custom: StringProperty(name="Custom contents", default="",
+                                 description="A Collectable custom actor it releases when broken (instead of its "
+                                             "Crate settings' contents; empty: those)")
 
 
 class OGCustomActorSettings(bpy.types.PropertyGroup):
@@ -936,6 +1024,39 @@ def _checks(scene, a):
     if a.template == "platform" and any(o.og_ca_touch != "NONE" or o.og_ca_attack != "NONE"
                                         for o in used_meshes(a) + used_spheres(a)):
         out.append(("touch / attack reactions only work on a Basic actor", False))
+    inc = [clean(x.track) for x in a.anims if x.include and x.track]
+    for p, label in (("idle_anim", "Idle"), ("die_anim", "Dying"), ("door_open_anim", "Open")):
+        v = getattr(a, p)
+        if v and clean(v) not in inc and (p != "door_open_anim" or a.template == "door"):
+            out.append((f"{label} animation '{v}' isn't exported (ticked in Animations): "
+                        + ("nothing played" if p == "die_anim" else "the first one plays"), False))
+    if a.template == "basic" and (a.die_anim or a.die_part or a.die_sound) and not (
+            any(o.og_ca_attack == "BREAK" for o in used_meshes(a) + used_spheres(a)) or a.exploder):
+        out.append(("Dying: nothing destroys it (a collision 'Breaks the actor', or Exploder joints: 'explode)",
+                    False))
+    if a.exploder and a.template in CODED:
+        eb = explode_bones(a)
+        if not eb:
+            out.append(("Exploder joints: no bone with '_explode' in its name", False))
+        elif not inc:
+            out.append(("Exploder joints need an animation (the pieces' skeleton plays the first one)", True))
+        else:
+            try:
+                import json
+                got = json.loads(a.coll_data).get("bones") or {}
+            except (ValueError, AttributeError):
+                got = {}
+            if any(b not in got for b in eb):
+                out.append(("Exploder joints: export it again (its _explode bones aren't in the last export)", False))
+            if len(eb) > 40:
+                out.append((f"Exploder joints: {len(eb)} bones fly apart (the game's use about 10-20)", False))
+    if a.template == "crate" and a.crate_custom:
+        c = actor_by_name(scene, clean(a.crate_custom)) if scene is not None else None
+        if c is None or c.template != "collectable":
+            out.append((f"Custom contents '{a.crate_custom}' isn't a Collectable custom actor", True))
+        elif (c.code_place == "ALWAYS") != (a.code_place == "ALWAYS"):
+            out.append((f"Custom contents: '{clean(c.name)}' needs the same Code placement as the crate "
+                        "(both in the level, or both always loaded)", True))
     if a.template in COLLIDING and a.main_mode == "MANUAL" and main_sphere_object(a) is None:
         out.append(("Main sphere is Manual but there is no main sphere (Collision panel: Add the Main Sphere)", True))
     if a.template in COLLIDING and a.coll_meshes and not collision_objects(a):
@@ -1837,7 +1958,7 @@ class OG_PT_CaBasic(_Tab, bpy.types.Panel):
         if a.armature is not None:
             l.prop_search(a, "trigger_anim", a, "anims", icon="NLA")
         g = l.column(); g.enabled = False; g.scale_y = 0.7
-        g.label(text="Loops its idle (the first exported animation)", icon="INFO")
+        g.label(text="Loops its idle (Idle & Death panel; empty: the first exported one)", icon="INFO")
         g.label(text="'trigger (a button's notify list ...) plays the 'trigger animation", icon="BLANK1")
         _code_box(l, a)
 
@@ -1928,6 +2049,101 @@ class OG_PT_CaCollision(_Tab, bpy.types.Panel):
         g.label(text="Spheres: move / scale the empties (radius = display size x scale)", icon="BLANK1")
 
 
+def part_row(l, a, prop, label):
+    r = l.row(align=True)
+    r.label(text=label)
+    r.operator("og.ca_pick_part", text=getattr(a, prop) or "(none)", icon="PARTICLES").prop = prop
+
+
+class OG_PT_CaLife(_Tab, bpy.types.Panel):
+    bl_label = "Idle & Death"
+    bl_idname = "OG_PT_ca_life"
+    bl_order = 3
+
+    @classmethod
+    def poll(cls, ctx):
+        a = active(ctx.scene)
+        return a is not None and a.template in LIFE
+
+    def draw(self, ctx):
+        a = active(ctx.scene)
+        l = self.layout
+        ip, isnd, dp, dsnd = life_props(a)
+        box = l.box()
+        box.label(text="Idle", icon="LOOP_FORWARDS")
+        if a.template in IDLE_ANIM and a.armature is not None:
+            box.prop_search(a, "idle_anim", a, "anims", icon="NLA")
+        part_row(box, a, ip, "Particles")
+        sound_row(box, a, isnd, "Sound")
+        if a.template in SYNCED:
+            box.prop(a, "use_sync")
+            if a.use_sync:
+                g = box.column(); g.enabled = False; g.scale_y = 0.7
+                g.label(text="Placed: Sync = speed (1 = as made) and phase (0-1)", icon="INFO")
+        if a.template in DYING:
+            box = l.box()
+            box.label(text="Collected" if a.template == "collectable" else "Dying", icon="GHOST_DISABLED")
+            if a.armature is not None:
+                box.prop_search(a, "die_anim", a, "anims", icon="NLA", text="Animation")
+            part_row(box, a, dp, "Particles")
+            sound_row(box, a, dsnd, "Sound")
+            g = box.column(); g.enabled = False; g.scale_y = 0.7
+            g.label(text={"basic": "When a collision 'Breaks the actor' (or 'explode)",
+                           "crate": "When it breaks (before the game's break particles / sound)",
+                           "collectable": "When collected (then hidden)"}[a.template], icon="INFO")
+        g = l.column(); g.enabled = False; g.scale_y = 0.7
+        if a.template == "door":
+            g.label(text="Its open animation: the Door panel", icon="INFO")
+        elif a.template == "button":
+            g.label(text="Its press animation: the Button panel; particles / sound while up", icon="INFO")
+        elif a.template == "platform":
+            g.label(text="Idle particles replace the Eco particles", icon="INFO")
+        g.label(text="Particles from a level file load that file with the level", icon="BLANK1")
+
+
+class OG_PT_CaExploder(_Tab, bpy.types.Panel):
+    bl_label = "Exploder Joints"
+    bl_idname = "OG_PT_ca_exploder"
+    bl_order = 3
+    bl_options = {"DEFAULT_CLOSED"}
+
+    @classmethod
+    def poll(cls, ctx):
+        a = active(ctx.scene)
+        return a is not None and a.template in CODED
+
+    def draw_header(self, ctx):
+        self.layout.prop(active(ctx.scene), "exploder", text="")
+
+    def draw(self, ctx):
+        a = active(ctx.scene)
+        l = self.layout
+        l.enabled = a.exploder
+        eb = explode_bones(a)
+        r = l.row()
+        if not eb:
+            r.alert = a.exploder
+        r.label(text=f"{len(eb)} bone(s) found", icon="BONE_DATA")
+        g = l.column(); g.enabled = False; g.scale_y = 0.7
+        g.label(text="Bones with '_explode' in their name fly apart:", icon="INFO")
+        g.label(text="e.g. arm_explode, lid_explode.01 (Blender's .001 copies count)", icon="BLANK1")
+        if eb:
+            c = l.column(align=True); c.scale_y = 0.7
+            for b in eb[:12]:
+                c.label(text=b, icon="DOT")
+            if len(eb) > 12:
+                c.label(text=f"... and {len(eb) - 12} more", icon="BLANK1")
+        l.prop(a, "explode_time")
+        if a.template in EXPLODING:
+            l.prop(a, "explode_death")
+        g = l.column(); g.enabled = False; g.scale_y = 0.7
+        g.label(text=f"Its code gets ({clean(a.name)}-explode): call it from your own code", icon="INFO")
+        if a.template == "basic":
+            g.label(text="'explode (an event) makes it explode and disappear", icon="BLANK1")
+        if a.template == "nav_enemy":
+            g.label(text="Not on death (it plays its die animation)", icon="BLANK1")
+
+
 def _code_box(l, a):
     box = l.box()
     if a.code_text is None:
@@ -1955,6 +2171,12 @@ class OG_PT_CaNavEnemy(_Tab, bpy.types.Panel):
     def draw(self, ctx):
         a = active(ctx.scene)
         l = self.layout
+        l.prop(a, "nav_kind")
+        if a.nav_kind == "FLOAT":
+            c = l.column(align=True)
+            c.prop(a, "float_low"); c.prop(a, "float_high"); c.prop(a, "float_bob")
+        elif a.nav_kind == "SWIM":
+            l.prop(a, "swim_depth")
         c = l.column(align=True)
         c.prop(a, "nav_walk_speed"); c.prop(a, "nav_run_speed")
         c = l.column(align=True)
@@ -1962,7 +2184,8 @@ class OG_PT_CaNavEnemy(_Tab, bpy.types.Panel):
         l.prop(a, "nav_radius")
         if a.armature is not None:
             l.prop_search(a, "nav_neck", a.armature.data, "bones", icon="BONE_DATA")
-        l.prop(a, "nav_can_jump")
+        if a.nav_kind == "WALK":
+            l.prop(a, "nav_can_jump")
         box = l.box()
         r = box.row()
         r.prop(a, "show_nav_anims", icon="TRIA_DOWN" if a.show_nav_anims else "TRIA_RIGHT", emboss=False)
@@ -1993,6 +2216,10 @@ class OG_PT_CaNavEnemy(_Tab, bpy.types.Panel):
             g.label(text="A sound only plays if its bank is loaded (level sound banks)", icon="BLANK1")
         g = l.column(); g.enabled = False; g.scale_y = 0.7
         g.label(text="Placed: it needs a nav mesh and a path (its patrol points)", icon="INFO")
+        if a.nav_kind == "FLOAT":
+            g.label(text="Flies above its nav mesh (within 'Highest' + 2 m of it)", icon="BLANK1")
+        elif a.nav_kind == "SWIM":
+            g.label(text="Placed: its Water height (the surface); the nav mesh within 10 m", icon="BLANK1")
         g.label(text="Jak's attacks kill it; 'Hurts Jak' collision is its bite", icon="BLANK1")
         _code_box(l, a)
 
@@ -2010,6 +2237,8 @@ class OG_PT_CaDoor(_Tab, bpy.types.Panel):
     def draw(self, ctx):
         a = active(ctx.scene)
         l = self.layout
+        if a.armature is not None:
+            l.prop_search(a, "door_open_anim", a, "anims", icon="NLA")
         r = l.row(align=True)
         r.label(text="Opens with:")
         r.prop(a, "door_blue_eco", toggle=True)
@@ -2026,9 +2255,9 @@ class OG_PT_CaDoor(_Tab, bpy.types.Panel):
                        ("door_lock_sound", "Lock"), ("door_unlock_sound", "Unlock")):
             sound_row(c, a, p_, t_)
         g = l.column(); g.enabled = False; g.scale_y = 0.7
-        g.label(text="First animation: closed at its first frame, open at its last", icon="INFO")
+        g.label(text="Open animation: closed at its first frame, open at its last", icon="INFO")
         g.label(text="Placed: the Eco Door settings (one-way, auto-close, lock by a button,", icon="BLANK1")
-        g.label(text="starts open); its collision is off while open", icon="BLANK1")
+        g.label(text="starts open); nav enemies go through it while open", icon="BLANK1")
         _code_box(l, a)
 
 
@@ -2065,15 +2294,8 @@ class OG_PT_CaCollectable(_Tab, bpy.types.Panel):
         r.prop(a, "col_on", expand=True)
         r = l.row(align=True)
         r.prop(a, "col_blue"); r.prop(a, "col_radius")
-        c = l.column(align=True)
-        for p_, t_ in (("col_idle_part", "Idle particles"), ("col_collect_part", "Collect particles")):
-            rr = c.row(align=True)
-            rr.label(text=t_)
-            rr.operator("og.ca_pick_part", text=getattr(a, p_) or "(none)", icon="PARTICLES").prop = p_
-        sound_row(c, a, "col_idle_sound", "Idle sound")
-        sound_row(c, a, "col_collect_sound", "Collect sound")
         g = l.column(); g.enabled = False; g.scale_y = 0.7
-        g.label(text="Loops its first animation while it waits", icon="INFO")
+        g.label(text="Animations, particles, sounds: the Idle & Death panel", icon="INFO")
         g.label(text="Flies / cells: the placed one's game task (Actor Settings)", icon="BLANK1")
         _code_box(l, a)
 
@@ -2093,6 +2315,11 @@ class OG_PT_CaCrate(_Tab, bpy.types.Panel):
         l = self.layout
         c = l.column(align=True)
         c.prop(a, "crate_type"); c.prop(a, "crate_pickup"); c.prop(a, "crate_amount")
+        l.prop_search(a, "crate_custom", ctx.scene, "og_custom_actors", icon="OUTLINER_OB_LIGHT")
+        if a.crate_custom:
+            g = l.column(); g.enabled = False; g.scale_y = 0.7
+            g.label(text="Broken, it releases that collectable instead of its contents", icon="INFO")
+            g.label(text="(released ones: gone once collected; its game task: the crate's)", icon="BLANK1")
         g = l.column(); g.enabled = False; g.scale_y = 0.7
         g.label(text="Defaults of a placed one: then its Crate settings (Actor Settings)", icon="INFO")
         g.label(text="Type = what breaks it: wood (any attack), iron (flop, uppercut ...),", icon="BLANK1")
@@ -2142,10 +2369,14 @@ class OG_PT_CaPlatform(_Tab, bpy.types.Panel):
         a = active(ctx.scene)
         l = self.layout
         l.prop(a, "plat_particles")
+        l.prop(a, "plat_blue")
         g = l.column(); g.enabled = False; g.scale_y = 0.7
+        if a.plat_blue:
+            g.label(text="Placed: the Eco Platform settings (notice distance, linked platforms)", icon="INFO")
+            g.label(text="Still until Jak brings blue eco, then follows its path", icon="BLANK1")
         g.label(text="Placed: Path / Sync / Options like the Floating Platform", icon="INFO")
         g.label(text="No path: it stays put; Jak rides all its collision", icon="BLANK1")
-        g.label(text="Plays its first animation while moving on its path", icon="BLANK1")
+        g.label(text="Plays its idle animation (Idle & Death panel)", icon="BLANK1")
         _code_box(l, a)
 
 
@@ -2243,7 +2474,7 @@ CLASSES = (OGCustomActorAnim, OGCustomActor, OGCustomActorSettings, OG_OT_CaAdd,
            OG_OT_CaMoveAnim, OG_OT_CaPickSound, OG_OT_CaPickPart, OG_OT_CaCopyEnemySounds, OG_OT_CaTrackAdd, OG_OT_CaTrackRemove, OG_OT_CaTrackDuplicate, OG_OT_CaTrackEdit,
            OG_OT_CaTrackPlay, OG_OT_CaTrackStart, OG_OT_CaCodeEdit, OG_OT_CaCodeReset, OG_OT_CaSphereAdd, OG_OT_CaSphereRemove, OG_OT_CaSelect, OG_OT_CaExport,
            OG_OT_CaPlace, OG_OT_CaCameraRig, OG_OT_CaCameraView, OG_OT_CaCameraFov, OG_UL_CustomActors, OG_UL_CaAnims,
-           OG_PT_CaList, OG_PT_CaSettings, OG_PT_CaBasic, OG_PT_CaPlatform, OG_PT_CaNavEnemy, OG_PT_CaButton, OG_PT_CaCrate, OG_PT_CaDoor, OG_PT_CaCollectable, OG_PT_CaCollision, OG_PT_CaCamera, OG_PT_CaAnims,
+           OG_PT_CaList, OG_PT_CaSettings, OG_PT_CaBasic, OG_PT_CaPlatform, OG_PT_CaNavEnemy, OG_PT_CaButton, OG_PT_CaCrate, OG_PT_CaDoor, OG_PT_CaCollectable, OG_PT_CaLife, OG_PT_CaExploder, OG_PT_CaCollision, OG_PT_CaCamera, OG_PT_CaAnims,
            OG_PT_CaBuild)
 
 

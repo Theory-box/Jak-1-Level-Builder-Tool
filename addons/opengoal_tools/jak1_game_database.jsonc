@@ -4964,6 +4964,23 @@
       "description": "Parent of every etype the database doesn't have (Spawn Custom Type, imported actors of other types, OpenGOAL Actors tab custom actors after their template's game type): game task, path, nav-mesh and volume links, the rest as custom lumps."
     },
     {
+      "etype": "custom-actor-sync",
+      "parent": "process",
+      "panels": [
+        {
+          "panel": "sync",
+          "show-panel": true,
+          "description": "Idle animation: its speed (1 = as made, 2 = twice as fast) and phase (0-1: where in the animation it starts; copies with different phases play out of step).",
+          "fields": [
+            {"key": "og_sync_period", "label": "Speed", "default": 1.0},
+            {"key": "og_sync_ease_out", "export": false},
+            {"key": "og_sync_ease_in", "export": false}
+          ]
+        }
+      ],
+      "description": "OpenGOAL Actors tab custom actors with Sync on (Idle & Death panel): the sync lump is [speed, phase] of their idle animation."
+    },
+    {
       "etype": "process-drawable",
       "parent": "process",
       "panels": [

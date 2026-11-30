@@ -675,13 +675,16 @@ def _nav_radius(a):
     return "(* 0.75 (-> cshape root-prim local-sphere w))"
 
 
-def _collide_lines(prims, b, ride, a=None):
-    """The collide-shape (a prim group of the exported prims) set as `this`'s root."""
+def _collide_lines(prims, b, ride, a=None, extra_kind=""):
+    """The collide-shape (a prim group of the exported prims) set as `this`'s root (extra_kind: added to
+    every prim's collide-as, e.g. blue-eco-suck)."""
     kinds, acts = set(), set()
     for p in prims:
         k, ac, _o = _prim_core(p)
         kinds.add(k)
         acts.update(ac)
+    if extra_kind:
+        kinds.add(extra_kind)
     out = ["  (let ((cshape (new 'process 'collide-shape-moving this (collide-list-enum hit-by-player))))",
            "    (set! (-> cshape dynam) (copy *standard-dynamics* 'process))",
            "    (set! (-> cshape reaction) default-collision-reaction)",
@@ -704,7 +707,7 @@ def _collide_lines(prims, b, ride, a=None):
             x, y, z, r = p["sphere"]
             out += [f"      (let ((prim (new 'process 'collide-shape-prim-sphere cshape (the uint {pid}))))"]
             sphere = f"(meters {_f(x)}) (meters {_f(y)}) (meters {_f(z)}) (meters {_f(r)})"
-        out += [f"        (set! (-> prim prim-core collide-as) (collide-kind {k}))",
+        out += [f"        (set! (-> prim prim-core collide-as) (collide-kind {k}{' ' + extra_kind if extra_kind else ''}))",
                 "        (set! (-> prim collide-with) (collide-kind target))",
                 f"        (set! (-> prim prim-core action) (collide-action {' '.join(ac)}))",
                 f"        (set! (-> prim prim-core offense) (collide-offense {off}))",
@@ -723,6 +726,157 @@ def _art(a):
     n = CA.clean(a.name)
     anims = [anim_name(x.track) for x in a.anims if x.include and x.track] if a.armature else []
     return n, anims, [f"{x}-ja" for x in anims] or ["idle-ja"]
+
+
+# ── Idle & death, sync, exploder (shared by the templates) ──────────────────
+
+def _track_ja(anims, track):
+    """'<anim>-ja' of an exported track ('' when it isn't exported)."""
+    t = anim_name(track) if track else ""
+    return f"{t}-ja" if t and t in anims else ""
+
+
+def _idle_ja(a, anims):
+    """The idle animation's art name: the picked one, else the first exported."""
+    return _track_ja(anims, a.idle_anim) or (f"{anims[0]}-ja" if anims else "idle-ja")
+
+
+def _def_actor(a, n, b, art, anims):
+    """(def-actor ...): its idle (the skeleton group's default animation) when another one is picked."""
+    from .. import custom_actors as CA
+    if a.template in CA.IDLE_ANIM:
+        idle = _idle_ja(a, anims)
+    elif a.template == "door":                # (its open animation: the one eco-door plays)
+        idle = _track_ja(anims, a.door_open_anim) or art[0]
+    else:
+        idle = art[0]
+    kw = f" :idle {idle}" if idle != art[0] else ""
+    return f"(def-actor {n}{kw} :bounds (0 0 0 {_f(b)}) :art ({' '.join(art)}))"
+
+
+def _life(a):
+    """The actor's idle / dying particles and sounds (checked: '' when none or not usable)."""
+    from .. import custom_actors as CA
+    ip, isnd, dp, dsnd = (getattr(a, p) for p in CA.life_props(a))
+    return {"ipart": ip if ip.startswith("group-") else "", "isnd": isnd.strip() if sound_ok(isnd) else "",
+            "dpart": dp if dp.startswith("group-") else "", "dsnd": dsnd.strip() if sound_ok(dsnd) else ""}
+
+
+def _life_init(a, me="this"):
+    """Its idle particles' launch control and idle sound (made at init)."""
+    lf = _life(a)
+    out = []
+    if lf["ipart"]:
+        out.append(f"  (set! (-> {me} part) (create-launch-control {lf['ipart']} {me}))")
+    if lf["isnd"]:
+        out.append(f"  (set! (-> {me} sound) (new 'process 'ambient-sound (static-sound-spec \"{lf['isnd']}\" "
+                   f":fo-max 15) (-> {me} root trans)))")
+    return out
+
+
+def _life_tick(a, me="self", ind="      "):
+    """Each frame: its idle particles and sound."""
+    lf = _life(a)
+    out = []
+    if lf["ipart"]:
+        out.append(f"{ind}(if (nonzero? (-> {me} part)) (spawn (-> {me} part) (-> {me} root trans)))")
+    if lf["isnd"]:
+        out.append(f"{ind}(if (nonzero? (-> {me} sound)) (update! (-> {me} sound)))")
+    return out
+
+
+def _die_lines(a, n, anims, ind="      ", post=False):
+    """Dying: its sound / particles, its dying animation (post: ja-post each frame, for states without one),
+    then the explosion (Explode on death)."""
+    lf = _life(a)
+    out = [f"{ind}(if (nonzero? (-> self sound)) (stop! (-> self sound)))"] if lf["isnd"] else []
+    if lf["ipart"]:
+        out.append(f"{ind}(if (nonzero? (-> self part)) (kill-and-free-particles (-> self part)))")
+    if lf["dsnd"]:
+        out.append(f'{ind}(sound-play "{lf["dsnd"]}")')
+    if lf["dpart"]:
+        out.append(f"{ind}(process-spawn part-tracker :init part-tracker-init {lf['dpart']} -1 #f #f #f "
+                   "(-> self root trans) :to *entity-pool*)")
+    die = _track_ja(anims, a.die_anim)
+    if die:
+        out += [f"{ind}(when (not (logtest? (-> self draw status) (draw-status hidden)))    ; (not exploded already)",
+                f"{ind}  (ja-no-eval :group! {n}-{die} :num! (seek!) :frame-num 0.0)",
+                f"{ind}  (until (ja-done? 0) (suspend) (ja :num! (seek!)){' (ja-post)' if post else ''}))"]
+    if explodes(a) and a.explode_death:
+        out.append(f"{ind}({n}-explode)")
+    return out
+
+
+def explode_joints(a):
+    """node-list indices (skin index + 2) of its exported _explode bones."""
+    from .. import custom_actors as CA
+    try:
+        bones = json.loads(a.coll_data).get("bones") or {}
+    except (ValueError, AttributeError):
+        bones = {}
+    return sorted(bones[x] + 2 for x in CA.explode_bones(a) if x in bones)
+
+
+def explodes(a):
+    return bool(a.exploder and explode_joints(a) and [x for x in a.anims if x.include])
+
+
+def _exploder_lines(a, n):
+    """*<name>-exploder-params* (its _explode bones) and (<name>-explode): the game's joint-exploder with
+    its own skeleton group; the bones fly out from its position, it is hidden (the pieces drawn instead)."""
+    if not explodes(a):
+        return []
+    js = "\n".join(f"                 (new 'static 'joint-exploder-static-joint-params :joint-index {j})"
+                   for j in explode_joints(a))
+    return [f"(define *{n}-exploder-params*",
+            "  (new 'static 'joint-exploder-static-params",
+            "       :joints (new 'static 'boxed-array :type joint-exploder-static-joint-params",
+            js + ")))",
+            f"(defbehavior {n}-explode {n} ()",
+            "  (when (not (logtest? (-> self draw status) (draw-status hidden)))     ; (once)",
+            "    (let ((tun (new 'stack 'joint-exploder-tuning 1)))",
+            f"      (set! (-> tun duration) (seconds {_f(a.explode_time)}))",
+            "      (set! (-> tun fountain-rand-transv-lo quad) (-> self root trans quad))",
+            "      (set-vector! (-> tun fountain-rand-transv-hi) 32768.0 81920.0 20480.0 49152.0)",
+            f"      (process-spawn joint-exploder *{n}-sg* 2 tun *{n}-exploder-params* :to self))",
+            "    (ja-channel-set! 0)",
+            "    (ja-post)",
+            "    (logior! (-> self draw status) (draw-status hidden)))",
+            "  (none))"]
+
+
+def _sync_init(a, me="this"):
+    """Sync: [speed, phase] from the placed one's sync lump into its sync-info (period = the idle's
+    length / speed; set when the idle starts)."""
+    from .. import custom_actors as CA
+    if not (a.use_sync and a.template in CA.SYNCED):
+        return []
+    return [f"  (let ((d (res-lump-data (-> {me} entity) 'sync (pointer float))))",
+            f"    (set! (-> {me} sync-speed) (if d (fmax 0.01 (fabs (-> d 0))) 1.0))",
+            f"    (set! (-> {me} sync-phase) (if d (-> d 1) 0.0)))"]
+
+
+def _idle_loop(a, group, ind="      "):
+    """The idle animation's loop: by its sync (phase of the clock) or played on."""
+    from .. import custom_actors as CA
+    if a.use_sync and a.template in CA.SYNCED:
+        return [f"{ind}(ja-channel-set! 1)",
+                f"{ind}(ja :group! {group})",
+                f"{ind}(setup-params! (-> self sync)",
+                f"{ind}               (the-as uint (the int (fmax 1.0 (/ (* 5.0 (the float (ja-num-frames 0))) (-> self sync-speed)))))",
+                f"{ind}               (-> self sync-phase) 0.0 0.0)",
+                f"{ind}(loop",
+                f"{ind}  (ja :num-func num-func-identity :frame-num (* (get-current-phase (-> self sync)) (the float (ja-num-frames 0))))",
+                f"{ind}  (suspend)))"]
+    return [f"{ind}(loop",
+            f"{ind}  (ja-no-eval :group! {group} :num! (seek!) :frame-num 0.0)",
+            f"{ind}  (until (ja-done? 0) (suspend) (ja :num! (seek!)))))"]
+
+
+def _sync_fields(a):
+    from .. import custom_actors as CA
+    return (["(sync sync-info :inline)", "(sync-speed float)", "(sync-phase float)"]
+            if a.use_sync and a.template in CA.SYNCED else [])
 
 
 def _nav_collide_lines(prims, b, nav_radius, main=None):
@@ -782,8 +936,11 @@ def nav_enemy_gc(scene, a):
     b = CA.bounds(a)
     jump = "#t" if a.nav_can_jump else "#f"
     info = " ".join(f":{field} {anim(role)}" for role, field, _n, _fb in CA.NAV_ROLES)
-    out = ["", f";; ---- custom actor {n} (OpenGOAL Actors tab: Nav enemy) ----",
-           f"(deftype {n} (nav-enemy)", "  ())",
+    kind = a.nav_kind
+    ground = kind == "WALK"
+    ythr = max(10.0, a.float_high + 2.0) if kind == "FLOAT" else 10.0
+    out = ["", f";; ---- custom actor {n} (OpenGOAL Actors tab: Nav enemy, {kind.lower()}) ----",
+           f"(deftype {n} (nav-enemy)", f"  ({'(base-y float)' if kind == 'FLOAT' else ''}))",
            f"(def-actor {n} :bounds (0 0 0 {_f(b)}) :art ({' '.join(art)}))",
            f"(define *{n}-nav-enemy-info*",
            "  (new 'static 'nav-enemy-info",
@@ -794,24 +951,31 @@ def nav_enemy_gc(scene, a):
            f"    :walk-travel-speed (meters {_f(a.nav_walk_speed)}) :walk-rotate-speed (degrees 720)"
            " :walk-acceleration (meters 1) :walk-turn-time (seconds 0.5)",
            "    :attack-shove-back (meters 3) :attack-shove-up (meters 2) :shadow-size (meters 2)",
-           "    :notice-nav-radius (meters 2) :nav-nearest-y-threshold (meters 10)",
+           f"    :notice-nav-radius (meters 2) :nav-nearest-y-threshold (meters {_f(ythr)})",
            f"    :notice-distance (meters {_f(a.nav_notice)}) :proximity-notice-distance (meters {_f(a.nav_proximity)})"
            f" :stop-chase-distance (meters {_f(a.nav_stop_chase)})",
            "    :frustration-distance (meters 8) :frustration-time (seconds 4)",
            "    :die-anim-hold-frame 10000000000.0 :jump-anim-start-frame 0.0 :jump-land-anim-end-frame 10000000000.0",
            "    :jump-height-min (meters 3) :jump-height-factor 0.5 :jump-start-anim-speed 1.0",
            "    :shadow-max-y (meters 1) :shadow-min-y (meters -1) :shadow-locus-dist (meters 150)",
-           "    :use-align #f :draw-shadow #f :move-to-ground #t :hover-if-no-ground #f :use-momentum #f",
-           f"    :use-flee #t :use-proximity-notice #t :use-jump-blocked {jump} :use-jump-patrol #f",
+           f"    :use-align #f :draw-shadow #f :move-to-ground {'#t' if ground else '#f'} :hover-if-no-ground #f :use-momentum #f",
+           f"    :use-flee #t :use-proximity-notice #t :use-jump-blocked {jump if ground else '#f'} :use-jump-patrol #f",
            "    :gnd-collide-with (collide-kind background) :debug-draw-neck #f :debug-draw-jump #f))",
            f"(defmethod initialize-collision ((this {n}))"]
     out += _nav_collide_lines(prims, b, a.nav_radius, main_sphere(a, b))
     out += ["  0", "  (none))",
             f"(defmethod nav-enemy-method-48 ((this {n}))",
             f"  (initialize-skeleton this *{n}-sg* '())",
-            f"  (init-defaults! this *{n}-nav-enemy-info*)",
-            "  0",
+            f"  (init-defaults! this *{n}-nav-enemy-info*)"]
+    if kind == "FLOAT":
+        out += ["  (set! (-> this base-y) (-> this collide-info trans y))"]
+    elif kind == "SWIM":
+        # (the placed one's Water height; none: its placed height is the surface)
+        out += ["  (set! (-> this collide-info trans y)",
+                f"        (- (res-lump-float (-> this entity) 'water-height :default (-> this collide-info trans y)) (meters {_f(a.swim_depth)})))"]
+    out += ["  0",
             "  (none))"]
+    out += _exploder_lines(a, n)
     # sounds: played when a role's animation starts (custom art groups carry no sound tags)
     plays = []
     seen = set()
@@ -821,15 +985,30 @@ def nav_enemy_gc(scene, a):
         if sound_ok(snd) and i not in seen and (role == "idle" or roles.get(role)):
             seen.add(i)
             plays.append((i, snd.strip()))
-    if plays:
+    if plays or kind == "FLOAT":
         out += [f"(defmethod common-post (({'this'} {n}))",
-                "  ((method-of-type nav-enemy common-post) this)",
-                "  (let ((ch (-> this skel root-channel 0)))",
+                "  ((method-of-type nav-enemy common-post) this)"]
+    if plays:
+        out += ["  (let ((ch (-> this skel root-channel 0)))",
                 "    (when (= (-> ch frame-num) 0.0)",
                 "      (cond"]
         out += [f'        ((eq? (-> ch frame-group) (-> this draw art-group data {i})) (sound-play "{s}"))'
                 for i, s in plays]
         out[-1] += ")))"
+    if kind == "FLOAT":
+        # flying (puffer-like): bobs around its placed height, goes to Jak's height (within its range) while
+        # after him; its height set here each frame (in every state, not only the moving ones)
+        out += ["  (when (not (= (-> this state name) 'nav-enemy-die))",
+                "    (let ((want (case (-> this state name)",
+                "                  (('nav-enemy-notice 'nav-enemy-chase 'nav-enemy-attack 'nav-enemy-victory)",
+                f"                   (fmax (+ (-> this base-y) (meters {_f(a.float_low)}))",
+                f"                         (fmin (+ (-> this base-y) (meters {_f(a.float_high)})) (+ (meters 1) (-> (target-pos 0) y)))))",
+                "                  (else",
+                f"                   (+ (-> this base-y) (* (meters {_f(a.float_bob)}) (sin (* 54.613335 (the float (mod (current-time) 1200))))))))))",
+                "      (set! (-> this collide-info transv y) 0.0)",
+                "      (set! (-> this collide-info trans y)",
+                "            (seek (-> this collide-info trans y) want (* (meters 4) (seconds-per-frame))))))"]
+    if plays or kind == "FLOAT":
         out += ["  (none))"]
     return out
 
@@ -845,7 +1024,7 @@ def door_gc(scene, a):
     remember = a.door_remember and a.door_timeout <= 0
     out = ["", f";; ---- custom actor {n} (OpenGOAL Actors tab: Door) ----",
            f"(deftype {n} (eco-door)", "  ())",
-           f"(def-actor {n} :bounds (0 0 0 {_f(b)}) :art ({' '.join(art)}))",
+           _def_actor(a, n, b, art, _anims)] + _exploder_lines(a, n) + [
            f"(defmethod eco-door-method-24 ((this {n}))"]
     out += _collide_lines(prims, b, ride=False, a=a)
     out += ["  0", "  (none))",
@@ -855,6 +1034,7 @@ def door_gc(scene, a):
             f"  (set! (-> this close-distance) (meters {_f(a.door_close_dist)}))",
             f"  (set! (-> this speed) {_f(a.door_speed)})",
             "  (nav-mesh-connect this (-> this root) (the-as nav-control #f))"]   # (nav enemies keep out)
+    out += _life_init(a)
     for k, snd in (("open-sound", a.door_open_sound), ("close-sound", a.door_close_sound)):
         if sound_ok(snd):
             out += [f"  (set! (-> this {k}) (static-sound-name \"{snd.strip()}\"))"]
@@ -881,10 +1061,11 @@ def door_gc(scene, a):
             "  :code",
             "    (behavior ()",
             "      (ja :num-func num-func-identity :frame-num 0.0)",
+            "      (logior! (-> self root nav-flags) (nav-flags navf0))",     # (closed: nav enemies keep out)
             "      (suspend)",
             "      (update-transforms! (-> self root))",
             "      (ja-post)",
-            "      (loop",
+            "      (loop"] + _life_tick(a, ind="        ") + [
             "        (when (and *target* (>= (-> self open-distance) (vector-vector-distance (-> self root trans) (-> *target* control trans))))",
             "          (eco-door-method-26 self)",
             "          (if (and (not (-> self locked))",
@@ -899,7 +1080,8 @@ def door_gc(scene, a):
             "        (('untrigger) (go-virtual door-closing))))",
             "  :code",
             "    (behavior ()",
-            "      (set-time! (-> self state-time))"]
+            "      (set-time! (-> self state-time))",
+            "      (logclear! (-> self root nav-flags) (nav-flags navf0))"]   # (open: nav enemies go through)
     if remember:
         out += ["      (process-entity-status! self (entity-perm-status complete) #t)"]
     out += (["      (clear-collide-with-as (-> self root))"] if a.door_remove_coll else []) + [
@@ -909,7 +1091,7 @@ def door_gc(scene, a):
     out += ["      (suspend)",
             "      (update-transforms! (-> self root))",
             "      (ja-post)",
-            "      (loop"]
+            "      (loop"] + _life_tick(a, ind="        ")
     if a.door_timeout > 0:
         out += [f"        (if (time-elapsed? (-> self state-time) (seconds {_f(a.door_timeout)})) (go-virtual door-closing))"]
     out += ["        (let ((f30-0 (vector4-dot (-> self out-dir) (target-pos 0)))",
@@ -943,43 +1125,46 @@ def sound_ok(s):
 
 def collectable_gc(scene, a):
     """The Collectable template: its own process (idle loop, pickup collision, blue eco pull, respawn
-    modes), giving a game pickup / triggering its alt-actor / counting itself on collect."""
+    modes), giving a game pickup / triggering its alt-actor / counting itself on collect. A custom crate
+    can release one (<name>-init-by-other: no entity, gone once collected)."""
     from .. import custom_actors as CA
     n, anims, art = _art(a)
     b = CA.bounds(a)
     prims = [dict(p, touch="NONE", attack="NONE") for p in coll_prims(a)]   # (Acts as: solid or not)
     saved = a.col_respawn == "SAVED"
-    idle_snd = a.col_idle_sound if sound_ok(a.col_idle_sound) else ""
-    col_snd = a.col_collect_sound if sound_ok(a.col_collect_sound) else ""
-    ipart = a.col_idle_part if a.col_idle_part.startswith("group-") else ""
-    cpart = a.col_collect_part if a.col_collect_part.startswith("group-") else ""
-    idle = f"{n}-{art[0]}" if anims else ""
+    lf = _life(a)                       # (its collect particles / sound are the dying ones)
+    idle = f"{n}-{_idle_ja(a, anims)}" if anims else ""
+    die = _track_ja(anims, a.die_anim)
+    boom = explodes(a) and a.explode_death
+    sync = a.use_sync and a.template in CA.SYNCED
+    fields = ["(root collide-shape-moving :override)", "(spawn-task int32)"] + _sync_fields(a)
     out = ["", f";; ---- custom actor {n} (OpenGOAL Actors tab: Collectable) ----",
            f"(deftype {n} (process-drawable)",
-           "  ((root collide-shape-moving :override))",
+           f"  ({' '.join(fields)})",
            f"  (:states {n}-idle {n}-collected))",
-           f"(def-actor {n} :bounds (0 0 0 {_f(b)}) :art ({' '.join(art)}))"]
+           _def_actor(a, n, b, art, anims)]
+    out += _exploder_lines(a, n)
     if a.col_count:
         out += [f"(define *{n}-count* 0)                ;; collected ones ({'saved' if saved else 'this session'})"]
     # what collecting does
     out += [f"(defbehavior {n}-collect {n} ()"]
-    if col_snd:
-        out += [f'  (sound-play "{col_snd.strip()}")']
-    if cpart:
-        out += [f"  (process-spawn part-tracker :init part-tracker-init {cpart} -1 #f #f #f (-> self root trans) :to *entity-pool*)"]
+    if lf["dsnd"]:
+        out += [f'  (sound-play "{lf["dsnd"]}")']
+    if lf["dpart"]:
+        out += [f"  (process-spawn part-tracker :init part-tracker-init {lf['dpart']} -1 #f #f #f (-> self root trans) :to *entity-pool*)"]
     g = a.col_give
     if g in ("money", "eco-yellow", "eco-red", "eco-blue", "eco-green", "eco-pill"):
         out += [f"  (send-event *target* 'get-pickup (pickup-type {g}) {_f(a.col_amount)})"]
         if g.startswith("eco-") and g != "eco-pill":
             out += [f"  (send-event *target* 'powerup (pickup-type {g}) {_f(a.col_amount)})"]
     elif g in ("buzzer", "fuel-cell"):
-        # the real one, spawned here (its task: the placed actor's game task)
+        # the real one, spawned here (its task: the placed actor's game task; released by a crate: the crate's)
         out += ["  (let ((fi (new 'stack 'fact-info self (pickup-type none) 0.0)))",
                 f"    (set! (-> fi pickup-type) (pickup-type {g}))",
-                "    (set! (-> fi pickup-amount) (the float (-> self entity extra perm task)))",
+                "    (set! (-> fi pickup-amount) (the float (if (-> self entity) (the-as int (-> self entity extra perm task)) (-> self spawn-task))))",
                 "    (drop-pickup fi #t *entity-pool* (the-as fact-info #f) 0))"]
     if a.col_trigger:
-        out += ["  (let ((alt (entity-actor-lookup (-> self entity) 'alt-actor 0)))",
+        out += ["  (let ((alt (if (-> self entity) (entity-actor-lookup (-> self entity) 'alt-actor 0))))",
                 "    (if (and alt (-> alt extra process)) (send-event (-> alt extra process) 'trigger)))"]
     if a.col_count:
         out += [f"  (+! *{n}-count* 1)"]
@@ -1000,50 +1185,57 @@ def collectable_gc(scene, a):
                 "        (vector-lerp! (-> self root trans) (-> self root trans) (target-pos 0) 0.12)",
                 f"        (if (< (vector-vector-distance (-> self root trans) (target-pos 0)) (meters 1.2)) (go {n}-collected)))"]
     out += ["      (if (nonzero? (-> self sound)) (update! (-> self sound)))"]
-    if ipart:
+    if lf["ipart"]:
         out += ["      (if (nonzero? (-> self part)) (spawn (-> self part) (-> self root trans)))"]
     out[-1] += ")"
     out += ["  :code", "    (behavior ()"]
-    if idle:
-        out += ["      (loop",
-                f"        (ja-no-eval :group! {idle} :num! (seek!) :frame-num 0.0)",
-                "        (until (ja-done? 0) (suspend) (ja :num! (seek!)))))"]
-    else:
-        out += ["      (loop (suspend)))"]
+    out += _idle_loop(a, idle) if idle else ["      (loop (suspend)))"]
     out += ["  :post transform-post)"]
-    # collected: hide, then come back as chosen
+    # collected: its collect animation / explosion, hidden, then back as chosen
+    stay = a.col_respawn == "STAY"
     out += [f"(defstate {n}-collected ({n})",
             "  :code",
-            "    (behavior ()"]
-    if a.col_respawn == "STAY":
-        out += [f"      ({n}-collect)",
-                "      (let ((t0 (current-time))) (until (time-elapsed? t0 (seconds 1)) (suspend)))",
-                f"      (go {n}-idle))"]
-    else:
-        out += ["      (when (not (and (-> self entity) (logtest? (-> self entity extra perm status) (entity-perm-status complete))))",
-                f"        ({n}-collect))",
-                "      (clear-collide-with-as (-> self root))",
-                "      (logior! (-> self draw status) (draw-status hidden))",
+            "    (behavior ()",
+            "      (clear-collide-with-as (-> self root))",
+            "      (when (not (and (-> self entity) (logtest? (-> self entity extra perm status) (entity-perm-status complete))))",
+            f"        ({n}-collect)"]
+    if die:
+        out += [f"        (ja-no-eval :group! {n}-{die} :num! (seek!) :frame-num 0.0)",
+                "        (until (ja-done? 0) (suspend) (ja :num! (seek!)) (ja-post))"]
+    if boom:
+        out += [f"        ({n}-explode)"]
+    out[-1] += ")"
+    if not stay:
+        out += ["      (logior! (-> self draw status) (draw-status hidden))",
                 "      (if (nonzero? (-> self part)) (kill-and-free-particles (-> self part)))",
                 "      (if (nonzero? (-> self sound)) (stop! (-> self sound)))"]
-        if a.col_respawn == "SAVED":
-            out += ["      (process-entity-status! self (entity-perm-status complete) #t)",
-                    "      (loop (suspend)))"]
-        elif a.col_respawn == "RELOAD":
-            out += ["      (loop (suspend)))"]
+    # released by a crate (no entity): gone once collected
+    out += ["      (when (not (-> self entity))",
+            "        (while (-> self child) (suspend))",
+            "        (deactivate self))"]
+    back = ["      (while (-> self child) (suspend))",           # (the exploded pieces)
+            "      (logclear! (-> self draw status) (draw-status hidden))",
+            "      (ja-channel-set! 1)",
+            "      (restore-collide-with-as (-> self root))",
+            f"      (go {n}-idle))"]
+    if stay:
+        out += ["      (let ((t0 (current-time))) (until (time-elapsed? t0 (seconds 1)) (suspend)))"] + back
+    elif a.col_respawn == "SAVED":
+        out += ["      (process-entity-status! self (entity-perm-status complete) #t)",
+                "      (loop (suspend)))"]
+    elif a.col_respawn == "RELOAD":
+        out += ["      (loop (suspend)))"]
+    else:
+        if a.col_respawn == "ECO":
+            out += [f"      (while (< 0.0 (the float (send-event *target* 'query 'pickup (pickup-type {g}))))",
+                    "        (suspend))"]
         else:
-            if a.col_respawn == "ECO":
-                out += [f"      (while (< 0.0 (the float (send-event *target* 'query 'pickup (pickup-type {g}))))",
-                        "        (suspend))"]
-            else:
-                out += [f"      (let ((t0 (current-time)) (d (the int (* 300.0 (res-lump-float (-> self entity) 'respawn-time :default {_f(a.col_timer)})))))",
-                        "        (until (time-elapsed? t0 d) (suspend)))"]
-            out += ["      (restore-collide-with-as (-> self root))",
-                    "      (logclear! (-> self draw status) (draw-status hidden))",
-                    f"      (go {n}-idle))"]
+            out += [f"      (let ((t0 (current-time)) (d (the int (* 300.0 (res-lump-float (-> self entity) 'respawn-time :default {_f(a.col_timer)})))))",
+                    "        (until (time-elapsed? t0 d) (suspend)))"]
+        out += back
     out[-1] += ")"
-    # init
-    out += [f"(defmethod init-from-entity! ((this {n}) (arg0 entity-actor))",
+    # collision (the placed one's and a released one's)
+    out += [f"(defun {n}-shape (({'this'} {n}))",
             "  (let ((cshape (new 'process 'collide-shape-moving this (collide-list-enum hit-by-player))))",
             "    (set! (-> cshape dynam) (copy *standard-dynamics* 'process))",
             "    (set! (-> cshape reaction) default-collision-reaction)",
@@ -1081,13 +1273,19 @@ def collectable_gc(scene, a):
     out += ["    (set! (-> cshape nav-radius) (* 0.75 (-> cshape root-prim local-sphere w)))",
             "    (backup-collide-with-as cshape)",
             "    (set! (-> this root) cshape))",
-            "  (process-drawable-from-entity! this arg0)",
+            "  (none))",
+            # its art, idle particles / sound
+            f"(defun {n}-art (({'this'} {n}))",
             f"  (initialize-skeleton this *{n}-sg* '())",
             "  (logior! (-> this mask) (process-mask collectable))"]
-    if ipart:
-        out += [f"  (set! (-> this part) (create-launch-control {ipart} this))"]
-    if idle_snd:
-        out += [f'  (set! (-> this sound) (new \'process \'ambient-sound (static-sound-spec "{idle_snd.strip()}" :fo-max 15) (-> this root trans)))']
+    out += _life_init(a)
+    out += ["  (none))"]
+    # placed
+    out += [f"(defmethod init-from-entity! ((this {n}) (arg0 entity-actor))",
+            f"  ({n}-shape this)",
+            "  (process-drawable-from-entity! this arg0)",
+            f"  ({n}-art this)"]
+    out += _sync_init(a)
     out += ["  (transform-post)",
             "  (nav-mesh-connect this (-> this root) (the-as nav-control #f))"]   # (nav enemies keep out)
     if saved:
@@ -1101,17 +1299,31 @@ def collectable_gc(scene, a):
     else:
         out += [f"  (go {n}-idle)"]
     out += ["  (none))"]
+    # released by a crate (Crate: Custom contents): at its position, its game task
+    out += [f"(defbehavior {n}-init-by-other {n} ((pos vector) (task int))",
+            f"  ({n}-shape self)",
+            "  (set! (-> self root trans quad) (-> pos quad))",
+            "  (quaternion-identity! (-> self root quat))",
+            "  (vector-identity! (-> self root scale))",
+            "  (set! (-> self spawn-task) task)",
+            f"  ({n}-art self)"]
+    if sync:
+        out += ["  (set! (-> self sync-speed) 1.0)"]
+    out += ["  (transform-post)",
+            f"  (go {n}-idle)",
+            "  (none))"]
     return out
 
 
 def level_part_objects(scene, objs):
-    """Level particle files (.o) the placed collectables' particle groups need."""
+    """Level particle files (.o) the placed custom actors' particle groups need."""
     from .. import custom_actors as CA
     out = []
     for n in level_models(scene, objs):
         a = CA.actor_by_name(scene, n)
-        if a is not None and a.template == "collectable":
-            for g in (a.col_idle_part, a.col_collect_part):
+        if a is not None and a.template in CA.LIFE:
+            ip, _is, dp, _ds = CA.life_props(a)
+            for g in (getattr(a, ip), getattr(a, dp)):
                 pf = CA.part_file(g) if g else ""
                 if pf and f"{pf}.o" not in out:
                     out.append(f"{pf}.o")
@@ -1122,12 +1334,13 @@ def crate_gc(scene, a):
     """The Crate template: a child of the game's crate (breaking by its crate-type, bouncing, pickups,
     dark eco explosion all the game's) with this art group and its collision."""
     from .. import custom_actors as CA
-    n, _anims, art = _art(a)
+    n, anims, art = _art(a)
     prims = coll_prims(a)
     b = CA.bounds(a)
+    content = crate_content(a, scene)
     out = ["", f";; ---- custom actor {n} (OpenGOAL Actors tab: Crate) ----",
-           f"(deftype {n} (crate)", "  ())",
-           f"(def-actor {n} :bounds (0 0 0 {_f(b)}) :art ({' '.join(art)}))",
+           f"(deftype {n} (crate)", f"  ({' '.join(_sync_fields(a))}))",
+           _def_actor(a, n, b, art, anims)] + _exploder_lines(a, n) + [
            # params-init: the game's, with this collision (crate kind, carries Jak)
            f"(defmethod params-init ((this {n}) (arg0 entity))",
            "  (stack-size-set! (-> this main-thread) 128)",
@@ -1168,8 +1381,12 @@ def crate_gc(scene, a):
             "    (set! (-> this fact pickup-amount) (fmax 0.0 (- (-> this fact pickup-amount) (the float (-> perm user-int8 1))))))",
             "  (when (and (-> this entity) (logtest? (-> this entity extra perm status) (entity-perm-status complete)))",
             "    (set! (-> this fact pickup-type) (pickup-type eco-pill-random))",
-            "    (set! (-> this fact pickup-amount) 0.0))",
-            "  (when arg0",
+            "    (set! (-> this fact pickup-amount) 0.0))"]
+    if content:
+        # its custom collectable instead of the placed contents (released by die)
+        out += ["  (set! (-> this fact pickup-type) (pickup-type none))",
+                "  (set! (-> this fact pickup-amount) 0.0)"]
+    out += ["  (when arg0",
             "    (process-drawable-from-entity! this (the-as entity-actor arg0))",
             "    (logclear! (-> this mask) (process-mask actor-pause)))",
             "  (let ((kind (res-lump-struct (-> this entity) 'crate-type symbol)))",
@@ -1193,11 +1410,48 @@ def crate_gc(scene, a):
             "    (set! (-> g prim-core offense) off)",
             "    (dotimes (i (-> g num-prims))",
             "      (set! (-> g prims i prim-core offense) off)))",
-            "  (set! (-> this base quad) (-> this root trans quad))",
-            "  (crate-post)",
+            "  (set! (-> this base quad) (-> this root trans quad))"]
+    out += _life_init(a) + _sync_init(a)
+    out += ["  (crate-post)",
             "  (nav-mesh-connect this (-> this root) (the-as nav-control #f))",
             "  this)"]
+    tick = _life_tick(a)
+    if anims or tick:
+        # waiting: its idle animation (the game's crates sleep, still), particles and sound
+        out += [f"(defstate wait ({n})",
+                "  :virtual #t"]
+        if tick:
+            out += ["  :trans", "    (behavior ()"] + tick
+            out[-1] += ")"
+        out += ["  :code", "    (behavior ()"]
+        out += _idle_loop(a, f"{n}-{_idle_ja(a, anims)}") if anims else ["      (loop (suspend)))"]
+        out += ["  :post ja-post)"]
+    die = _die_lines(a, n, anims, post=True)
+    if die or content:
+        # breaking: its own dying first, its custom contents, then the game's (break sound / particles,
+        # pickups; a crate already broken when the level loads skips them)
+        out += [f"(defstate die ({n})",
+                "  :virtual #t",
+                "  :code",
+                "    (behavior ((arg0 symbol) (arg1 int))",
+                "      (when (not arg0)",
+                "        (clear-collide-with-as (-> self root))"]
+        out += _die_lines(a, n, anims, ind="        ", post=True)
+        if content:
+            out += [f"        (process-spawn {content} (-> self root trans) (the-as int (-> self entity extra perm task)) "
+                    ":to *entity-pool*)"]
+        out[-1] += ")"
+        out += ["      ((the-as (function symbol int none :behavior crate) (-> (method-of-type crate die) code)) arg0 arg1)))"]
     return out
+
+
+def crate_content(a, scene=None):
+    """The custom collectable a crate releases ('' when none / not a collectable)."""
+    from .. import custom_actors as CA
+    if a.template != "crate" or not a.crate_custom:
+        return ""
+    c = CA.actor_by_name(scene or bpy.context.scene, CA.clean(a.crate_custom))
+    return CA.clean(c.name) if c is not None and c.template == "collectable" else ""
 
 
 def button_gc(scene, a):
@@ -1211,9 +1465,9 @@ def button_gc(scene, a):
     b = CA.bounds(a)
     out = ["", f";; ---- custom actor {n} (OpenGOAL Actors tab: Button) ----",
            f"(deftype {n} (basebutton)", "  ())",
-           f"(def-actor {n} :bounds (0 0 0 {_f(b)}) :art ({' '.join(art)}))",
+           f"(def-actor {n} :bounds (0 0 0 {_f(b)}) :art ({' '.join(art)}))"] + _exploder_lines(a, n) + [
            f"(defmethod basebutton-method-26 ((this {n}))",
-           f"  (initialize-skeleton this *{n}-sg* '())",
+           f"  (initialize-skeleton this *{n}-sg* '())"] + _life_init(a) + [
            "  (logior! (-> this skel status) (janim-status inited))",
            "  (ja-channel-set! 1)",
            "  (let ((ch (-> this skel root-channel 0))",
@@ -1259,7 +1513,8 @@ def button_gc(scene, a):
             "        (set! (-> self move-to?) #f)",
             "        (set! (-> self root trans quad) (-> self move-to-pos quad))",
             "        (quaternion-copy! (-> self root quat) (-> self move-to-quat))",
-            "        (rider-post))))"]
+            "        (rider-post))"] + _life_tick(a)
+    out[-1] += "))"
     return out
 
 
@@ -1267,21 +1522,72 @@ def platform_gc(scene, a):
     """The Platform template: a child of the game's plat (path, sync, bounce, riders) with this art
     group and its exported collision."""
     from .. import custom_actors as CA
-    n, _anims, art = _art(a)
+    n, anims, art = _art(a)
     # plat's riders: solid collision carries Jak (rider-plat-sticky), as on the game's platforms
     prims = [dict(p, touch="NONE", attack="NONE", solid="RIDE" if p["solid"] == "SOLID" else p["solid"])
              for p in coll_prims(a)]
     b = CA.bounds(a)
-    out = ["", f";; ---- custom actor {n} (OpenGOAL Actors tab: Platform) ----",
-           f"(deftype {n} (plat)", "  ())",
-           f"(def-actor {n} :bounds (0 0 0 {_f(b)}) :art ({' '.join(art)}))",
+    blue = a.plat_blue
+    lf = _life(a)
+    out = ["", f";; ---- custom actor {n} (OpenGOAL Actors tab: Platform{', blue eco' if blue else ''}) ----",
+           f"(deftype {n} ({'plat-eco' if blue else 'plat'})", "  ())",
+           _def_actor(a, n, b, art, anims)] + _exploder_lines(a, n) + [
            f"(defmethod get-unlit-skel (({'this'} {n}))", f"  *{n}-sg*)"]
-    if not a.plat_particles:
-        out += [f"(defmethod baseplat-method-25 ((this {n}))", "  (the-as sparticle-launch-group 0))"]
+    if blue:
+        # lit and unlit: the same model (the game's eco platform swaps to a glowing one)
+        out += [f"(defmethod get-lit-skel (({'this'} {n}))", f"  *{n}-sg*)"]
+    # particles (baseplat's part, spawned by plat-post): Idle particles, else Eco particles or none
+    group = lf["ipart"] or ("group-standard-plat" if a.plat_particles else "")
+    if blue:
+        # (plat-eco makes the standard ones at init, then calls baseplat-method-26)
+        out += [f"(defmethod baseplat-method-26 ((this {n}))",
+                "  (when (nonzero? (-> this part))",
+                "    (kill-and-free-particles (-> this part))",
+                "    (set! (-> this part) (the-as sparticle-launch-control 0)))"]
+        if group:
+            out += [f"  (set! (-> this part) (create-launch-control {group} this))"]
+        out += _life_init(a)[1:] if lf["ipart"] else _life_init(a)
+        out += ["  (none))"]
+    elif lf["ipart"] or not a.plat_particles:          # (Eco particles alone: plat's own method)
+        out += [f"(defmethod baseplat-method-25 ((this {n}))"]
+        if group:
+            out += [f"  (let ((v0-0 (create-launch-control {group} this))) (set! (-> this part) v0-0) (the-as sparticle-launch-group v0-0)))"]
+        else:
+            out += ["  (the-as sparticle-launch-group 0))"]
+        if lf["isnd"]:
+            out += [f"(defmethod baseplat-method-26 ((this {n}))"] + _life_init(a)[-1:] + ["  (none))"]
+    if lf["isnd"]:
+        # (baseplat-method-20: each frame, plat-post / plat-idle)
+        out += [f"(defmethod baseplat-method-20 ((this {n}))",
+                f"  ((method-of-type {'plat-eco' if blue else 'plat'} baseplat-method-20) this)",
+                "  (if (nonzero? (-> this sound)) (update! (-> this sound)))",
+                "  (none))"]
     out += [f"(defmethod baseplat-method-24 ((this {n}))"]
-    out += _collide_lines(prims, b, ride=True, a=a)
+    out += _collide_lines(prims, b, ride=True, a=a, extra_kind="blue-eco-suck" if blue else "")
     out += ["  (if (-> this entity) (nav-mesh-connect this (-> this root) (the-as nav-control #f)))",
             "  0", "  (none))"]
+    if blue:
+        # its idle without the game's misty hint; still until blue eco wakes it
+        out += [f"(defstate plat-idle ({n})",
+                "  :virtual #t",
+                "  :trans",
+                "    (behavior ()",
+                "      (when (and *target* (>= (-> self notice-dist) (vector-vector-distance (-> self root trans) (-> *target* control trans)))",
+                "                 (send-event *target* 'query 'powerup (pickup-type eco-blue)))",
+                "        (send-to-all (-> self link) 'wake)",
+                "        (go-virtual plat-path-active (the-as plat #f)))",
+                "      (baseplat-method-20 self)))"]
+    elif anims:
+        # still (no path): its idle animation keeps playing (the game's platforms sleep)
+        out += [f"(defstate plat-idle ({n})",
+                "  :virtual #t",
+                "  :code",
+                "    (behavior ()",
+                "      (loop",
+                "        (ja :num! (loop!))",
+                "        (plat-trans)",
+                "        (rider-post)",
+                "        (suspend))))"]
     return out
 
 
@@ -1302,7 +1608,7 @@ def actor_gc(scene, a):
     if a.template == "collectable":
         return collectable_gc(scene, a)
     n, anims, art = _art(a)
-    idle = f"{n}-{art[0]}"
+    idle = f"{n}-{_idle_ja(a, anims)}" if anims else f"{n}-{art[0]}"
     trig = None
     if a.armature and a.trigger_anim not in ("", "NONE"):
         tn = anim_name(a.trigger_anim)
@@ -1316,20 +1622,27 @@ def actor_gc(scene, a):
     touch_trig = bool(bits & 4) and trig
     att_trig = bool(bits & 8) and trig
     breaks = bool(bits & 16)
+    boom = explodes(a)                         # 'explode: it explodes (and is gone)
+    dies = breaks or boom
     overlap = bool(bits & 7)                   # touch reactions: the actor looks for Jak itself
     ride = any(p["solid"] == "RIDE" for p in prims)    # carries Jak: riders pulled along (like plat)
     b = CA.bounds(a)
-    post = f"{n}-post" if prims else "ja-post"
-    states = [f"{n}-idle"] + ([f"{n}-play"] if trig else []) + ([f"{n}-die"] if breaks else [])
+    tick = _life_tick(a, ind="  ")
+    post = f"{n}-post" if prims or tick else "ja-post"
+    states = [f"{n}-idle"] + ([f"{n}-play"] if trig else []) + ([f"{n}-die"] if dies else [])
+    fields = (["(root collide-shape-moving :override)"] if prims else []) + _sync_fields(a)
     out = ["", f";; ---- custom actor {n} (OpenGOAL Actors tab: Basic actor) ----",
            f"(deftype {n} (process-drawable)",
-           f"  ({'(root collide-shape-moving :override)' if prims else ''})",
+           f"  ({' '.join(fields)})",
            f"  (:states {' '.join(states)}))",
-           f"(def-actor {n} :bounds (0 0 0 {_f(b)}) :art ({' '.join(art)}))"]
-    if prims:
+           _def_actor(a, n, b, art, anims)]
+    out += _exploder_lines(a, n)
+    if prims or tick:
         # rider-post / pusher-post: the moved collision carries its riders and pushes Jak away
         out += [f"(defbehavior {n}-post {n} ()",
                 "  (ja-post)"]
+        out += tick
+    if prims:
         if ride:
             # this frame's bones now (else they only update after the post): the riders follow them
             out += ["  (do-joint-math! self)"]
@@ -1343,8 +1656,9 @@ def actor_gc(scene, a):
                     "    (set! (-> o options) (the uint 1))",
                     "    (set! (-> o tlist) *touching-list*)",
                     "    (find-overlapping-shapes (-> self root) o))"]
+    if prims or tick:
         out += ["  (none))"]
-    event = bool(trig or touch_hurt or touch_trig or att_trig or breaks)
+    event = bool(trig or touch_hurt or touch_trig or att_trig or breaks or boom)
     if event:
         play = f"(if (not (= (-> self state) {n}-play)) (go {n}-play))"
         me = "(the-as collide-shape-moving (-> self root))"
@@ -1352,6 +1666,8 @@ def actor_gc(scene, a):
                 "  (case message"]
         if trig:
             out += [f"    (('trigger) (go {n}-play))"]
+        if boom:
+            out += [f"    (('explode) ({n}-explode) (go {n}-die))"]
         if touch_hurt or touch_trig:
             out += ["    (('touch)",
                     "     (let ((e (the-as touching-shapes-entry (-> block param 0))))",
@@ -1380,9 +1696,8 @@ def actor_gc(scene, a):
     def push(ja):                       # blend into this animation (Animations: Blend)
         b_ = blend.get(ja[len(n) + 1:-3], 0.0) if ja else 0.0
         return [f"      (ja-channel-push! 1 (seconds {_f(b_)}))"] if b_ > 0 else []
-    for st, code in ((f"{n}-idle", push(idle) + ["      (loop",
-                                     f"        (ja-no-eval :group! {idle} :num! (seek!) :frame-num 0.0)",
-                                     "        (until (ja-done? 0) (suspend) (ja :num! (seek!)))))"]),
+    sync = a.use_sync and a.template in CA.SYNCED
+    for st, code in ((f"{n}-idle", ([] if sync else push(idle)) + _idle_loop(a, idle)),
                      (f"{n}-play", push(trig) + [f"      (ja-no-eval :group! {trig} :num! (seek!) :frame-num 0.0)",
                                      "      (until (ja-done? 0) (suspend) (ja :num! (seek!)))",
                                      f"      (go {n}-idle))"]) if trig else (None, None)):
@@ -1394,13 +1709,17 @@ def actor_gc(scene, a):
         if ride:
             out += ["  :trans rider-trans"]
         out += ["  :code", "    (behavior ()"] + code + [f"  :post {post})"]
-    if breaks:
+    if dies:
         out += [f"(defstate {n}-die ({n})",
                 "  :code",
-                "    (behavior ()",
-                "      (clear-collide-with-as (-> self root))",
-                "      (process-entity-status! self (entity-perm-status dead) #t)",
-                "      (deactivate self)))"]
+                "    (behavior ()"]
+        if prims:
+            out += ["      (clear-collide-with-as (-> self root))"]
+        out += ["      (process-entity-status! self (entity-perm-status dead) #t)"]
+        out += _die_lines(a, n, anims)
+        out += ["      (while (-> self child) (suspend))",    # (the exploded pieces)
+                "      (deactivate self))",
+                "  :post ja-post)"]
     out += [f"(defmethod init-from-entity! ((this {n}) (arg0 entity-actor))"]
     if not prims:
         out += ["  (set! (-> this root) (new 'process 'trsqv))"]
@@ -1410,6 +1729,7 @@ def actor_gc(scene, a):
         out += _collide_lines(prims, b, ride, a=a)
     out += ["  (process-drawable-from-entity! this arg0)",
             f"  (initialize-skeleton this *{n}-sg* '())"]
+    out += _life_init(a) + _sync_init(a)
     if prims:
         # nav enemies on its nav mesh (its own, or its nav-mesh-actor link) walk around its nav sphere
         out += ["  (transform-post)",
@@ -1444,8 +1764,18 @@ def write_always(scene, a):
         lines = [";;-*-Lisp-*-", "(in-package goal)",
                  f";; {fname}.gc -- custom actor {n} (OpenGOAL Actors tab), always loaded"] + actor_code(scene, a)
         write_if_changed(f, "\n".join(lines) + "\n")
-        dep = ALWAYS_DEPS.get(a.template, "process-drawable")
-        patch(_game_gp(), [f'(goal-src "{LT_DIR}/{fname}.gc" "{dep}") {_TAG}'], '(group-list "all-code"', f"{fname} goal-src")
+        deps = [ALWAYS_DEPS.get(a.template, "process-drawable")]
+        if a.template == "platform" and a.plat_blue:
+            deps = ["plat-eco"]
+        if explodes(a):
+            deps.append("joint-exploder")
+        if crate_content(a, scene):
+            deps.append(f"lt-ca-{crate_content(a, scene)}")      # (its collectable, always loaded too)
+        line = f'(goal-src "{LT_DIR}/{fname}.gc" {" ".join(chr(34) + d + chr(34) for d in deps)}) {_TAG}'
+        # (its line again when the dependencies changed)
+        rewrite(_game_gp(), lambda t: "".join(l for l in t.splitlines(True)
+                                              if not (f'"{LT_DIR}/{fname}.gc"' in l and l.strip() != line)))
+        patch(_game_gp(), [line], '(group-list "all-code"', f"{fname} goal-src")
         patch(_goal_src().joinpath(*_DGO_GAME), [f'  "{fname}.o" {_TAG.replace(";", ";;", 1)}'], " ))", f"{fname} object")
     elif f.exists():
         f.unlink()
@@ -1458,8 +1788,10 @@ def level_code(scene, objs):
     """GOAL of the Basic actors / Platforms the level places (for its -obs.gc)."""
     from .. import custom_actors as CA
     out = []
-    for n in level_models(scene, objs):
-        a = CA.actor_by_name(scene, n)
+    acts = [CA.actor_by_name(scene, n) for n in level_models(scene, objs)]
+    # collectables first (a crate's custom contents is spawned by the crate's code)
+    acts.sort(key=lambda a: a is None or a.template != "collectable")
+    for a in acts:
         if a is not None and a.template in CA.CODED and a.code_place != "ALWAYS":
             out += actor_code(scene, a)
     return out                       # (Camera animations: pov.skel_lines defines their skeleton group)
@@ -1477,6 +1809,11 @@ def level_models(scene, objs):
         et = actor_etype(o)
         if et in names and et not in out:
             out.append(et)
+    for n in list(out):                             # crates' custom contents (released when broken)
+        a = CA.actor_by_name(scene, n)
+        c = crate_content(a, scene) if a is not None else ""
+        if c and c not in out:
+            out.append(c)
     from .. import pov
     for g in pov.level_groups(objs):                 # Camera animations the level's actors play
         if g in names and g not in out:

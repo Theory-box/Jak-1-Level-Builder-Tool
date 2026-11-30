@@ -267,6 +267,12 @@ def _parent_chain(etype: str) -> list[dict]:
             from .custom_actors import template_parent
             current = template_parent(etype) or current
     templated = not actor and current not in (None, "custom-actor")
+    if not actor and current:
+        from .custom_actors import template_extra_parents
+        for x in template_extra_parents(etype):   # options' settings (Sync), nearest
+            p = find_parent(x)
+            if p is not None:
+                chain.append(p)
     seen: set[str] = set()
     while current and current not in seen:
         seen.add(current)

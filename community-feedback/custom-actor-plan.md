@@ -140,6 +140,27 @@ game's own screenshot (`pc-screen-shot`, saved in `%APPDATA%/OpenGOAL/jak1/scree
 - Also: custom actors (not cameras) are listed in Spawn Objects > Custom Types; Add asks for the name and template;
   renaming renames the collections; the list's icons follow the template (spawn category icons).
 
+## Round 3: general changes (Kuitar's list, in game on v0.3.5, Blender 5.3)
+
+- **Idle & Death panel** (Basic, Platform, Button, Crate, Door, Collectable): idle animation pick (def-actor
+  `:idle`), idle particles / sound, dying animation / particles / sound (Basic when broken, Crate when broken,
+  Collectable when collected: its collect particles / sound), **Sync** (Basic, Crate, Collectable): placed ones
+  get a Sync setting = [speed, phase] of the idle animation (database parent `custom-actor-sync`). Door: an
+  Open animation pick; Button: its press pick. Checked: speed 2 / phase 0.5 give half the period.
+- **Exploder Joints** panel: bones with `_explode` in their name are listed for the game's joint-exploder (the
+  actor's own skeleton group, parent-joint 0, pieces fly from its position); `<name>-explode` for own code;
+  Explode on death (Basic, Crate, Collectable); a Basic actor explodes on `'explode`. Checked in game.
+- **Platform: Activated by blue eco**: a child of plat-eco (lit and unlit = the same model, blue-eco-suck
+  collision, the misty hint dropped; placed: the Eco Platform settings). Checked: idle until Jak brings blue eco.
+- **Nav enemy kinds**: Walking (babak), Floating (puffer-like height: bobs, follows Jak's height within a
+  range; set each frame), Swimming (junglefish-like: water height minus a depth; placed: Water height). Checked:
+  the floater follows Jak's height.
+- **Crate: Custom contents**: a Collectable custom actor released when it breaks (custom crates only: the game's
+  crate drops only its pickups); the collectable gets `<name>-init-by-other` (no entity, gone once collected).
+  Checked: punched, the orbs collectable comes out and gives its orbs.
+- **Door**: its nav sphere is off while open (navf0), back when closed (with No collision the game already
+  dropped it). Checked: the flag follows.
+
 ## Proposal
 
 ### Its own sidebar tab
