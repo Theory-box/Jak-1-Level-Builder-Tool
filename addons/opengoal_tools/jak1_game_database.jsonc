@@ -4981,6 +4981,27 @@
       "description": "OpenGOAL Actors tab custom actors with Sync on (Idle & Death panel): the sync lump is [speed, phase] of their idle animation."
     },
     {
+      "etype": "custom-actor-water",
+      "parent": "process",
+      "panels": [
+        {
+          "panel": "actor-link",
+          "slots": [
+            {
+              "lump_key": "water-actor",
+              "slot": 0,
+              "label": "Water to float on (a Water Anim; empty = ocean height)",
+              "accepts": [
+                "water-anim"
+              ],
+              "required": false
+            }
+          ]
+        }
+      ],
+      "description": "OpenGOAL Actors tab Rigid body custom actors floating on the ocean / a water actor: their water-actor link."
+    },
+    {
       "etype": "process-drawable",
       "parent": "process",
       "panels": [

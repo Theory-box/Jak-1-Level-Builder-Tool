@@ -1591,6 +1591,135 @@ def platform_gc(scene, a):
     return out
 
 
+def rigid_gc(scene, a):
+    """The Rigid body template: a child of the game's rigid-body-platform (buoyancy at control points, Jak's
+    weight / bonks / flops push it) floating at its placed height (+ a wave) or on the ocean / its water
+    actor, its constants from the template, collision like a Basic actor's (riders; hurts / deadly touch,
+    breaks when attacked)."""
+    from .. import custom_actors as CA
+    n, anims, art = _art(a)
+    prims = [dict(p, solid="RIDE" if p["solid"] == "SOLID" else p["solid"]) for p in coll_prims(a)]
+    b = CA.bounds(a)
+    bits = 0
+    for p in prims:
+        bits |= _bits(p)
+    hurt = bits & 3
+    breaks = bool(bits & 16)
+    boom = explodes(a)
+    dies = breaks or boom
+    placed = a.rb_float == "PLACED"
+    snd = f'"{a.rb_sound.strip()}"' if sound_ok(a.rb_sound) else "#f"
+    ix, iy, iz = a.rb_inertia
+    cx, cy, cz = a.rb_cm
+    out = ["", f";; ---- custom actor {n} (OpenGOAL Actors tab: Rigid body) ----",
+           f"(deftype {n} (rigid-body-platform)",
+           "  ((anchor-point vector :inline)",
+           "   (float-height float))",
+           f"  (:states {n}-die))" if dies else "  )",
+           _def_actor(a, n, b, art, anims)] + _exploder_lines(a, n) + [
+           f"(define *{n}-constants*",
+           "  (new 'static 'rigid-body-platform-constants",
+           f"       :drag-factor {_f(a.rb_drag)} :buoyancy-factor {_f(a.rb_buoyancy)} :max-buoyancy-depth (meters {_f(a.rb_max_depth)})",
+           f"       :gravity-factor {_f(a.rb_gravity_factor)} :gravity (meters {_f(a.rb_gravity)}) :player-weight (meters {_f(a.rb_weight)})",
+           f"       :player-bonk-factor {_f(a.rb_bonk)} :player-dive-factor {_f(a.rb_dive)}",
+           f"       :player-force-distance (meters {_f(a.rb_force_dist)}) :player-force-clamp (meters {_f(a.rb_force_clamp)})",
+           f"       :player-force-timeout (seconds {_f(a.rb_force_timeout)}) :explosion-force (meters {_f(a.rb_explosion)})",
+           f"       :linear-damping {_f(a.rb_lin_damp)} :angular-damping {_f(a.rb_ang_damp)}",
+           f"       :control-point-count {int(a.rb_points)} :mass {_f(a.rb_mass)}",
+           f"       :inertial-tensor-x (meters {_f(ix)}) :inertial-tensor-y (meters {_f(iy)}) :inertial-tensor-z (meters {_f(iz)})",
+           f"       :cm-joint-x (meters {_f(cx)}) :cm-joint-y (meters {_f(cy)}) :cm-joint-z (meters {_f(cz)})",
+           f"       :idle-distance (meters {_f(a.rb_idle_dist)}) :platform #t :sound-name {snd}))"]
+    if placed:
+        # the surface: its placed height (+ the offset, + a wave like the tar platforms)
+        wave = (f" (* (meters {_f(a.rb_wave)}) (cos (* 109.22667 (+ (* 60.0 arg1) (* 0.03 (-> arg0 x)) (* 0.03 (-> arg0 z))))))"
+                if a.rb_wave > 0 else "")
+        out += [f"(defmethod rigid-body-platform-method-22 ((this {n}) (arg0 vector) (arg1 float))",
+                f"  (+ (-> this float-height) (-> this float-height-offset){wave}))"]
+    if a.rb_anchor:
+        out += [f"(defmethod rigid-body-platform-method-23 ((this {n}) (arg0 float))",
+                "  (call-parent-method this arg0)",
+                "  (rigid-body-platform-method-27 this (-> this anchor-point))",
+                "  0",
+                "  (none))"]
+    out += [f"(defmethod rigid-body-platform-method-30 ((this {n}))"]
+    out += _collide_lines(prims, b, ride=True, a=a)
+    out += ["  0", "  (none))",
+            f"(defmethod rigid-body-platform-method-31 ((this {n}))",
+            f"  (initialize-skeleton this *{n}-sg* '())",
+            f"  (rigid-body-platform-method-29 this *{n}-constants*)",
+            "  (set! (-> this float-height) (-> this entity extra trans y))",
+            f"  (set! (-> this float-height-offset) (meters {_f(a.rb_offset)}))",
+            "  (let ((n (-> this info control-point-count)))",
+            "    (dotimes (i n)",
+            "      (let ((cp (-> this control-point-array data i))",
+            "            (ang (* 65536.0 (/ (the float i) (the float n)))))",
+            f"        (set-vector! (-> cp local-pos) (* (meters {_f(a.rb_radius)}) (sin ang)) (meters {_f(a.rb_point_y)})"
+            f" (* (meters {_f(a.rb_radius)}) (cos ang)) 1.0))))",
+            "  (set! (-> this anchor-point quad) (-> this root-overlay trans quad))",
+            "  (nav-mesh-connect this (-> this root-overlay) (the-as nav-control #f))"]
+    out += _life_init(a)
+    out += ["  0", "  (none))"]
+    # events: the game's (bonk, flop, riding ...), then its collision reactions
+    me = "(the-as collide-shape-moving (-> self root))"
+    out += [f"(defbehavior {n}-event {n} ((proc process) (argc int) (message symbol) (block event-message-block))",
+            "  (rigid-body-platform-event-handler proc argc message block)",
+            "  (case message"]
+    if boom:
+        out += [f"    (('explode) ({n}-explode) (go {n}-die))"]
+    if hurt:
+        out += ["    (('touch)",
+                "     (let ((e (the-as touching-shapes-entry (-> block param 0))))",
+                "       (when (and e (= proc *target*))",
+                "         (cond",
+                f"           ((prims-touching? e {me} (the uint 2))",
+                "            (send-event proc 'attack-invinc e (static-attack-info ((mode 'death)))))",
+                f"           ((prims-touching? e {me} (the uint 1))",
+                "            (send-event proc 'attack e (new 'static 'attack-info)))))))"]
+    if breaks:
+        out += ["    (('attack)",
+                "     (let ((e (the-as touching-shapes-entry (-> block param 0))))",
+                f"       (if (and e (prims-touching? e {me} (the uint 16))) (go {n}-die))))"]
+    out[-1] += "))"
+    # its post: the game's (simulation, riders), its particles / sound, touch overlaps
+    out += [f"(defbehavior {n}-post {n} ()",
+            "  (rigid-body-platform-post)"]
+    out += _life_tick(a, ind="  ")
+    if hurt:
+        out += ["  (let ((o (new 'stack-no-clear 'overlaps-others-params)))",
+                "    (set! (-> o options) (the uint 1))",
+                "    (set! (-> o tlist) *touching-list*)",
+                "    (find-overlapping-shapes (-> self root-overlay) o))"]
+    out += ["  (none))"]
+    loop = ["    (behavior ()", "      (loop", "        (ja :num! (loop!))", "        (suspend)))"] if anims else []
+    out += [f"(defstate rigid-body-platform-idle ({n})",
+            "  :virtual #t",
+            f"  :event {n}-event"]
+    if loop:
+        out += ["  :code"] + loop
+    tick = _life_tick(a, ind="      ")
+    if tick:
+        out += ["  :post", "    (behavior ()", "      (ja-post)"] + tick
+        out[-1] += ")"
+    out[-1] += ")"
+    out += [f"(defstate rigid-body-platform-float ({n})",
+            "  :virtual #t",
+            f"  :event {n}-event"]
+    if loop:
+        out += ["  :code"] + loop
+    out += [f"  :post {n}-post)"]
+    if dies:
+        out += [f"(defstate {n}-die ({n})",
+                "  :code",
+                "    (behavior ()",
+                "      (clear-collide-with-as (-> self root-overlay))",
+                "      (process-entity-status! self (entity-perm-status dead) #t)"]
+        out += _die_lines(a, n, anims)
+        out += ["      (while (-> self child) (suspend))",
+                "      (deactivate self))",
+                "  :post ja-post)"]
+    return out
+
+
 def actor_gc(scene, a):
     """The custom actor's GOAL for a level's -obs.gc: Basic actor (deftype <name>, def-actor, states,
     init) or Platform (platform_gc)."""
@@ -1607,6 +1736,8 @@ def actor_gc(scene, a):
         return door_gc(scene, a)
     if a.template == "collectable":
         return collectable_gc(scene, a)
+    if a.template == "rigid":
+        return rigid_gc(scene, a)
     n, anims, art = _art(a)
     idle = f"{n}-{_idle_ja(a, anims)}" if anims else f"{n}-{art[0]}"
     trig = None
@@ -1739,7 +1870,7 @@ def actor_gc(scene, a):
 
 
 ALWAYS_DEPS = {"collectable": "collectables", "basic": "process-drawable", "platform": "plat", "nav_enemy": "nav-enemy", "button": "basebutton",
-               "crate": "crates", "door": "baseplat"}
+               "crate": "crates", "door": "baseplat", "rigid": "rigid-body"}
 
 
 def actor_code(scene, a):

@@ -17,7 +17,8 @@ from __future__ import annotations
 import re
 
 import bpy
-from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProperty, IntProperty,
+from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProperty, FloatVectorProperty,
+                       IntProperty,
                        PointerProperty, StringProperty)
 
 ROOT_COL = "Custom Actors"
@@ -42,12 +43,17 @@ TEMPLATES = [("art_group", "Art group", "Only the art group (model, skeleton, an
              ("collectable", "Collectable", "A collectable item: collected on touch or attack (or pulled by "
                                             "blue eco), gives a game pickup / triggers an actor / counts itself, "
                                             "respawns as you choose"),
+             ("rigid", "Rigid body", "A physics platform (a child of the game's rigid-body-platform, like the "
+                                    "pontoons): floats on water or in mid-air, tilts and sinks under Jak, pushed "
+                                    "by flops / bonks; collision like a Basic actor's (stand on it, hurts, breaks)"),
              ("camera", "Camera animation", "A camera art group: a bone named 'camera' (its animations are the "
                                             "shots). Played by a Camera animation actor or an actor's camera choice")]
-TEMPLATE_PARENT = {"platform": "plat", "nav_enemy": "nav-enemy", "button": "basebutton", "crate": "crate", "door": "eco-door"}   # the game type placed actors are a child of
+TEMPLATE_PARENT = {"platform": "plat", "nav_enemy": "nav-enemy", "button": "basebutton", "crate": "crate", "door": "eco-door",
+                   "rigid": "rigid-body-platform"}   # the game type placed actors are a child of
 # the list's / spawn list's icon per template: the Spawn Objects category icons (spawn_items.CATEGORY_ICONS)
 TEMPLATE_ICONS = {"art_group": "BRUSH_DATA", "basic": "PACKAGE", "platform": "MESH_PLANE",
-                  "nav_enemy": "MOD_ARMATURE", "camera": "CAMERA_DATA", "button": "EVENT_RETURN", "crate": "OUTLINER_OB_LIGHT", "door": "EVENT_RETURN", "collectable": "OUTLINER_OB_LIGHT"}
+                  "nav_enemy": "MOD_ARMATURE", "camera": "CAMERA_DATA", "button": "EVENT_RETURN", "crate": "OUTLINER_OB_LIGHT", "door": "EVENT_RETURN", "collectable": "OUTLINER_OB_LIGHT",
+                  "rigid": "PHYSICS"}
 # nav enemy animation roles: (role, nav-enemy-info field, needed: True / "jump" (Can jump) / False, fallback role)
 NAV_ROLES = [("idle", "idle-anim", True, None), ("walk", "walk-anim", True, "idle"),
              ("notice", "notice-anim", True, "idle"), ("run", "run-anim", True, "walk"),
@@ -60,11 +66,11 @@ NAV_KINDS = [("WALK", "Walking", "Walks its nav mesh (like babak)"),
              ("SWIM", "Swimming", "Swims at a depth below the water surface over its nav mesh (like the "
                                   "jungle fish); placed: its Water height")]
 # templates getting the Idle & Death panel, and which parts of it
-LIFE = ("basic", "platform", "button", "crate", "door", "collectable")
-IDLE_ANIM = ("basic", "platform", "crate", "collectable")     # (door: its open animation; button: its press)
-DYING = ("basic", "crate", "collectable")                     # (basic: when a collision breaks it)
+LIFE = ("basic", "platform", "button", "crate", "door", "collectable", "rigid")
+IDLE_ANIM = ("basic", "platform", "crate", "collectable", "rigid")     # (door: its open animation; button: its press)
+DYING = ("basic", "crate", "collectable", "rigid")                     # (basic: when a collision breaks it)
 SYNCED = ("basic", "crate", "collectable")
-EXPLODING = ("basic", "crate", "collectable")                 # Explode on death
+EXPLODING = ("basic", "crate", "collectable", "rigid")                 # Explode on death
 CAM_BONE = "camera"
 FOV_K = 14.941477 / 20.3          # the game's FOV from the camera joint's x scale: 2 atan(FOV_K / sx)
 ORIGINS = [("MODEL", "Model's position", "The model mesh's origin (the first mesh of the Model collection)"),
@@ -200,7 +206,10 @@ def template_parent(etype):
 def template_extra_parents(etype):
     """Database parents a placed custom actor also gets by its options (its Sync setting)."""
     a = _custom(etype)
-    return ["custom-actor-sync"] if a is not None and a.use_sync and a.template in SYNCED else []
+    out = ["custom-actor-sync"] if a is not None and a.use_sync and a.template in SYNCED else []
+    if a is not None and a.template == "rigid" and a.rb_float == "OCEAN":
+        out.append("custom-actor-water")          # (its water-actor link)
+    return out
 
 
 EXPLODE_RE = re.compile(r"_explode", re.I)
@@ -467,6 +476,47 @@ class OGCustomActor(bpy.types.PropertyGroup):
     swim_depth: FloatProperty(name="Depth (m)", default=1.0, min=0.0,
                               description="How far below the water surface (placed: Water height) it swims")
     # Crate: a custom collectable as its contents
+    # Rigid body (rigid-body-platform: where it floats, its control points, its constants)
+    rb_float: EnumProperty(name="Floats", items=RB_FLOATS, default="PLACED", update=_db_changed)
+    rb_offset: FloatProperty(name="Surface offset (m)", default=1.5,
+                             description="Raises the surface it floats on (the default buoyancy holds its control "
+                                         "points 1.5 m under the surface: 1.5 rests it at its placed height)")
+    rb_wave: FloatProperty(name="Wave (m)", default=0.0, min=0.0,
+                           description="Its placed-height surface waves up and down this much (the tar platforms)")
+    rb_anchor: BoolProperty(name="Stays in place", default=True,
+                            description="A spring pulls it back to its placed position (it only tilts / bobs); off: "
+                                        "it drifts when pushed")
+    rb_points: IntProperty(name="Control points", default=4, min=1, max=16,
+                           description="Points around it where the surface holds it up (in a ring)")
+    rb_radius: FloatProperty(name="Ring radius (m)", default=3.0, min=0.0)
+    rb_point_y: FloatProperty(name="Ring height (m)", default=0.0,
+                              description="The control points' height from its origin")
+    show_rb_constants: BoolProperty(name="Constants", default=False)
+    rb_drag: FloatProperty(name="Drag", default=2.0, min=0.0, description="Slows its movement in the water")
+    rb_buoyancy: FloatProperty(name="Buoyancy", default=2.0, min=0.0,
+                               description="Upward push (it rests with its points max depth / buoyancy under the "
+                                           "surface)")
+    rb_max_depth: FloatProperty(name="Max buoyancy depth (m)", default=3.0, min=0.01)
+    rb_gravity_factor: FloatProperty(name="Gravity factor", default=1.0, min=0.0)
+    rb_gravity: FloatProperty(name="Gravity (m)", default=80.0, min=0.0)
+    rb_weight: FloatProperty(name="Jak's weight (m)", default=35.0, min=0.0,
+                             description="How hard Jak standing / hanging on it pushes it down")
+    rb_bonk: FloatProperty(name="Bonk factor", default=1.0, min=0.0)
+    rb_dive: FloatProperty(name="Flop factor", default=1.0, min=0.0)
+    rb_force_dist: FloatProperty(name="Force distance (m)", default=1000.0, min=0.0)
+    rb_force_clamp: FloatProperty(name="Force clamp (m)", default=1000000.0, min=0.0)
+    rb_force_timeout: FloatProperty(name="Force timeout (s)", default=0.1, min=0.0)
+    rb_explosion: FloatProperty(name="Explosion force (m)", default=1000.0, min=0.0)
+    rb_lin_damp: FloatProperty(name="Linear damping", default=1.0, min=0.0, max=1.0)
+    rb_ang_damp: FloatProperty(name="Angular damping", default=1.0, min=0.0, max=1.0)
+    rb_mass: FloatProperty(name="Mass", default=2.0, min=0.01)
+    rb_inertia: FloatVectorProperty(name="Inertia (m)", size=3, default=(3.0, 2.0, 3.0), min=0.01,
+                                    description="The inertial tensor's x / y / z (game axes)")
+    rb_cm: FloatVectorProperty(name="Centre of mass (m)", size=3, default=(0.0, 0.0, 0.0),
+                               description="Offset from its origin (game axes: x, y up, z)")
+    rb_idle_dist: FloatProperty(name="Wake distance (m)", default=50.0, min=1.0,
+                                description="It simulates while Jak is this close")
+    rb_sound: StringProperty(name="Push sound", default="", description="Played when Jak pushes it (empty: none)")
     crate_custom: StringProperty(name="Custom contents", default="",
                                  description="A Collectable custom actor it releases when broken (instead of its "
                                              "Crate settings' contents; empty: those)")
@@ -534,7 +584,11 @@ def used_meshes(a):
     return collision_objects(a) if a.template in COLLIDING and a.coll_meshes else []
 
 
-COLLIDING = ("basic", "platform", "nav_enemy", "button", "crate", "door", "collectable")
+COLLIDING = ("basic", "platform", "nav_enemy", "button", "crate", "door", "collectable", "rigid")
+RB_FLOATS = [("PLACED", "Its placed height", "Floats at the height it is placed at: on water placed at the surface, "
+                                             "or in mid-air (an optional wave)"),
+             ("OCEAN", "Ocean / water actor", "Floats on the level's ocean (Oceans tool; Y = 0 without one) or on a "
+                                              "linked Water Anim (placed: water-actor link)")]
 RESPAWNS = [("RELOAD", "Entity reload", "Back when Jak respawns / the level reloads"),
             ("SAVED", "Saved", "Never again on this save file (like orbs, flies, cells)"),
             ("ECO", "Eco runs out", "Back once Jak's eco of the kind it gives runs out (like eco blobs)"),
@@ -1019,6 +1073,11 @@ def _checks(scene, a):
             out.append(("a crate needs collision (Collision panel): what Jak hits and stands on", True))
         if any(o.og_ca_touch != "NONE" or o.og_ca_attack != "NONE" for o in used_meshes(a) + used_spheres(a)):
             out.append(("touch / attack reactions only work on a Basic actor (a crate breaks by its type)", False))
+    if a.template == "rigid":
+        if not (used_meshes(a) or used_spheres(a)):
+            out.append(("a rigid body needs collision (Collision panel): what Jak stands on", True))
+        if any(o.og_ca_touch == "TRIGGER" or o.og_ca_attack == "TRIGGER" for o in used_meshes(a) + used_spheres(a)):
+            out.append(("a rigid body has no 'trigger animation: 'Plays trigger anim' does nothing", False))
     if a.template == "platform" and not (used_meshes(a) or used_spheres(a)):
         out.append(("a platform needs collision (Collision panel: meshes or spheres)", True))
     if a.template == "platform" and any(o.og_ca_touch != "NONE" or o.og_ca_attack != "NONE"
@@ -1983,7 +2042,7 @@ def _prim_box(l, a, o, sphere):
         return
     if a.template not in ("button", "crate", "door"):
         c.prop(o, "og_ca_solid", text="Acts as")
-    if a.template == "basic":
+    if a.template in ("basic", "rigid"):
         c.prop(o, "og_ca_touch", text="Touched")
         c.prop(o, "og_ca_attack", text="Attacked")
 
@@ -2380,6 +2439,52 @@ class OG_PT_CaPlatform(_Tab, bpy.types.Panel):
         _code_box(l, a)
 
 
+class OG_PT_CaRigid(_Tab, bpy.types.Panel):
+    bl_label = "Rigid Body"
+    bl_idname = "OG_PT_ca_rigid"
+    bl_order = 2
+
+    @classmethod
+    def poll(cls, ctx):
+        a = active(ctx.scene)
+        return a is not None and a.template == "rigid"
+
+    def draw(self, ctx):
+        a = active(ctx.scene)
+        l = self.layout
+        l.prop(a, "rb_float")
+        c = l.column(align=True)
+        c.prop(a, "rb_offset")
+        if a.rb_float == "PLACED":
+            c.prop(a, "rb_wave")
+        l.prop(a, "rb_anchor")
+        c = l.column(align=True)
+        c.prop(a, "rb_points"); c.prop(a, "rb_radius"); c.prop(a, "rb_point_y")
+        sound_row(l, a, "rb_sound", "Push sound")
+        box = l.box()
+        box.prop(a, "show_rb_constants", icon="TRIA_DOWN" if a.show_rb_constants else "TRIA_RIGHT", emboss=False)
+        if a.show_rb_constants:
+            for grp in (("rb_drag", "rb_buoyancy", "rb_max_depth"), ("rb_gravity_factor", "rb_gravity"),
+                        ("rb_weight", "rb_bonk", "rb_dive"), ("rb_force_dist", "rb_force_clamp", "rb_force_timeout",
+                                                             "rb_explosion"),
+                        ("rb_lin_damp", "rb_ang_damp"), ("rb_mass", "rb_inertia", "rb_cm"), ("rb_idle_dist",)):
+                c = box.column(align=True)
+                for p_ in grp:
+                    c.prop(a, p_)
+            g = box.column(); g.enabled = False; g.scale_y = 0.7
+            g.label(text="The game's rigid-body-platform-constants (pontoons: drag 4, buoyancy 3,", icon="INFO")
+            g.label(text="max depth 3 m, gravity 80 m, Jak's weight 35 m, damping 0.98)", icon="BLANK1")
+        g = l.column(); g.enabled = False; g.scale_y = 0.7
+        g.label(text="Jak riding / hanging / flopping on it pushes it down and tilts it", icon="INFO")
+        g.label(text="Collision: stand on it, or Touched / Attacked reactions (hurts, breaks)", icon="BLANK1")
+        if a.rb_float == "OCEAN":
+            g.label(text="Placed: link a Water Anim (water-actor) or it floats at the ocean height", icon="BLANK1")
+        else:
+            g.label(text="It floats where it is placed (water surface or mid-air)", icon="BLANK1")
+        g.label(text="It doesn't rest on the ground (the game's rigid bodies don't collide)", icon="BLANK1")
+        _code_box(l, a)
+
+
 class OG_PT_CaCamera(_Tab, bpy.types.Panel):
     bl_label = "Camera Animation"
     bl_idname = "OG_PT_ca_camera"
@@ -2474,7 +2579,7 @@ CLASSES = (OGCustomActorAnim, OGCustomActor, OGCustomActorSettings, OG_OT_CaAdd,
            OG_OT_CaMoveAnim, OG_OT_CaPickSound, OG_OT_CaPickPart, OG_OT_CaCopyEnemySounds, OG_OT_CaTrackAdd, OG_OT_CaTrackRemove, OG_OT_CaTrackDuplicate, OG_OT_CaTrackEdit,
            OG_OT_CaTrackPlay, OG_OT_CaTrackStart, OG_OT_CaCodeEdit, OG_OT_CaCodeReset, OG_OT_CaSphereAdd, OG_OT_CaSphereRemove, OG_OT_CaSelect, OG_OT_CaExport,
            OG_OT_CaPlace, OG_OT_CaCameraRig, OG_OT_CaCameraView, OG_OT_CaCameraFov, OG_UL_CustomActors, OG_UL_CaAnims,
-           OG_PT_CaList, OG_PT_CaSettings, OG_PT_CaBasic, OG_PT_CaPlatform, OG_PT_CaNavEnemy, OG_PT_CaButton, OG_PT_CaCrate, OG_PT_CaDoor, OG_PT_CaCollectable, OG_PT_CaLife, OG_PT_CaExploder, OG_PT_CaCollision, OG_PT_CaCamera, OG_PT_CaAnims,
+           OG_PT_CaList, OG_PT_CaSettings, OG_PT_CaBasic, OG_PT_CaPlatform, OG_PT_CaNavEnemy, OG_PT_CaButton, OG_PT_CaCrate, OG_PT_CaDoor, OG_PT_CaCollectable, OG_PT_CaRigid, OG_PT_CaLife, OG_PT_CaExploder, OG_PT_CaCollision, OG_PT_CaCamera, OG_PT_CaAnims,
            OG_PT_CaBuild)
 
 

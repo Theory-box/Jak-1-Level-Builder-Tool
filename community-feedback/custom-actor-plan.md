@@ -160,6 +160,12 @@ game's own screenshot (`pc-screen-shot`, saved in `%APPDATA%/OpenGOAL/jak1/scree
   Checked: punched, the orbs collectable comes out and gives its orbs.
 - **Door**: its nav sphere is off while open (navf0), back when closed (with No collision the game already
   dropped it). Checked: the flag follows.
+- **Rigid body** template: a child of rigid-body-platform. Floats at its placed height (water or mid-air, an
+  optional wave like the tar platforms) or on the ocean / a linked Water Anim (placed: water-actor link, parent
+  `custom-actor-water`); stays in place (anchor spring) or drifts; a ring of control points; every
+  rigid-body-platform-constants field; collision like a Basic actor's (riders, hurts / deadly, breaks), the game's
+  event handler first (bonk, flop, ride). No resting on the ground (the game's rigid body has no collision).
+  Checked: a raft floating 1 m up sinks 0.3 m and tilts with Jak on it.
 
 ## Proposal
 
