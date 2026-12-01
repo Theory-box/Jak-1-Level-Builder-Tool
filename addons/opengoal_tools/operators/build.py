@@ -82,8 +82,12 @@ class _BuildWatch:
     _timer = None
 
     def modal(self, ctx, event):
+        if event.type == "ESC" and event.value == "PRESS":     # stop waiting for the compile
+            from ..build import BUILD_CANCEL
+            BUILD_CANCEL["flag"] = True
+            return {"RUNNING_MODAL"}
         if event.type == "TIMER":
-            ctx.workspace.status_text_set("OpenGOAL: " + _BUILD_STATE.get("status","Working..."))
+            ctx.workspace.status_text_set("OpenGOAL: " + _BUILD_STATE.get("status","Working...") + "  (Esc: stop waiting)")
             if _BUILD_STATE.get("done"):
                 ctx.window_manager.event_timer_remove(self._timer)
                 ctx.workspace.status_text_set(None)
@@ -367,6 +371,10 @@ class OG_OT_QuickExport(Operator):
         return {"RUNNING_MODAL"}
 
     def modal(self, ctx, event):
+        if event.type == "ESC" and event.value == "PRESS" and compile_running():   # stop waiting for the compile
+            from ..build import BUILD_CANCEL
+            BUILD_CANCEL["flag"] = True
+            return {"RUNNING_MODAL"}
         if event.type == "TIMER":
             ctx.workspace.status_text_set("OpenGOAL Quick Export: " + _QUICK_EXPORT_STATE.get("status", "Working..."))
             if _QUICK_EXPORT_STATE.get("done"):
@@ -417,6 +425,10 @@ class OG_OT_ExportBuildPlay(Operator):
         return {"RUNNING_MODAL"}
 
     def modal(self, ctx, event):
+        if event.type == "ESC" and event.value == "PRESS" and compile_running():   # stop waiting for the compile
+            from ..build import BUILD_CANCEL
+            BUILD_CANCEL["flag"] = True
+            return {"RUNNING_MODAL"}
         if event.type == "TIMER":
             ctx.workspace.status_text_set("OpenGOAL: " + _BUILD_PLAY_STATE.get("status", "Working..."))
             if _BUILD_PLAY_STATE.get("done"):

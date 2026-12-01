@@ -1151,6 +1151,8 @@ def patch_game_gp(name, code_deps=None, scene=None):
         else:
             txt += "\n" + correct_block
 
+    # (removed levels left their block's blank line: runs of them grew with every level added again)
+    txt = re.sub(r"\n{4,}", "\n\n\n", txt)
     if crlf:
         txt = txt.replace("\n", "\r\n")
     # (mi) goes by file times: an unchanged game.gp must not be rewritten

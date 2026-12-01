@@ -32,22 +32,38 @@ import tempfile as _tempfile
 _PORT_FILE = Path(_tempfile.gettempdir()) / "opengoal_blender_goalc.port"
 
 def _save_port_file(port):
+    """The port and the install (exe folder) the GOALC launched on it builds."""
     try:
-        _PORT_FILE.write_text(str(port))
+        _PORT_FILE.write_text(f"{port}\n{_exe_root()}")
     except Exception:
         pass
 
 def _load_port_file():
-    """Read port from previous launch. Only applies if goalc is still running."""
+    """Read port from previous launch. Only applies if goalc is still running, and was launched for this
+    install (a GOALC of another install would compile that install's files: a success that built nothing)."""
     global GOALC_PORT
     try:
         if _PORT_FILE.exists() and _process_running(f"goalc{_EXE}"):
-            port = int(_PORT_FILE.read_text().strip())
+            lines = _PORT_FILE.read_text().strip().splitlines()
+            port = int(lines[0])
+            root = lines[1] if len(lines) > 1 else ""
+            if root and Path(root) != Path(_exe_root()):
+                log(f"[nREPL] the running GOALC was launched for {root}, not this install: not used")
+                return
             if 1024 <= port <= 65535:
                 GOALC_PORT = port
                 log(f"[nREPL] restored port {port} from port file")
     except Exception:
         pass
+
+
+def goalc_for_this_install():
+    """False when the port file shows the running GOALC was launched for another install."""
+    try:
+        lines = _PORT_FILE.read_text().strip().splitlines()
+        return len(lines) < 2 or Path(lines[1]) == Path(_exe_root())
+    except Exception:
+        return True
 
 def _delete_port_file():
     try:
@@ -170,11 +186,21 @@ def _process_running(exe_name):
         return False
 
 def _kill_process(exe_name):
+    """Stop this install's gk / goalc (not another install's, not other programs with the name in them)."""
     try:
+        exe = str(_exe_root() / exe_name)
         if os.name == "nt":
-            subprocess.run(["taskkill", "/f", "/im", exe_name], capture_output=True)
+            name = exe_name[:-4] if exe_name.lower().endswith(".exe") else exe_name
+            ps = (f"Get-Process -Name '{name}' -ErrorAction SilentlyContinue | "
+                  f"Where-Object {{ $_.Path -eq '{exe}' -or -not $_.Path }} | Stop-Process -Force")
+            try:
+                # (its exit code is 1 when none runs: not a failure)
+                subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], capture_output=True,
+                               timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            except (OSError, subprocess.SubprocessError):  # (no PowerShell: the old way, by name)
+                subprocess.run(["taskkill", "/f", "/im", exe_name], capture_output=True)
         else:
-            subprocess.run(["pkill", "-f", exe_name], capture_output=True)
+            subprocess.run(["pkill", "-f", "^" + re.escape(exe)], capture_output=True)
         time.sleep(0.8)
     except Exception:
         pass
@@ -309,8 +335,15 @@ def goalc_run(cmd, timeout=GOALC_COMPILE_TIMEOUT):
             return txt
         except OSError:
             return ""
+    last_growth = time.time()
+    BUILD_CANCEL["flag"] = False
     while time.time() - t0 < timeout:
         time.sleep(0.25)
+        if BUILD_CANCEL["flag"]:                 # Esc in Blender (the build watcher)
+            return "cancelled"
+        if lg is None and n % 40 == 39:          # (GOALC's log made after the command)
+            lg = _newest_compiler_log()
+            pos = 0
         if stamp() > before:
             read_log()
             LAST_COMPILE["summary"] = _compile_summary("".join(seen), time.time() - t0)
@@ -318,14 +351,20 @@ def goalc_run(cmd, timeout=GOALC_COMPILE_TIMEOUT):
         n += 1
         if n % 4:
             continue
-        if any(e in read_log() for e in _COMPILE_ERRORS):   # an error stops cmd: no marker
+        new = read_log()
+        if new:
+            last_growth = time.time()
+        if any(e in new for e in _COMPILE_ERRORS):   # an error stops cmd: no marker
             return "failed"
+        if lg is not None and time.time() - last_growth > 600:   # 10 minutes with no output: stuck
+            return None
         if n % 40 == 0 and not _process_running(f"goalc{_EXE}"):   # GOALC closed
             return None
     return None
 
 
 LAST_COMPILE = {"summary": ""}
+BUILD_CANCEL = {"flag": False}           # set by Esc while a build's compile waits
 # Launch Game clicked during a compile: launch once it's done (operators/build.py)
 LAUNCH = {"pending": False}
 _STEP_RE = re.compile(r"\[\s*\d+%\]\s*\[([a-z-]+)\s*\]\s*([\d.]+)\s+(\S+)")
@@ -699,6 +738,10 @@ def _compile(state, scope):
     """(mi) in the running GOALC (launched if needed) and wait for it to end.
     GOALC is kept running: a freshly started one recompiles all the game code
     (it has to load every type), a running one only what changed."""
+    if goalc_ok() and not goalc_for_this_install():
+        state["error"] = ("The running GOALC was launched for another OpenGOAL install: close it (or Launch "
+                          "GOALC again) so the build compiles this one")
+        return False
     if not goalc_ok():
         state["status"] = "Launching GOALC (waiting for nREPL)..."
         write_startup_gc([])
@@ -713,7 +756,9 @@ def _compile(state, scope):
     r = goalc_run("(mi)")
     if r != "done":
         state["error"] = ("Compile failed — see the GOALC console" if r == "failed" else
-                          "Compile didn't finish (GOALC closed or timed out) — check the GOALC console")
+                          "Compile wait cancelled (GOALC keeps compiling: see its console)" if r == "cancelled" else
+                          "Compile didn't finish (GOALC closed, timed out or no output for 10 minutes) — check the "
+                          "GOALC console")
         return False
     return True
 
@@ -725,6 +770,9 @@ def write_level_files(name, scene, depsgraph=None, state=None, navmesh=True):
     Each file is only written when its content changed. Returns the level's
     nav-mesh actors (navmesh=False: entity.gc left to the caller)."""
     state = state if state is not None else {}
+    if not (_data() / "goal_src" / "jak1").is_dir():
+        # (no / a wrong data folder: the files would go into a stray data/ tree and the export look fine)
+        raise RuntimeError(f"No OpenGOAL data folder at {_data()}: set the install in the add-on's preferences")
     state["status"] = f"Collecting scene ({name})..."
     # Apply engine patches (idempotent — only writes if needed)
     _apply_engine_patches()
