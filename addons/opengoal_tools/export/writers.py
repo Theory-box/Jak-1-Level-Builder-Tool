@@ -982,12 +982,16 @@ def _lb_cmd_form(cmd, lev0, lev1, disp, name, level):
         d = "#f" if d in ("", "off", "#f") else d           # display / display-no-wait
         return f"(display {_sym(lev0)} {d})"
     if cmd == "vis":
-        nick = (name or "").strip() or _nick(level)
+        # (the level's own vis nickname: its override too)
+        nick = (name or "").strip() or _effective_nick(bpy.context.scene, level)
         return f"(vis {nick} #f)"
     if cmd == "force-vis":
         return f"(force-vis {_sym(lev0)} #t)"
     if cmd == "checkpt":
         cn = (name or "").strip()
+        if not cn:
+            return None                               # (no checkpoint named: nothing, not checkpt "")
+        cn = cn.replace("\\", "").replace('"', "")
         return f'(checkpt "{cn}" #f)'
     return None
 

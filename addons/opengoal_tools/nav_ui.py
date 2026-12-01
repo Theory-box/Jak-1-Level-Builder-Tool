@@ -236,8 +236,8 @@ NAV_TARGET = 250       # under the game's 255, room for the triangulation
 
 
 def nav_tri_count(obj):
-    obj.data.calc_loop_triangles()
-    return len(obj.data.loop_triangles)
+    # (counted from the faces: rebuilding the triangles on every redraw was slow, stale in Edit Mode)
+    return sum(len(p.vertices) - 2 for p in obj.data.polygons)
 
 
 def _apply_decimate(obj, ratio):

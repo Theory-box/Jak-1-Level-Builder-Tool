@@ -557,7 +557,10 @@ def unregister():
     except Exception:
         pass
     for cls in reversed(classes):
-        bpy.utils.unregister_class(cls)
+        try:                                   # (one failing class no longer leaves the rest registered)
+            bpy.utils.unregister_class(cls)
+        except Exception as e:
+            print(f"[OpenGOAL] unregister {cls.__name__}: {e}")
     if hasattr(bpy.types.Scene, "og_props"):
         del bpy.types.Scene.og_props
     if hasattr(bpy.types.Scene, "og_audit_results"):
@@ -584,7 +587,7 @@ def unregister():
               "og_waypoint_sources","og_waypoint_sources_index", "og_movie_pos", "og_bc_lurkers",
               "og_path_mode", "og_path_lump", "og_path_keyframe", "og_extra_paths",
               "og_path_knots_manual", "og_path_knots", "og_path_knots_index", "og_path_knots_open",
-              "og_special_preview"):
+              "og_special_preview", "og_preview_offset", "og_preview_override"):
         try: delattr(bpy.types.Object, a)
         except Exception: pass
 

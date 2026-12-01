@@ -145,8 +145,7 @@ def _draw_selected_actor(layout, sel, scene):
             from ..operators.links import bin_button
             bin_button(row, [nm_obj], "og.unlink_navmesh", "nav-mesh", actor_name=sel.name)
             try:
-                nm_obj.data.calc_loop_triangles()
-                tc = len(nm_obj.data.loop_triangles)
+                tc = sum(len(p.vertices) - 2 for p in nm_obj.data.polygons)   # (no triangulating per redraw)
                 box.label(text=f"{tc} triangles", icon="MESH_DATA")
             except Exception:
                 pass
@@ -656,8 +655,7 @@ def _draw_selected_navmesh(layout, sel):
         layout.label(text="Not linked to any actor", icon="INFO")
 
     try:
-        sel.data.calc_loop_triangles()
-        tc = len(sel.data.loop_triangles)
+        tc = sum(len(p.vertices) - 2 for p in sel.data.polygons)          # (no triangulating per redraw)
         r = layout.row(); r.alert = tc > 255
         r.label(text=f"{tc} triangles" + (" (the game allows 255)" if tc > 255 else ""), icon="MESH_DATA")
     except Exception:

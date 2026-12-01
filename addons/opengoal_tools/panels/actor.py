@@ -1401,7 +1401,7 @@ _EDITED_ITEMS: list = []
 def _edited_items(self, ctx):
     o = ctx.active_object if ctx else None
     if o is None or not o.name.startswith("ACTOR_"):
-        _EDITED_ITEMS[:] = [("", "Default", "")]
+        _EDITED_ITEMS[:] = [("__default__", "Default", "")]   # ("" is a separator: no valid item)
         return _EDITED_ITEMS
     from ..export.edited import choices
     _EDITED_ITEMS[:] = [(i or "__default__", l, d, n) for n, (i, l, d) in enumerate(choices(actor_etype(o)))]

@@ -697,12 +697,18 @@ class OG_OT_CleanLevelFiles(Operator):
 
         deleted = []
         skipped = []
+        locked = []
         for p in self.targets(name):
             if p.exists():
-                p.unlink()
-                deleted.append(p.name)
+                try:
+                    p.unlink()
+                    deleted.append(p.name)
+                except OSError:              # (open elsewhere, e.g. the .glb in a viewer: the rest still go)
+                    locked.append(p.name)
             else:
                 skipped.append(p.name)
+        if locked:
+            self.report({"WARNING"}, f"In use, not deleted: {', '.join(locked)}")
 
         if deleted:
             self.report({"INFO"}, f"Deleted: {', '.join(deleted)}" +

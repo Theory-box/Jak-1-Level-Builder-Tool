@@ -651,7 +651,7 @@ def _objref_items(self, ctx):
     _OBJREF_ITEMS[:] = [(o.name, o.name, "", "OUTLINER_OB_CAMERA" if self.kind == "CAMERA" else "EMPTY_AXIS", i)
                         for i, o in enumerate(sorted((o for o in ctx.scene.objects if _objref_ok(o, self.kind)
                                                       and not o.name.startswith(("ACTOR_", "AMBIENT_"))),
-                                                     key=lambda o: o.name))] or [("", "(none in the scene)", "", "ERROR", 0)]
+                                                     key=lambda o: o.name))] or [("__none__", "(none in the scene)", "", "ERROR", 0)]
     return _OBJREF_ITEMS
 
 
@@ -671,7 +671,7 @@ class OG_OT_ObjrefPick(Operator):
 
     def execute(self, ctx):
         o = ctx.active_object
-        if o is None or not self.pick:
+        if o is None or not self.pick or self.pick == "__none__":
             return {"CANCELLED"}
         o[self.prop_key] = self.pick
         return {"FINISHED"}

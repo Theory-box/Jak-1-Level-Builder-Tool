@@ -626,68 +626,74 @@ def import_actors(ctx, entries):
     made, pending = [], []
     by_lump = {}
     for e in entries:
-        d = e["data"]
-        etype, task, lumps, links = normalize(d, aid_names)
-        t = d.get("trans") or [0, 0, 0]
-        variant = variant_etypes().get(str(d.get("etype", "")), (None, None, None))[2]
-        o = make_actor(ctx, etype, game_to_blender(t), variant=variant)
-        uid = actor_uid(e["name"], etype)
-        want = f"ACTOR_{etype}_{uid}"
-        if o.name != want:
-            from .collections import free_object_name
-            o.name = want if want not in bpy.data.objects else free_object_name(want + "-", 1)
-        q = d.get("quat")
-        if q and len(q) == 4:
-            g = mathutils.Quaternion((q[3], q[0], q[1], q[2])).to_matrix()
-            o.rotation_euler = (_R.transposed() @ g @ _R).to_euler()
-        by_lump[e["name"]] = o
-        LAST_ACTORS[e["name"]] = o.name
-        o["og_import_name"] = e["name"]           # (its name in the game files: links from later imports)
-        if task and task != "none" and any(f.get("key") == "og_game_task" for f in db.inherited_fields(etype)):
-            _task_into(o, "og_game_task", task)
-        took = apply_fields(o, etype, lumps)
-        rest = {k: v for k, v in lumps.items() if k not in took}
-        rest.update(settle(o, etype, lumps, took))
-        # cells / flies keep their task in eco-info (game-task panel)
-        ei = rest.get("eco-info")
-        if _ltype(ei) in ("cell-info", "buzzer-info") and db.panel_exports(etype, "game-task"):
-            v = _scalars(ei)
-            _task_into(o, "og_game_task", _task_expr(v[0]))
-            if _ltype(ei) == "buzzer-info" and len(v) > 1:
-                o["og_buzzer_index"] = int(v[1]) + 1
-            rest.pop("eco-info")
-        elif _ltype(ei) == "eco-info" and db.find_actor(etype) and \
-                re.search(r"\(pickup-type " + re.escape(etype) + r"\)", str(ei[1])):
-            rest.pop("eco-info")                     # an eco / orb pickup: its own etype
-        # scale: game (x, y, z) -> Blender (x, z, y)
-        sc = rest.get("scale")
-        if sc is not None and db.panel_exports(etype, "scale"):
-            v = _scalars(sc)
-            if len(v) >= 3:
-                o.scale = (float(v[0]), float(v[2]), float(v[1]))
-                rest.pop("scale")
-        # paths
-        for k in [k for k in rest if re.fullmatch(r"path[a-z]?|pathspawn", k) and _ltype(rest[k]) in ("vector4m", "vector")]:
-            if db.uses_waypoints(etype):
-                if _make_path(ctx, o, k, rest[k], rest.get(k + "-k")):
-                    rest.pop(k)
-                    rest.pop(k + "-k", None)
-        # a volume
-        vv = rest.get("vol")
-        if _ltype(vv) == "vector-vol" and db.needs_vol(etype):
-            vol = make_volume(ctx, _scalars_list(vv), f"VOL_{o.name[6:]}")
-            if vol is not None:
-                from .export import _vol_links, _rename_vol_for_links
-                en = _vol_links(vol).add()
-                en.target_name = o.name
-                en.behaviour = "cue-chase"
-                _rename_vol_for_links(vol)
-                made.append(vol)
-                rest.pop("vol")
-        for k, v in rest.items():
-            add_custom_row(o, k, v)
-        pending.append((o, etype, links))
-        made.append(o)
+        try:
+            d = e["data"]
+            etype, task, lumps, links = normalize(d, aid_names)
+            t = d.get("trans") or [0, 0, 0]
+            variant = variant_etypes().get(str(d.get("etype", "")), (None, None, None))[2]
+            o = make_actor(ctx, etype, game_to_blender(t), variant=variant)
+            uid = actor_uid(e["name"], etype)
+            want = f"ACTOR_{etype}_{uid}"
+            if o.name != want:
+                from .collections import free_object_name
+                o.name = want if want not in bpy.data.objects else free_object_name(want + "-", 1)
+            q = d.get("quat")
+            if q and len(q) == 4:
+                g = mathutils.Quaternion((q[3], q[0], q[1], q[2])).to_matrix()
+                o.rotation_euler = (_R.transposed() @ g @ _R).to_euler()
+            by_lump[e["name"]] = o
+            LAST_ACTORS[e["name"]] = o.name
+            o["og_import_name"] = e["name"]           # (its name in the game files: links from later imports)
+            if task and task != "none" and any(f.get("key") == "og_game_task" for f in db.inherited_fields(etype)):
+                _task_into(o, "og_game_task", task)
+            took = apply_fields(o, etype, lumps)
+            rest = {k: v for k, v in lumps.items() if k not in took}
+            rest.update(settle(o, etype, lumps, took))
+            # cells / flies keep their task in eco-info (game-task panel)
+            ei = rest.get("eco-info")
+            if _ltype(ei) in ("cell-info", "buzzer-info") and db.panel_exports(etype, "game-task"):
+                v = _scalars(ei)
+                _task_into(o, "og_game_task", _task_expr(v[0]))
+                if _ltype(ei) == "buzzer-info" and len(v) > 1:
+                    o["og_buzzer_index"] = int(v[1]) + 1
+                rest.pop("eco-info")
+            elif _ltype(ei) == "eco-info" and db.find_actor(etype) and \
+                    re.search(r"\(pickup-type " + re.escape(etype) + r"\)", str(ei[1])):
+                rest.pop("eco-info")                     # an eco / orb pickup: its own etype
+            # scale: game (x, y, z) -> Blender (x, z, y)
+            sc = rest.get("scale")
+            if sc is not None and db.panel_exports(etype, "scale"):
+                v = _scalars(sc)
+                if len(v) >= 3:
+                    o.scale = (float(v[0]), float(v[2]), float(v[1]))
+                    rest.pop("scale")
+            # paths
+            for k in [k for k in rest if re.fullmatch(r"path[a-z]?|pathspawn", k) and _ltype(rest[k]) in ("vector4m", "vector")]:
+                if db.uses_waypoints(etype):
+                    if _make_path(ctx, o, k, rest[k], rest.get(k + "-k")):
+                        rest.pop(k)
+                        rest.pop(k + "-k", None)
+            # a volume
+            vv = rest.get("vol")
+            if _ltype(vv) == "vector-vol" and db.needs_vol(etype):
+                vol = make_volume(ctx, _scalars_list(vv), f"VOL_{o.name[6:]}")
+                if vol is not None:
+                    from .export import _vol_links, _rename_vol_for_links
+                    en = _vol_links(vol).add()
+                    en.target_name = o.name
+                    en.behaviour = "cue-chase"
+                    _rename_vol_for_links(vol)
+                    made.append(vol)
+                    rest.pop("vol")
+            for k, v in rest.items():
+                add_custom_row(o, k, v)
+            pending.append((o, etype, links))
+            made.append(o)
+        except (IndexError, KeyError, TypeError, ValueError, AttributeError) as _err:
+            # (one malformed entry is reported and skipped: the others still import)
+            from .export import log as _log
+            _log(f"[import] {e.get('name', '?') if isinstance(e, dict) else '?'} skipped: {_err}")
+            continue
     # links, now that every imported actor exists
     from .collections import actor_lump_name
     by_export = {actor_lump_name(o.name): o for o in bpy.context.scene.objects if o.name.startswith("ACTOR_")}

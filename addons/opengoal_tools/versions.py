@@ -78,9 +78,13 @@ def _git_root(start: Path):
 
 
 def _git(root: Path, *args, timeout=5):
-    r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=timeout,
-                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    return r
+    """git in the clone (a result with returncode 127 and no output when git isn't installed)."""
+    try:
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=timeout,
+                              encoding="utf-8", errors="replace",
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (FileNotFoundError, OSError):
+        return subprocess.CompletedProcess(["git", *args], 127, "", "git not found")
 
 
 def mod_settings_path() -> Path:
@@ -108,7 +112,12 @@ def set_debug_continue_point(cp) -> bool:
         raw = p.read_bytes()
     except OSError:
         return False
-    txt = raw.decode("utf-8")
+    try:
+        txt = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
+    if not re.fullmatch(r"[A-Za-z0-9_.-]+", cp or ""):
+        return False                                 # (a quote / backslash would break mod-settings.gc)
     m = _DCP_RE.search(txt)
     if not m:
         return False

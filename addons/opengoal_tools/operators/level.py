@@ -300,6 +300,12 @@ class OG_OT_DeleteLevel(Operator):
 
     col_name: StringProperty(name="Collection Name")
 
+    def invoke(self, ctx, event):
+        # (it wipes the level's settings: tasks, mood, commands ...)
+        return ctx.window_manager.invoke_confirm(self, event, title="Remove Level",
+                                                 message=f"Remove '{self.col_name}' from the levels and clear its "
+                                                         "level settings? (Its objects stay)")
+
     def execute(self, ctx):
         target = None
         for c in _all_level_collections(ctx.scene):
