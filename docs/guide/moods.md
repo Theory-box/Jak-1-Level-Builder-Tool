@@ -43,6 +43,11 @@ Each mood is a block with **Export**, **Duplicate** and **Delete** buttons:
 Each table (**Fog**, **Lights**, **Sun**) can also come **From** a vanilla level or another mood of this file,
 instead of **Custom**. A slot turned off writes an empty entry, like the vanilla caves' unused slots.
 
+The export stops (the reason shows in red) when two timeline slots are at the same hour, a table comes from a mood
+that is gone, not exported or borrows back, or the name is already used by the game or by another .blend of the
+[project](levels.md#the-project-file). A level whose Custom mood or mood function isn't defined anywhere (not
+exported here or in another .blend of the project) stops its export too: the game would crash loading it.
+
 ### Match level lighting
 
 Tick it to light actors like your baked level. At every build, per slot:
@@ -89,7 +94,7 @@ uses a slot for time of day that its function also uses for an effect.
 **Active hours** (every effect): the effect only runs from **Start** to **End** (game hours, over midnight if End
 is earlier), fading in and out over **Fade** hours. Defaults 19 to 7, 1 hour: a night-only effect.
 
-A slot's strength is kept between 0 and 2.
+A slot's strength is kept between 0 and 2. An effect whose slots go past slot 7 stops the export.
 
 ## Switchable lights
 

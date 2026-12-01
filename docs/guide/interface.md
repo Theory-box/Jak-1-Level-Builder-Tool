@@ -24,6 +24,10 @@ The panels are listed top to bottom; the numbers match the sidebar screenshot.
 | ⑧ | **Import** | **Game 3D Models**, **Game Textures** and **From GOAL Files** (read an existing level's `.jsonc`). | [Importing](importing.md) |
 | ⑨ | **Developer Tools** | **Clean Files**, **Paths**, **Addon Settings** (launch timing, build settings, versions, importing settings from another .blend), **Warning Settings** and **Quick Open** for the generated files. | [Developer Tools](developer-tools.md) |
 
+A second sidebar tab, **OpenGOAL Actors** (next to **OpenGOAL**), is for your own actors: the list of the .blend's
+custom actors, their **Settings**, a panel for their template (Platform, Nav Enemy, Door …), **Collision**, **Idle &
+Death**, **Exploder Joints**, **Animations** and **Build Settings**. See [Custom actors](custom-actors.md).
+
 Most panels start closed. Click a panel's header to open it. The **?** on the right of the main panels' headers (and
 of larger features such as **Path**, **NavMesh**, **Camera Settings** or **GOAL Code**) opens that part of this guide in
 your browser.
@@ -49,6 +53,9 @@ A level is a top-level collection in the Outliner (① in the Outliner screensho
 | **Export As** | Meshes exported as actors (one actor per vertex). |
 | **Preview Meshes** | The game models shown on actors in the viewport. Never exported. |
 
+The **Custom Actors** collection, made by the OpenGOAL Actors tab, is not part of any level: it holds each custom
+actor's model and collision (`<name>.Model`, `<name>.Collision`) and is never exported as level geometry.
+
 You can make your own collections too, for example to organise geometry. Some rules:
 
 - Only meshes inside **Geometry** become level geometry. Meshes elsewhere aren't exported; **Build & Play** warns about them and offers **Move to Geometry**.
@@ -63,7 +70,7 @@ The add-on recognises objects by their names, so keep the prefix (and for actors
 
 | Name | What it is | Example |
 |---|---|---|
-| `ACTOR_<etype>_<n>` | An actor (an empty). `<etype>` is the actor's type; `<n>` is a number, or a name you choose. | `ACTOR_babak_0`, `ACTOR_money_3` |
+| `ACTOR_<etype>_<n>` | An actor (an empty). `<etype>` is the actor's type; `<n>` is a number, or a name you choose. A placed [custom actor](custom-actors.md)'s etype is its name. | `ACTOR_babak_0`, `ACTOR_money_3` |
 | `<actor>_wp_<nn>` | A waypoint of the actor's path. Extra paths: `<actor>_wp_<path name>_<nn>`. Older files may also have `_wpb_`. | `ACTOR_plat_0_wp_00` |
 | `CHECKPOINT_<nick>_<name>` | A checkpoint (continue point). `<nick>` is the level's vis nickname; the first checkpoint is `start`, then `cp1`, `cp2`… In the game it's called `<level>-<name>`. | `CHECKPOINT_myl_start` |
 | `<checkpoint>_CAM` | The camera used when spawning at that checkpoint. | `CHECKPOINT_myl_start_CAM` |

@@ -14,6 +14,8 @@ The **Build & Play** panel turns your Blender scene into game files, compiles th
 
 You don't have to wait for the compile: click **Launch Game** while it's running and the button changes to **Launch Game (after compile)**. The game then starts as soon as the compile has finished (click again to cancel). To always launch after a compile, turn on **Auto** next to the button.
 
+A build first writes every file (Blender waits a moment), then GOALC compiles in the background while you keep working. **Esc** stops waiting for the compile (GOALC finishes it on its own; see its console). A second build while one is running is refused (**A build is already running: wait for it to finish**).
+
 For small changes to your own level, **Quick Level Export** is faster (see below).
 
 ## Buttons and options
@@ -42,7 +44,7 @@ An export writes the level's own files:
 - `custom_assets/jak1/levels/<level>/`: `<level>.glb` (geometry and collision), `<level>.jsonc` (actors, cameras, settings) and `<nick>.gd` (the list of files the level loads)
 - `goal_src/jak1/levels/<level>/<level>-obs.gc`: the level's generated GOAL code
 
-and, for **Export & Compile**, the level's entries in shared files: `game.gp`, `engine/level/level-info.gc` (level settings and checkpoints), `engine/level/load-boundary-data.gc`, `engine/entity/entity.gc` (nav-meshes) and, if you made [custom tasks](tasks.md), the task files. Each file is only written when its content changed.
+and, for **Export & Compile**, the level's entries in shared files: `game.gp`, `engine/level/level-info.gc` (level settings and checkpoints), `engine/level/load-boundary-data.gc`, `engine/entity/entity.gc` (nav-meshes) and, if you made [custom tasks](tasks.md), the task files. Each file is only written when its content changed. Only the level's own entries are replaced: the other levels', also those of your other .blend files, stay (see [The project file](levels.md#the-project-file)).
 
 **Developer Tools › Quick Open** has buttons that open these files and folders. **Developer Tools › Clean Files** deletes the level's generated files (it lists them and asks first) so the next build writes them from scratch.
 
@@ -127,7 +129,10 @@ Skipped parts are logged in the system console. **Skipping parts can break the c
 | **GLB export failed: …** | The geometry couldn't be exported. Read the rest of the message; check the meshes in Geometry and **GLB Export Settings**. |
 | **GOALC failed to start: …** | `goalc` wasn't found or wouldn't start. Check the paths in **Developer Tools › Paths**. |
 | **Compile failed — see the GOALC console** | GOALC hit an error. The GOALC window says what and where. Errors in your own GOAL code show up here too. |
-| **Compile didn't finish (GOALC closed or timed out)** | GOALC was closed or got stuck. Close its window if it's still open and compile again. |
+| **Compile didn't finish (GOALC closed, timed out or no output for 10 minutes)** | GOALC was closed or got stuck. Close its window if it's still open and compile again. |
+| **Compile wait cancelled (GOALC keeps compiling: see its console)** | You pressed **Esc**. The result is in the GOALC window. |
+| **The running GOALC was launched for another OpenGOAL install …** | Close that GOALC window and build again (a GOALC for this install starts). |
+| **Clashes with the project: …** / **Level mood: …** / **No OpenGOAL data folder at …** | See [Build errors](troubleshooting.md#build-errors) in Troubleshooting. |
 | **GOALC isn't running. Run Export & Compile first…** | **Launch Game** with a spawn needs GOALC. Compile once, then launch. |
 | **Tasks: …** | A custom task has a problem. See [Tasks](tasks.md). |
 | **N mesh(es) outside Geometry aren't exported** | Click **Move to Geometry**, or move them into the level's Geometry collection. |

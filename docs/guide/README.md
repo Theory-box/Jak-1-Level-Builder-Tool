@@ -12,7 +12,7 @@ New here? Read **Part 1** in order. The other parts can be read in any order.
 ## Part 2 — Features
 | Page | What's in it |
 |---|---|
-| [Levels](levels.md) | Level Manager, level settings, collections, project settings |
+| [Levels](levels.md) | Level Manager, level settings, collections, project settings, the project file (og-project.jsonc) |
 | [Geometry](geometry.md) | The Geometry collection, collision, textures, GLB export settings |
 | [Actors](actors.md) | Spawning, actor settings, links, options, custom lumps |
 | [Paths & platforms](paths-and-platforms.md) | Waypoints, curves, path modes, sync, distributing, race rings |
@@ -27,6 +27,7 @@ New here? Read **Part 1** in order. The other parts can be read in any order.
 | [Object Controls](object-controls.md) | Selection summary, duplicate / delete, Set to Floor, UV Tools, Distribute Along Curve, Convert Entities, Export Selected Definitions |
 | [Tasks](tasks.md) | Custom power cells / scout flies and their text |
 | [Edited actors & GOAL code](edited-actors-and-goal-code.md) | Vanilla actors made to work in custom levels, your own code |
+| [Custom actors](custom-actors.md) | The OpenGOAL Actors tab: your own models, skeletons and animations as actors; templates (platform, nav enemy, button, crate, door, collectable, rigid body, rope bridge, camera animation), collision, code |
 | [Importing](importing.md) | Game models and textures, existing levels' files |
 | [Developer Tools](developer-tools.md) | Paths, versions, database override, reloading |
 

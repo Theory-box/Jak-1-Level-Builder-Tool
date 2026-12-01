@@ -101,6 +101,9 @@ Run it before you share a level, and when the game crashes and you don't know wh
 | WARNING **Volume '…' has a link with an empty target name.** | Remove the empty link. |
 | ERROR **Volume '…' links to '…' which does not exist.** | Re-link or remove it. |
 | WARNING **Volume '…' links to '…' which is named like a camera but is not a Camera object.** | Use a real camera (spawned from **Spawn Objects**). |
+| WARNING **'…' is not closed (the game tests it as convex).** | The `VOL_` mesh has holes or loose faces: close it (every edge on two faces). |
+| WARNING **'…': faces point inward (Recalculate Outside).** | Edit Mode, select all, **Mesh › Normals › Recalculate Outside**. |
+| WARNING **'…' is concave: the game tests it as convex.** | The game fills in the dents, so it triggers in the wrong places: make it convex, or use several volumes. |
 
 **Checkpoints and doors**
 
@@ -150,8 +153,8 @@ Run it before you share a level, and when the game crashes and you don't know wh
 | Where | Text | Meaning |
 |---|---|---|
 | Level › Settings | **Name too long (N/10 chars)** | Level names can have 10 characters at most; the build refuses longer ones. |
-| Level › Settings | **Level index N collides with another level** | Two levels have the same **Level Index**. Give each a unique one (100 and up). |
-| Level › Settings | **Nickname '…' collides with another level** | Two levels have the same 3-letter vis nickname. Set a unique **Vis Nickname**. |
+| Level › Settings | **Level index N collides with another level** | Two levels (of this .blend or of another .blend of the [project](levels.md#the-project-file)) have the same **Level Index**. Give each a unique one (100 and up). |
+| Level › Settings | **Nickname '…' collides with another level** | Two levels (also of another .blend of the project) have the same 3-letter vis nickname. Set a unique **Vis Nickname**. |
 | Level › Settings | **'…' already has level files (another .blend?): exporting overwrites them** | Another level with this name was exported before. Rename yours unless you mean to replace it. |
 | Level › Settings › Sound & Music | **Bank 1 and Bank 2 are the same** | Pick two different banks (or none). |
 | Build & Play | **N mesh(es) outside Geometry aren't exported** | Click **Move to Geometry**. |
@@ -160,10 +163,32 @@ Run it before you share a level, and when the game crashes and you don't know wh
 | Level › Settings › Visuals | **The ocean is only a picture: add a Water Volume for swimming** | The level has an ocean but no water volume, so Jak can't swim in it. Add water volumes ([Oceans](oceans.md)). |
 | Level › Settings › Visuals | **'…' reaches past the ocean grid** | Part of the level is outside the ocean map's 4608 m square: only far ocean is drawn there. Move the grid mesh. |
 | Level › Settings › Visuals | **No ocean map of this file has that name** / **… isn't exported** | The level's Custom ocean names a missing map, or its Export box is off. |
-| Oceans | **the grid mesh is scaled or rotated**, **needs 2304 faces**, **no grid mesh** | The build stops: remake the grid (Make Grid Mesh) or undo the change. |
+| Oceans | **the grid mesh is scaled or rotated (also by its parent)**, **needs 2304 faces**, **no grid mesh** | The build stops: remake the grid (Make Grid Mesh) or undo the change. |
+| Oceans | **used by N levels (…): … set Loaded to Always loaded** | A **With its levels** map used by several levels: the build stops. Set **Loaded** to **Always loaded**. |
+| Oceans | **name '…' is also an ocean of '…' (another .blend of the project): rename one** | The build stops: rename one of them. |
 | Moods | **name '…' is already used**, **needs a name**, **the timeline has no slot on** | The build stops: fix the mood / function shown (vanilla names can't be used). |
+| Moods | **two slots at H:00 (slots …): give each its own hour** | Two timeline slots at the same hour: the build stops. Change one **Hour**. |
+| Moods | **its fog / lights / sun table comes from mood '…', which no longer exists** / **which isn't exported** / **goes round in a circle** | A table borrowed from another mood (**From**): the build stops. Pick another source, or tick that mood's **Export**. |
+| Moods | **name '…' is also a mood (function) of '…' (another .blend of the project): rename one** | The build stops: rename one of them. |
+| Moods › a mood function | **effect …: its slots go past slot 7** | The build stops: use a lower first slot or fewer slots. |
 | Moods › a mood function | **Slot N: Effect + Effect** | Two effects of the function write the same slot; the last one wins. |
 | Build & Play | **Missing paths — open Developer Tools** | `gk`, `goalc` or `game.gp` wasn't found: check the paths ([Developer Tools](developer-tools.md)). |
+
+---
+
+## Custom actors
+
+The **OpenGOAL Actors** tab checks each custom actor in its **Settings** panel: red lines stop its export, grey ones
+are advice. Every check and its fix: [Custom actors › Checks and troubleshooting](custom-actors.md#checks-and-troubleshooting).
+
+- **Custom actor(s) … not exported yet: OpenGOAL Actors tab > Export** (the level build stops): the level places a
+  custom actor that was never exported. Select it on the OpenGOAL Actors tab and click **Export This**.
+- A custom actor looks old in game: it changed since its last export (its list row shows a refresh icon). Export it
+  again, then build.
+- A custom actor placed in several levels crashes when one level unloads: set its **Code** to **Own file, always
+  loaded**.
+- On an official OpenGOAL release, custom actors placed in a custom level only showed in testing with the game's
+  "all actors" option on.
 
 ---
 
@@ -186,7 +211,8 @@ parentheses after its name, so you can see where it comes from (see [Actors](act
 
 **Level index or nickname clash.** Each level needs its own **Level Index** and **Vis Nickname**, different from
 every other custom level and from the vanilla levels. A clash makes the game load or look up the wrong level. Fix
-the red warnings in **Level › Settings**.
+the red warnings in **Level › Settings**. Levels of your other .blend files are checked through the
+[project file](levels.md#the-project-file): a clash with one stops the export.
 
 **The level sits on top of a vanilla level's load boundaries.** The game boots into Sandover Village (village1)
 and the vanilla load boundaries stay active. A level built around the origin can overlap them, so walking through
@@ -215,10 +241,20 @@ The build runs in the background; its messages show in Blender's status bar.
 | **GOALC failed to start: goalc not found at …** | The EXE path is wrong. | Fix the paths (**Developer Tools › Paths**). |
 | **GOALC failed to start: GOALC started but nREPL not available** | GOALC opened but the add-on couldn't talk to it. | Close every GOALC window and build again. A firewall may block local connections. |
 | **Compile failed — see the GOALC console** | GOALC found an error in the generated code (or your own GOAL code). | Scroll up in the GOALC window to the first red error. Often the file and line point at your level's `-obs.gc` or an edited actor's code. **Clean Files** and a rebuild fix errors from old files. |
-| **Compile didn't finish (GOALC closed or timed out) — check the GOALC console** | GOALC was closed or crashed during the compile. | Look at the GOALC window, then build again (a new GOALC starts). |
+| **Compile didn't finish (GOALC closed, timed out or no output for 10 minutes) — check the GOALC console** | GOALC was closed, crashed or got stuck during the compile. | Look at the GOALC window, then build again (a new GOALC starts). |
+| **Compile wait cancelled (GOALC keeps compiling: see its console)** | You pressed **Esc** during the compile. | The result is in the GOALC window. |
+| **A build is already running: wait for it to finish** | A second build was started while one runs. | Wait for the first one (or press **Esc** to stop waiting). |
+| **The running GOALC was launched for another OpenGOAL install: close it …** | The open GOALC belongs to another install, so it would build that install's files. | Close that GOALC window and build again. |
+| **Export failed: No OpenGOAL data folder at …: set the install in the add-on's preferences** | The data folder isn't set or is wrong (no `goal_src/jak1` in it). | Set the install in the preferences or **Developer Tools › Paths** ([Install](install.md#point-the-add-on-at-opengoal)). |
+| **Export failed: Clashes with the project: level name '…' is also a level of '…'** (or **level index N is also level '…'s**, **vis nickname '…' is also level '…'s**, **actor ids … overlap level '…'s (…): change Base Actor ID**) | Another .blend of the project (or the `"user"` section of `og-project.jsonc`) has a level with that name, index, nickname or those actor ids. | Change yours in **Level › Settings**. If the other one is an older copy of this .blend, set **Name in project** to its name ([The project file](levels.md#the-project-file)). |
+| **Export failed: level …: its parts ids A-B overlap level …'s (Level Settings > Others)** / **… must be 2969-3583 …** (groups: **709-1023**) | The level's **First particle id** / **First particle group id** overlaps another level's range, or is out of the free range. | Set it to **0** (a free block is picked) or to a free value ([Levels › Others](levels.md#others)). |
+| **Export failed: level …: no N free particle … ids left in the project** | Every free particle id is taken by the project's levels. | Remove the levels you no longer use from `og-project.jsonc` (**Level › Settings › Project Settings › Open Project File**). |
+| **Export failed: Level mood: its mood … isn't defined …** / **its mood function … isn't defined …** | The level's Custom mood / mood function isn't an exported mood of this .blend or of another .blend of the project (the game would crash loading the level). | Pick an existing one in **Level › Settings › Visuals**, or tick **Export** on that mood ([Moods](moods.md)). |
+| **Export failed: level-info.gc entry of '…' not written: …** / **load-boundary-data.gc block of '…' not written: …** | Text you typed (load commands, checkpoint commands / flags, mood / ocean names, load boundary commands) has an unclosed `(` or `"`, or a `)` too many. These files are shared by every level, so the export stops. | Fix the text the message names. |
 | **GOALC isn't running. Run Export & Compile first …** | **Launch Game** needs a running GOALC. | Click **Export & Compile** first. |
 | **GK launch failed: …** | The game couldn't start. | Check the EXE path; close any stuck game window. |
 | **Tasks: …** | A custom task has a problem. | See [Tasks](tasks.md). |
+| **Custom actor(s) … not exported yet: OpenGOAL Actors tab > Export** | The level places a custom actor with no exported model. | **Export This** on the OpenGOAL Actors tab ([Custom actors](custom-actors.md)). |
 
 Notes:
 - The first build after GOALC starts compiles all the game code and takes much longer. Later builds only compile what

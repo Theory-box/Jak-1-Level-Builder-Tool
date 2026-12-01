@@ -13,15 +13,18 @@ you are working on, and set it up.
 1. Open **OpenGOAL › Level**. In a new file it says *No levels in this file*.
 2. Click **Add Level** (② in the Level screenshot). A dialog opens:
    - **Level Name**: lowercase with dashes, 10 characters at most (`my-level`).
-   - **Base Actor ID**, **Level Index**, **Vis Nickname**: filled in for you with free values. You can leave them as they are.
+   - **Base Actor ID**, **Level Index**, **Vis Nickname**: filled in for you with free values (free in the whole
+     [project](#the-project-file), not only this .blend). You can leave them as they are.
    - **Texture Remap / Sky**: the vanilla level whose texture remap and sky your level borrows. You can change both later.
 3. Click **OK**. The add-on makes the collection, a **Geometry** collection inside it, and makes it the active level.
 
 Already have a collection with your level in it? Click **Assign Existing** instead and pick it in the **Collection**
-field. The dialog has the same fields as Add Level.
+field. The dialog has the same fields as Add Level. The collection is moved to the top of the scene (out of the
+collections it was in, so its objects aren't in two places).
 
-The dialog refuses a name that is empty, longer than 10 characters or already used by another level of the file, a
-**Level Index** another level uses, and a **Vis Nickname** longer than 3 letters or already used.
+The dialog refuses a name that is empty, longer than 10 characters, not made of letters, digits and dashes (starting
+with a letter), one of the game's levels (or `lt`), or already used by another level of the file or of another .blend
+of the project; a **Level Index** another level uses, and a **Vis Nickname** longer than 3 letters or already used.
 
 ## Several levels in one .blend
 
@@ -50,11 +53,15 @@ default). With it off, the old files stay and the box turns red.
 If the new name already has level files that this .blend didn't write (another .blend's level?), a red line warns
 that exporting overwrites them.
 
+In a copy of a .blend (**Save As**), the old name can still be the original .blend's level: then the box says
+*Old files of '...' stay: '...' uses that level* and the files are kept (the [project file](#the-project-file) records
+which .blend owns which level).
+
 ### Removing a level
 
 Delete the collection in the Outliner. Its game files stay on disk and in the game's build files. To remove them,
 open **Developer Tools › Addon Settings › Build Settings › Leftover levels**: it lists the levels in game.gp that no
-level of this .blend has, each with an **X** button. Levels of your other .blend files show there too, so only
+level of this .blend has, each with an **X** button (it asks first). Levels of your other .blend files show there too, so only
 remove the ones you are sure about.
 
 **Developer Tools › Clean Files** deletes the active level's generated files (it lists them and asks first) so the
@@ -112,6 +119,7 @@ letters) and the **Effective Nick**.
 | Field | What it does |
 |---|---|
 | **Bounding Sphere** | An empty (sphere) whose position and size are the level's bounding sphere. The game uses it to find the level you are nearest to, which blends the mood and sky between levels. Empty: computed from the checkpoints. |
+| **First particle id** / **First particle group id** | Where the level's own particle ids start (race rings and edited actors define their particles from them). **0** (default): a free block above the game's (ids 2969-3583, groups 709-1023), the same as at the last export while it stays free. The ranges are kept in the [project file](#the-project-file), so levels of this and other .blends get different ones. A set id that overlaps another level's or is out of range stops the export. |
 | **Base Actor ID** | The first actor ID of the level. Must be different for every custom level (to avoid "ghost" actors). New levels get the highest one + 1000. |
 | **Level nick in actor names** | Exported actor names start with the vis nickname (`<nick>-babak-0`) so they can't clash with vanilla actors or other loaded levels. On by default. |
 | **Commands** | **Load Commands** and **Alt Load Commands**: commands run when the level loads, one per row without the brackets (`special "med-res-level-1" #t`). **Priority**: which of two loaded levels is the main one (lower wins; vanilla 100). **Wait For Load**: show the level only when it is fully loaded. |
@@ -150,13 +158,44 @@ vanilla value if you had set one before).
 The checkpoint fields suggest this .blend's checkpoints (`<level>-<name>`) and the game's. The boot modes of Build &
 Play are explained in [Build & Play](build-and-play.md).
 
+### The project file
+
+Several .blend files can build levels into the same OpenGOAL install (the **project**). The add-on keeps track of
+them in `og-project.jsonc`, in the install's data folder: one section per .blend with its levels (index, vis
+nickname, actor ids, checkpoints, load boundaries, nav-mesh actors, particle ids), custom actors, moods, mood
+functions, oceans and tasks. Each export updates its own .blend's section and never changes the others. A `"user"`
+section is yours (levels or custom actors made without the add-on, notes): the add-on reads it and never writes it.
+
+The box at the bottom of **Project Settings**:
+
+| Item | What it does |
+|---|---|
+| **Name in project** | This .blend's name in the project file, and in the files named after it (`lt-moods-<name>` ...). Blank: the .blend's file name. |
+| Grey lines | The file in use, and the other .blends of the project with their levels. |
+| **Scan Project** | Writes this .blend's section now, and lists in `"found"` the custom levels and custom actors on the install that no section claims (a red line then says so). Move them to `"user"` or remove them. |
+| **Open Project File** | Opens `og-project.jsonc` in your text editor. |
+
+With it, the rest of the project is kept safe:
+
+- A level whose name, **Level Index**, vis nickname or actor ids clash with another .blend's level stops its export
+  (*Clashes with the project: ...*). Moods, mood functions, oceans and custom actors named like another .blend's are
+  refused too.
+- Shared files (`entity.gc`, `game.gp`, `level-info.gc` ...) keep the other .blends' entries: an export only
+  replaces its own.
+- A renamed .blend (or a **Save As** copy with the same levels) takes over its old section at its next export: the
+  files named after the old name are removed. A copy meant to live next to the original needs its own level names
+  (rename them before its first export). If an export stops on a clash with an older copy of this .blend, set
+  **Name in project** to that copy's name.
+
 ## Collections
 
 **Level › Collections** has one button, **Sort & Clean**: it moves every object of the level into the sub-collection
 it belongs in (meshes to Geometry › Solid, `VOL_` meshes to Triggers, actors to Spawnables by category, checkpoints
 to Spawns, waypoints to Waypoints, sound emitters to Sound Emitters, cameras to Cameras, path curves to Paths,
 nav-meshes to NavMeshes). Then it removes orphan previews, empty collections and unused data. Objects it can't place
-stay where they are and are listed in a warning. The collections are described in [The interface](interface.md).
+stay where they are and are listed in a warning. It only takes objects out of the level's own collections (an object
+also in another level or in a collection of yours stays there too), and only removes the add-on's empty
+sub-collections, not yours. The collections are described in [The interface](interface.md).
 
 ### Disable Export
 
@@ -169,8 +208,8 @@ change in **Properties › Collection › Custom Properties**. Handy for test ob
 **Level › Level Audit** (⑥ in the Level screenshot): click **Run Audit** to check the active level. Each result has
 a severity (error, warning, info), a message and, when it is about one object, a button that selects and frames it.
 The header shows the counts. It checks things like a missing "start" checkpoint, broken links and volumes without
-links, missing nav-meshes or paths, sound banks, texture remaps, meshes outside Geometry and load boundaries, and
-ends with a summary of the scene. The ⚠ counts next to **Export & Compile** and on the actor panels are updated on
+links, trigger volumes that are open, inside out or concave, missing nav-meshes or paths, sound banks, texture
+remaps, meshes outside Geometry and load boundaries, and ends with a summary of the scene. The ⚠ counts next to **Export & Compile** and on the actor panels are updated on
 their own; see [Troubleshooting](troubleshooting.md) for what each warning means.
 
 ## Export Filter

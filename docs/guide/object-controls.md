@@ -198,7 +198,7 @@ its preview are deleted, and the new actors are selected.
 |---|---|
 | **Convert**: **Actors only** (default) | Only the selected actors are converted. |
 | **Convert**: **Actors and empties** | Plain empties become actors too. |
-| **Convert**: **All objects** | Meshes, curves and other objects are replaced by actors too. Those objects are **deleted**; the panel warns you in red. Use Ctrl+Z if that wasn't what you wanted. |
+| **Convert**: **All objects** | Meshes, curves and other objects are replaced by actors too. Those objects are **deleted**; the panel warns you in red, and the button asks first when it would delete any. Use Ctrl+Z if that wasn't what you wanted. |
 | **Target actor** | The actor type to convert to. **Pick…** opens a search of every spawnable actor. |
 | **Convert N ... to <type>** | Does it. N is the number of objects that will be converted. |
 

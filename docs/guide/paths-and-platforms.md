@@ -149,6 +149,7 @@ A **Race Ring** (`race-ring`) with a path becomes a **chain of rings**, one per 
 - **Point Radius** of a curve point multiplies that ring's time.
 - The rings are linked next / prev. The last ring gets the movie position.
 - A red line names any ring that would face edge-on in the game (three points in a straight line). Bend the path a little.
+- The rings' particles use the level's own particle ids (**Level › Settings › Others**, see [Levels](levels.md#others)), so race rings in two levels loaded together don't overwrite each other's.
 
 Without a path, it exports as that one ring. **Show preview** draws a circle at every ring.
 

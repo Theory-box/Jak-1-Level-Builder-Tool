@@ -14,7 +14,8 @@ Volumes live in the level's **Triggers** collection (⑤ in the [Outliner](image
 1. **Spawn Objects › Triggers › Trigger volume** adds a 4 m wireframe cube `VOL_<n>` at the 3D cursor. If a camera,
    checkpoint or other linkable object was the active object, the new volume is linked to it straight away.
 2. Move, scale and edit the mesh to cover the area. It must stay **convex** (no dents) with its normals facing out
-   (**Mesh › Normals › Recalculate Outside**). Rotated and odd shapes are fine.
+   (**Mesh › Normals › Recalculate Outside**). Rotated and odd shapes are fine. The Level Audit warns about a volume
+   that is open, inside out or concave.
 3. Link it: select the volume and open **Object Settings › Volume Links**. Shift-select a target and click
    **Link → <name>**, or use **Search target…**.
 
@@ -34,7 +35,7 @@ The volume renames itself after its links: `VOL_<target>` with one link, `VOL_<n
 | **X** | Removes this link. |
 | **Link → <name>** | One button per shift-selected object that can take a link. |
 | **Search target…** | Pick any target in the level by name. |
-| **Clear All Links** | Removes every link of the volume. |
+| **Clear All Links** | Removes every link of the volume (it asks first). |
 | **Task actions** | Close or open task stages when Jak enters (below). |
 
 A volume with no links and no task actions exports nothing; the Level Audit warns about it.
