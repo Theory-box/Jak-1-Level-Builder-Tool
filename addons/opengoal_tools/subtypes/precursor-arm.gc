@@ -15,6 +15,8 @@
       (when (!= (-> self entity extra perm task) (game-task none))
         (close-specific-task! (-> self entity extra perm task) (task-status need-reminder))
         (close-specific-task! (-> self entity extra perm task) (task-status need-resolution)))
+      ;; (saved: with no task nothing said it sank, so it came back on reload)
+      (process-entity-status! self (entity-perm-status complete) #t)
       (loop
         (cond
           ((< -40960.0 (-> self y-offset))
@@ -107,7 +109,8 @@
   (process-entity-status! this (entity-perm-status bit-7) #t)
   (logclear! (-> this mask) (process-mask actor-pause))
   (set! (-> this event-hook) (-> __TYPE__-precursor-arm-idle event))
-  (if (and (!= (-> this entity extra perm task) (game-task none)) (= (get-task-status (-> this entity extra perm task)) (task-status invalid)))
+  (if (or (logtest? (-> this entity extra perm status) (entity-perm-status complete))
+          (and (!= (-> this entity extra perm task) (game-task none)) (= (get-task-status (-> this entity extra perm task)) (task-status invalid))))
     (go precursor-arm-die)
     (go __TYPE__-precursor-arm-idle))
   (none))

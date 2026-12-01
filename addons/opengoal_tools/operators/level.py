@@ -243,6 +243,13 @@ class OG_OT_AssignCollectionAsLevel(Operator):
         if col.name not in [c.name for c in ctx.scene.collection.children]:
             # It might be nested — link to scene root
             ctx.scene.collection.children.link(col)
+        # ...and out of its old parents (else it's in two places: its objects in two levels)
+        for parent in bpy.data.collections:
+            if parent.library is None and parent.children.get(col.name) is col:
+                try:
+                    parent.children.unlink(col)
+                except Exception as e:
+                    log(f"[collections] could not unlink '{col.name}' from '{parent.name}': {e}")
 
         _init_level_col(ctx, col, name, self.base_id, self.level_index, nick_clean, self.texture_source)
 

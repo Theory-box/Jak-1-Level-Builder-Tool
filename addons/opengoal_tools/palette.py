@@ -293,13 +293,23 @@ def _refresh_later(level_col):
 
     def run():
         _REFRESH["pending"] = False
+        _REFRESH.pop("fn", None)
         col = bpy.data.collections.get(_REFRESH["level"])
         if col is None or not _CACHE or _STATS.get("level") != col.name:
             return None
         s = col.og_bake
         show_time(_meshes(col), int(s.palette_time) if s.tod_enabled else 0, _shown_fixes(s))
         return None
+    _REFRESH["fn"] = run                     # (cancel_timers() on unregister)
     bpy.app.timers.register(run, first_interval=0.15)
+
+
+def cancel_timers():
+    """The add-on is disabled: drop a pending preview refresh."""
+    fn = _REFRESH.pop("fn", None)
+    if fn is not None and bpy.app.timers.is_registered(fn):
+        bpy.app.timers.unregister(fn)
+    _REFRESH["pending"] = False
 
 
 def time_update(self, ctx):

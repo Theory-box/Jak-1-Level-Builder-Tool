@@ -987,7 +987,7 @@ def _bg_play(name, cp_name, boot_wait=4.0, listener_wait=1.0, booted_cp=None):
 def write_quick_files(name, scene, depsgraph=None, state=None):
     """Quick Level Export's files: this level's own (.jsonc, .gd, level code; the GLB is exported
     first). Shared files are not touched: level-info.gc (checkpoints / load boundaries), entity.gc
-    (nav-mesh entries), game.gp. (Main thread.)"""
+    (nav-mesh entries), game.gp (except the level's custom-nav line). (Main thread.)"""
     state = state if state is not None else {}
     state["status"] = "Collecting scene..."
     _clean_orphaned_vol_links(scene)
@@ -1009,6 +1009,15 @@ def write_quick_files(name, scene, depsgraph=None, state=None):
     write_jsonc(name, actors, ambients, cam_actors + trigger_actors + aggro_actors + custom_actors + collect_task_triggers(scene), base_id, scene=scene)
     write_nav_gc(name, scene)
     write_gd(name, ags, code_deps, tpages, scene=scene, extras_ags=extras)
+    # (the .gd lists <level>-nav.o when the -nav.gc exists: game.gp's goal-src line for it must follow,
+    # else (mi) can't build the DGO; only this level's game.gp block is rewritten, only then)
+    from .export.navmesh import nav_gc_path as _ngp
+    try:
+        _gp = _game_gp().read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        _gp = None
+    if _gp is not None and _ngp(name).exists() != (f'(goal-src "levels/{name}/{name}-nav.gc"' in _gp):
+        patch_game_gp(name, code_deps, scene=scene)
     _lv_objs = _level_objects(scene)
     from .export.level_tools import ensure_level_tools
     ensure_level_tools()          # shared code: only written when missing / changed

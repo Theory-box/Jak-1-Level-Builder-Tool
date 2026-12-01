@@ -175,6 +175,7 @@ def on_depsgraph(scene, depsgraph, objs=None, curves=None):
     _PENDING.update(todo)
 
     def _run():
+        _TIMERS.discard(_run)
         try:
             for n in todo:
                 ob = bpy.data.objects.get(n)
@@ -186,7 +187,11 @@ def on_depsgraph(scene, depsgraph, objs=None, curves=None):
         finally:
             _PENDING.difference_update(todo)
         return None
+    _TIMERS.add(_run)                      # (cancelled if the add-on is disabled first)
     bpy.app.timers.register(_run, first_interval=0.0)
+
+
+_TIMERS: set = set()
 
 
 def _upd(self, ctx):
@@ -246,6 +251,11 @@ def register_props():
 
 
 def unregister_props():
+    for fn in list(_TIMERS):               # (pending place-on-path runs: not after the add-on is gone)
+        if bpy.app.timers.is_registered(fn):
+            bpy.app.timers.unregister(fn)
+    _TIMERS.clear()
+    _PENDING.clear()
     for a in ("og_distribute", "og_distribute_count", "og_place_on_path"):
         try: delattr(bpy.types.Object, a)
         except Exception: pass

@@ -612,6 +612,14 @@ def actor_uid(name, etype):
 LAST_ACTORS = {}       # lump name -> object name of the last actor import (nav-mesh links)
 
 
+def level_actor_objects(scene):
+    """The ACTOR_ objects of the active level (every scene actor without a
+    level): link lookups never bind to a same-named actor of another level."""
+    from .collections import _level_objects, _active_level_col
+    objs = _level_objects(scene, exclude_no_export=False) if _active_level_col(scene) is not None else scene.objects
+    return [o for o in objs if o.name.startswith("ACTOR_")]
+
+
 def import_actors(ctx, entries):
     from . import db
     from .data import _actor_set_link
@@ -668,7 +676,8 @@ def import_actors(ctx, entries):
                     o.scale = (float(v[0]), float(v[2]), float(v[1]))
                     rest.pop("scale")
             # paths
-            for k in [k for k in rest if re.fullmatch(r"path[a-z]?|pathspawn", k) and _ltype(rest[k]) in ("vector4m", "vector")]:
+            # (path1..path8 too: as a custom row their w stayed in game units)
+            for k in [k for k in rest if re.fullmatch(r"path[a-z0-9]?|pathspawn", k) and _ltype(rest[k]) in ("vector4m", "vector")]:
                 if db.uses_waypoints(etype):
                     if _make_path(ctx, o, k, rest[k], rest.get(k + "-k")):
                         rest.pop(k)
@@ -696,10 +705,10 @@ def import_actors(ctx, entries):
             continue
     # links, now that every imported actor exists
     from .collections import actor_lump_name
-    by_export = {actor_lump_name(o.name): o for o in bpy.context.scene.objects if o.name.startswith("ACTOR_")}
+    level_objs = level_actor_objects(bpy.context.scene)
+    by_export = {actor_lump_name(o.name): o for o in level_objs}
     # actors imported before (another batch): by their name in the game files
-    by_import = {o["og_import_name"]: o for o in bpy.context.scene.objects
-                 if o.name.startswith("ACTOR_") and isinstance(o.get("og_import_name"), str)}
+    by_import = {o["og_import_name"]: o for o in level_objs if isinstance(o.get("og_import_name"), str)}
     unknown = 0
     for o, etype, links in pending:
         for k, names in links.items():

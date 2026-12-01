@@ -162,6 +162,40 @@ def check_volumes(scene):
     return issues
 
 
+def check_volume_shapes(scene):
+    """VOL_ meshes: the game tests a volume as the inside of all its face planes (convex, closed,
+    faces pointing out); other shapes trigger in the wrong places."""
+    issues = []
+    for vol in _vol_objs(scene):
+        if vol.type != "MESH" or not vol.data.polygons:
+            continue
+        me, mw = vol.data, vol.matrix_world
+        vs = [mw @ v.co for v in me.vertices]
+        edges = {}
+        for p in me.polygons:
+            for ek in p.edge_keys:
+                edges[ek] = edges.get(ek, 0) + 1
+        if any(n != 2 for n in edges.values()):
+            issues.append(_issue("WARNING",
+                f"'{vol.name}' is not closed (the game tests it as convex).", vol.name))
+            continue
+        planes, svol = [], 0.0
+        for p in me.polygons:
+            pts = [vs[i] for i in p.vertices]
+            for k in range(1, len(pts) - 1):
+                svol += pts[0].dot(pts[k].cross(pts[k + 1])) / 6.0
+            n = (pts[1] - pts[0]).cross(pts[2] - pts[0]) if len(pts) >= 3 else None
+            if n is not None and n.length > 1e-9:
+                planes.append((n.normalized(), pts[0]))
+        if svol < 0:
+            issues.append(_issue("WARNING",
+                f"'{vol.name}': faces point inward (Recalculate Outside).", vol.name))
+        elif any((v - o).dot(n) > 0.001 for n, o in planes for v in vs):
+            issues.append(_issue("WARNING",
+                f"'{vol.name}' is concave: the game tests it as convex.", vol.name))
+    return issues
+
+
 # ---------------------------------------------------------------------------
 # Check 6 — Spawn points
 # ---------------------------------------------------------------------------
@@ -511,6 +545,7 @@ _REGISTERED_CHECKS = [
     check_battlecontrollers,
     check_actor_links,
     check_volumes,
+    check_volume_shapes,
     check_spawn_points,
     check_duplicate_names,
     check_camera_targets,

@@ -45,18 +45,32 @@ FEATURES = {
 }
 
 _CACHE: dict = {}
+_FAILED_AT: dict = {}          # key -> time a detection failed (tried again after _RETRY seconds)
+_RETRY = 60.0
 
 
 def clear_cache():
     _CACHE.clear()
+    _FAILED_AT.clear()
+
+
+def _failed(v):
+    return v is None or (isinstance(v, dict) and v.get("kind") == "unknown" and not v.get("ran_gk"))
 
 
 def _cached(key, fn):
+    import time
+    now = time.monotonic()
+    if key in _FAILED_AT and now - _FAILED_AT[key] > _RETRY:
+        _CACHE.pop(key, None)                # (a failure isn't kept until Re-check: paths set later are seen)
+        del _FAILED_AT[key]
     if key not in _CACHE:
         try:
             _CACHE[key] = fn()
         except Exception:
             _CACHE[key] = None
+        if _failed(_CACHE[key]):
+            _FAILED_AT[key] = now
     return _CACHE[key]
 
 
@@ -152,9 +166,22 @@ def game_info() -> dict:
             info["kind"] = "mod-base"
             return info
         if gk.exists():
-            r = subprocess.run([str(gk), "--version"], capture_output=True, text=True, timeout=10,
-                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            m = re.search(r"v(\d+\.\d+\.\d+)", r.stdout + r.stderr)
+            # the launcher keeps each release in a folder named after it (versions/official/v0.3.8):
+            # read that first, no process started from a panel draw
+            m = re.fullmatch(r"v?(\d+\.\d+\.\d+)", gk.parent.name)
+            if m:
+                info["kind"], info["version"] = "release", m.group(1)
+                return info
+            # (3 s at most: this can run from a panel draw, on the UI thread; not
+            # retried every minute like other failures, only by Re-check)
+            info["ran_gk"] = True
+            try:
+                r = subprocess.run([str(gk), "--version"], capture_output=True, text=True, timeout=3,
+                                   encoding="utf-8", errors="replace",
+                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            except (subprocess.SubprocessError, OSError):
+                return info
+            m = re.search(r"v(\d+\.\d+\.\d+)", (r.stdout or "") + (r.stderr or ""))
             if m:
                 info["kind"], info["version"] = "release", m.group(1)
         return info
@@ -189,11 +216,21 @@ def _has_commit(root, commit):
 
 
 def _probe(name):
+    # with the version set by hand, a probe whose file is missing can't tell
+    # (None: the override's version rules decide) instead of saying "no"
+    by_hand = _override()[0] != "AUTO"
     if name == "builtin_cameras":
         from .export.scene import builtin_cameras_supported
-        return builtin_cameras_supported()
+        ok = builtin_cameras_supported()
+        if not ok and by_hand:
+            from .export.paths import _goal_src
+            if not (_goal_src() / "engine" / "entity" / "entity-h.gc").exists():
+                return None
+        return ok
     if name == "mod_settings":
-        return mod_settings_path().exists()
+        if mod_settings_path().exists():
+            return True
+        return None if by_hand else False
     if name == "task_max_enum":
         from .paths_core import data
         p = data() / "goal_src" / "jak1" / "engine" / "game" / "game-info.gc"

@@ -226,6 +226,8 @@ def _strip_level_registrations(name):
         def strip_level(txt):
             txt = re.sub(r'\(build-custom-level "' + re.escape(name) + r'"\)\n', '', txt)
             txt = re.sub(r'\(custom-level-cgo "[^"]*" "' + re.escape(name) + r'/[^"]+\"\)\n', '', txt)
+            # (Always Include goal-src lines can name any path: they go by their "; og-include <level>" tag)
+            txt = re.sub(r'(?m)^[^\n]*; og-include ' + re.escape(name) + r'\n', '', txt)
             return re.sub(r'\(goal-src "levels/' + re.escape(name) + r'/[^"]+\"[^)]*\)\n', '', txt)
         if rewrite(gp_path, strip_level):
             msgs.append(f"Cleaned game.gp entries for '{name}'")

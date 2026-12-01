@@ -32,7 +32,9 @@ _ENTRIES = []          # parsed entries: {"cat", "name", "info", "data", "source
 
 # ── GOAL reader ──────────────────────────────────────────────────────────────
 
-_TOKEN = re.compile(r"""\s+|;[^\n]*|\#\|.*?\|\#|"(?:\\.|[^"\\])*"|[()]|'|[^\s()";']+""", re.S)
+# (#\( #\) #\a #\space: char literals are one atom, else their paren
+# misaligned the forms; an unterminated string runs to the end of the text)
+_TOKEN = re.compile(r"""\s+|;[^\n]*|\#\|.*?\|\#|\#\\.[^\s()";']*|"(?:\\.|[^"\\])*(?:(?P<q>")|\\?\Z)|[()]|'|[^\s()";']+""", re.S)
 
 
 def read_sexprs(text):
@@ -40,10 +42,13 @@ def read_sexprs(text):
     (a string literal keeps its quotes); 'x reads as ["quote", x]."""
     out, stack = [], [[]]
     qs = [0]                                    # per depth: pending quote count
+    unterminated = False
     for m in _TOKEN.finditer(text):
         t = m.group(0)
         if t[0].isspace() or t[0] == ";" or t.startswith("#|"):
             continue
+        if t[0] == '"' and m.group("q") is None:
+            unterminated = True
         if t == "'":
             qs[-1] += 1
             continue
@@ -63,6 +68,11 @@ def read_sexprs(text):
             item = ["quote", item]
             qs[-1] -= 1
         stack[-1].append(item)
+    if unterminated or len(stack) > 1:
+        # (the unclosed last form is left out: say so instead of dropping it silently)
+        from .export import log
+        log("[import] GOAL text: " + ("an unterminated string; " if unterminated else "")
+            + (f"the last form is not closed ({len(stack) - 1} missing ')'): left out" if len(stack) > 1 else "read to the end"))
     return stack[0]
 
 
@@ -227,14 +237,29 @@ def _json_values(js):
     return out
 
 
+_STRIPPED = [None, None]    # (text, comment-stripped text) of the last text read
+
+
+def _stripped(s):
+    """strip_jsonc of the text, once per text (it's a char-by-char loop: a
+    text with no "/" only needs the trailing commas removed)."""
+    if _STRIPPED[0] is not s and _STRIPPED[0] != s:
+        if "/" in s:
+            from .export.includes import strip_jsonc
+            _STRIPPED[1] = strip_jsonc(s)
+        else:
+            _STRIPPED[1] = re.sub(r",(\s*[}\]])", r"\1", s)
+        _STRIPPED[0] = s
+    return _STRIPPED[1]
+
+
 def parse_text(text, source):
     """Entries found in a file's / the clipboard's text: JSON (whole or in
     parts) and GOAL forms."""
-    from .export.includes import strip_jsonc
     s = text.lstrip("\ufeff")
     out = []
     if "{" in s or "[" in s:
-        for v in _json_values(strip_jsonc(s)):
+        for v in _json_values(_stripped(s)):
             out += _json_entries(v, source)
     if "(new 'static" in s or "static-load-boundary" in s:
         out += _goal_entries(s, source)
@@ -375,6 +400,10 @@ class OG_OT_GoalImportRun(bpy.types.Operator):
 
     def execute(self, ctx):
         picked = [entry(r) for r in _state(ctx).rows if r.pick]
+        if picked and not _ENTRIES:
+            # (the parsed entries live in this module: Reload Scripts emptied them, the rows stayed)
+            self.report({"ERROR"}, "The loaded file list was reset: load the file again")
+            return {"CANCELLED"}
         picked = [e for e in picked if e is not None]
         by_cat = {}
         for e in picked:
@@ -498,10 +527,34 @@ CLASSES = (
 )
 
 
+@bpy.app.handlers.persistent
+def _on_load_post(*_args):
+    """A .blend was opened: forget the last import's actor / checkpoint names
+    (they named objects of the other file) and the loaded list (its rows
+    pointed into this session's entries)."""
+    global _ENTRIES
+    from .goal_import_actors import LAST_ACTORS
+    from .goal_import_gc import LAST_CHECKPOINTS
+    LAST_ACTORS.clear()
+    LAST_CHECKPOINTS.clear()
+    _ENTRIES = []
+    try:
+        for wm in bpy.data.window_managers:
+            st = getattr(wm, "og_goal_import", None)
+            if st is not None:
+                st.rows.clear()
+    except (AttributeError, RuntimeError):
+        pass
+
+
 def register_props():
     bpy.types.WindowManager.og_goal_import = PointerProperty(type=OGGoalImport)
+    if _on_load_post not in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.append(_on_load_post)
 
 
 def unregister_props():
+    while _on_load_post in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.remove(_on_load_post)
     if hasattr(bpy.types.WindowManager, "og_goal_import"):
         del bpy.types.WindowManager.og_goal_import

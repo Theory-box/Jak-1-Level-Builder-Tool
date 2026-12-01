@@ -630,7 +630,8 @@ class OG_OT_SpawnCamera(Operator):
     def execute(self, ctx):
         n = len([o for o in _level_objects(ctx.scene)
                  if o.name.startswith("CAMERA_") and o.type == "CAMERA"])
-        cam_name = f"CAMERA_{n}"
+        from ..collections import free_object_name
+        cam_name = free_object_name("CAMERA_", n)    # (CAMERA_n of another level / scene: no ".001")
         at = ctx.scene.og_props.camera_spawn_at
         rv3d = ctx.space_data.region_3d if ctx.space_data and ctx.space_data.type == "VIEW_3D" else None
         if rv3d is None:
@@ -874,7 +875,7 @@ class OG_OT_SpawnCamAlign(Operator):
             self.report({"ERROR"}, "Select a CAMERA_N camera first")
             return {"CANCELLED"}
         align_name = sel.name + "_ALIGN"
-        if ctx.scene.objects.get(align_name):
+        if bpy.data.objects.get(align_name):        # (any scene: a clash would make ".001")
             self.report({"WARNING"}, f"{align_name} already exists")
             return {"CANCELLED"}
         _object_mode(ctx)
@@ -902,7 +903,7 @@ class OG_OT_SpawnCamPivot(Operator):
             self.report({"ERROR"}, "Select a CAMERA_N camera first")
             return {"CANCELLED"}
         pivot_name = sel.name + "_PIVOT"
-        if ctx.scene.objects.get(pivot_name):
+        if bpy.data.objects.get(pivot_name):        # (any scene: a clash would make ".001")
             self.report({"WARNING"}, f"{pivot_name} already exists")
             return {"CANCELLED"}
         _object_mode(ctx)
@@ -931,10 +932,17 @@ class OG_OT_SpawnCamLookAt(Operator):
             self.report({"ERROR"}, "Select a CAMERA_N camera first")
             return {"CANCELLED"}
         look_name = sel.name + "_LOOKAT"
+        old = bpy.data.objects.get(look_name)
+        if old is not None:
+            # (a new one would get ".001" while the camera kept the old name: use the existing one)
+            sel["og_cam_look_at"] = old.name
+            self.report({"WARNING"}, f"{old.name} already exists: the camera looks at it")
+            return {"FINISHED"}
         _object_mode(ctx)
         bpy.ops.object.empty_add(type="ARROWS", location=ctx.scene.cursor.location)
         o = ctx.active_object
         o.name = look_name
+        look_name = o.name                  # (the name Blender really gave it)
         o.show_name = True
         o.empty_display_size = 0.4
         o.color = (1.0, 0.8, 0.0, 1.0)

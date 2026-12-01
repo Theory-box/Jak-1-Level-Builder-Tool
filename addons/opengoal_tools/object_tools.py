@@ -448,6 +448,15 @@ still apply are kept, previews updated. "All objects" deletes the converted mesh
         s = ctx.scene.og_convert
         return ctx.mode == "OBJECT" and bool(s.target)
 
+    def invoke(self, ctx, event):
+        s = ctx.scene.og_convert
+        n = sum(1 for o in convert_targets(ctx, s.mode) if o.type != "EMPTY") if s.mode == "ALL" else 0
+        if n:                                  # (meshes / curves are deleted: ask first)
+            return ctx.window_manager.invoke_confirm(self, event, title="Convert Entities",
+                                                     message=f"{n} mesh / curve object(s) are replaced and DELETED",
+                                                     confirm_text="Convert", icon="WARNING")
+        return self.execute(ctx)
+
     def execute(self, ctx):
         from .data import ENTITY_DEFS
         s = ctx.scene.og_convert
@@ -487,6 +496,10 @@ still apply are kept, previews updated. "All objects" deletes the converted mesh
                 _repoint(old, new.name)
                 for c in [c for c in src.children if _is_any_preview(c)]:
                     bpy.data.objects.remove(c, do_unlink=True)
+                for c in list(src.children):   # (other children stay where they are)
+                    mw = c.matrix_world.copy()
+                    c.parent = src.parent
+                    c.matrix_world = mw
                 bpy.data.objects.remove(src, do_unlink=True)
                 new_objs.append(new)
         finally:

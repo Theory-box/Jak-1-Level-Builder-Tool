@@ -267,36 +267,60 @@ class OG_OT_ReloadAddon(Operator):
     bl_description = "Reload the OpenGOAL addon from disk without restarting Blender"
 
     def execute(self, ctx):
-        import importlib, sys
-        # Find our module name in sys.modules
-        mod_name = None
-        for name, mod in list(sys.modules.items()):
-            if hasattr(mod, "__file__") and mod.__file__ and "opengoal_tools" in mod.__file__:
-                mod_name = name
-                break
-        if mod_name is None:
-            self.report({"ERROR"}, "Could not find opengoal_tools in sys.modules")
-            return {"CANCELLED"}
-        try:
-            # Unregister current version
-            mod.unregister()
-            # Force reload from disk — bypasses all caches
-            mod = sys.modules[mod_name]
-            importlib.reload(mod)
-            # Re-register the freshly loaded version
-            mod.register()
-            self.report({"INFO"}, f"Reloaded {mod_name} from disk ✓")
-        except Exception as e:
-            self.report({"ERROR"}, f"Reload failed: {e}")
-            return {"CANCELLED"}
+        mod = _addon_module()
+        # (after this operator returns: every opengoal_tools.* module is dropped and imported again,
+        # not only the package; a failing new version is reported and the previous one put back)
+        bpy.app.timers.register(lambda: (_reload_addon_checked(mod), None)[1], first_interval=0.05)
+        self.report({"INFO"}, f"Reloading {mod} from disk…")
         return {"FINISHED"}
 
 
+def _reload_addon_checked(mod: str) -> None:
+    """reload_addon_full; if the new version fails to enable, the error is shown
+    and the modules that were loaded before are enabled again."""
+    import os, sys, traceback, addon_utils
+    old = {n: m for n, m in sys.modules.items() if n == mod or n.startswith(mod + ".")}
+    errors = []
+    ok = reload_addon_full(mod, handle_error=lambda ex: errors.append(
+        "".join(traceback.format_exception(type(ex), ex, ex.__traceback__))))
+    if ok is not None:
+        print(f"[OpenGOAL] Reloaded {mod} from disk")
+        return
+    msg = (errors[-1].strip().splitlines() or ["unknown error"])[-1] if errors else "unknown error"
+    for e in errors:
+        print(f"[OpenGOAL] Reload failed:\n{e}")
+    restored = False
+    try:
+        for n in [n for n in sys.modules if n == mod or n.startswith(mod + ".")]:
+            del sys.modules[n]
+        sys.modules.update(old)
+        pkg = old.get(mod)
+        if pkg is not None and getattr(pkg, "__file__", None):
+            pkg.__time__ = os.path.getmtime(pkg.__file__)    # (else enable() reloads the failing file again)
+        restored = addon_utils.enable(mod, default_set=False) is not None
+    except Exception as ex:
+        print(f"[OpenGOAL] Putting the previous version back failed: {ex}")
+    state = "the previous version is enabled again" if restored else \
+        "the add-on is off: fix the error, then enable it in Preferences > Add-ons"
+    print(f"[OpenGOAL] Reload failed ({msg}); {state}")
 
-def reload_addon_full(mod: str) -> None:
+    def _popup(menu, _ctx):
+        menu.layout.label(text=msg[:200], icon="ERROR")
+        menu.layout.label(text=state)
+        menu.layout.label(text="Full error: Window > Toggle System Console")
+    try:
+        wm = bpy.context.window_manager
+        with bpy.context.temp_override(window=wm.windows[0]):     # (a timer has no window)
+            wm.popup_menu(_popup, title="Reload Addon failed", icon="ERROR")
+    except Exception:
+        pass
+
+
+def reload_addon_full(mod: str, handle_error=None):
     """Disable the addon, drop every one of its modules, enable it again — so
     db.py re-reads the database and every table built from it is rebuilt.
-    Preference values are carried over."""
+    Preference values are carried over. Returns the enabled module (None if
+    enabling failed; handle_error(exception) gets the error)."""
     import sys, addon_utils
     a = bpy.context.preferences.addons.get(mod)
     keep = {}
@@ -310,15 +334,16 @@ def reload_addon_full(mod: str) -> None:
     addon_utils.disable(mod, default_set=False)
     for name in [n for n in sys.modules if n == mod or n.startswith(mod + ".")]:
         del sys.modules[name]
-    addon_utils.enable(mod, default_set=False)
+    new = addon_utils.enable(mod, default_set=False, handle_error=handle_error)
     a2 = bpy.context.preferences.addons.get(mod)
-    if a2:
+    if a2 and new is not None:
         for k, v in keep.items():
             try:
                 if getattr(a2.preferences, k) != v:
                     setattr(a2.preferences, k, v)
             except Exception:
                 pass
+    return new
 
 
 def _addon_module() -> str:

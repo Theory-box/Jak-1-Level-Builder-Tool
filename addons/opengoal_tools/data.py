@@ -674,6 +674,11 @@ def _build_actor_link_lumps(obj, etype):
     if links:
         for entry in links:
             if entry.target_name and entry.lump_key in by_key:
+                # (a deleted actor's link is left out: its slot keeps its place as an empty one, like
+                # an unset link; any other text is kept as typed)
+                import bpy
+                if entry.target_name.startswith("ACTOR_") and entry.target_name not in bpy.data.objects:
+                    continue
                 from .collections import actor_lump_name
                 by_key[entry.lump_key][entry.slot_index] = actor_lump_name(entry.target_name)
 

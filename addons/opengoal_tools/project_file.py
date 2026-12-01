@@ -164,7 +164,7 @@ def update_section(name, fn, p=None):
             tmp = p.with_suffix(".tmp")
             tmp.write_text(_dump(data), encoding="utf-8", newline="\n")
             os.replace(tmp, p)
-            _CACHE.clear()
+            _CACHE.clear(); _DRAW.clear()
             return data
     except (OSError, TimeoutError) as e:
         _log(f"[project] {p.name} not written: {e}")
@@ -511,7 +511,7 @@ def scan(scene=None):
                     tmp = p.with_suffix(".tmp")
                     tmp.write_text(_dump(d), encoding="utf-8", newline="\n")
                     os.replace(tmp, p)
-                    _CACHE.clear()
+                    _CACHE.clear(); _DRAW.clear()
         except (OSError, TimeoutError) as e:
             _log(f"[project] scan not written: {e}")
     return found
@@ -553,16 +553,27 @@ class OG_OT_ProjectOpen(bpy.types.Operator):
         return bpy.ops.og.open_file(filepath=str(p))
 
 
+_DRAW: dict = {}
+
+
+def _draw_data(scene, me):
+    """(file, data) for the panel: looked at once every 2 s, not on every redraw (disk stats + a parse)."""
+    key = (scene.name, me)
+    if _DRAW.get("key") != key or time.monotonic() - _DRAW.get("t", -10) > 2.0:
+        p = path()
+        _DRAW.update(key=key, t=time.monotonic(), p=p, data=load(p) if p is not None and p.exists() else empty())
+    return _DRAW["p"], _DRAW["data"]
+
+
 def draw(layout, scene):
     """Project Settings: the name, the file, the other .blends (summary)."""
     ps = scene.og_project
     layout.prop(ps, "project_name")
-    p = path()
     g = layout.column(); g.enabled = False; g.scale_y = 0.7
     me = project_name(scene)
+    p, data = _draw_data(scene, me)
     g.label(text=f"This .blend: '{me or '(unsaved)'}' in {p.name if p else 'og-project.jsonc (no data folder)'}",
             icon="FILE_TEXT")
-    data = load() if p is not None and p.exists() else empty()
     oth = others(scene, data)
     for owner, sec in sorted(oth.items()):
         lv = sorted((sec.get("levels") or {}))

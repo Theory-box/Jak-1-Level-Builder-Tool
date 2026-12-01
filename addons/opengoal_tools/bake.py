@@ -473,6 +473,8 @@ def _corner_groups(mesh, keep_sharp, angle=None, sharp_flat=None):
             if (not flat[poly_of[a]] and not flat[poly_of[b]]
                     and float(np.dot(pn[poly_of[a]], pn[poly_of[b]])) >= cos_lim):
                 for x, y in ((a, nxt[b]), (b, nxt[a])):  # same vertex on both faces
+                    if lv[x] != lv[y]:                   # (flipped face: corners don't line up)
+                        continue
                     rx, ry = find(x), find(y)
                     if rx != ry:
                         parent[rx] = ry
@@ -1266,6 +1268,9 @@ def _tod_setup(job, attr):
     cur = next(t for _k, a, _l, t in tod_times(s) if a == attr)
     if cur.world:
         sc.world = cur.world
+    else:                                    # (no world of its own: the scene's, not the last time's)
+        w = job["restore"]["world"]
+        sc.world = bpy.data.worlds.get(w) if w else None
     if s.tod_frames and sc.frame_current != cur.frame:
         sc.frame_set(cur.frame)              # Set time frame per time of day
 
@@ -1878,6 +1883,8 @@ def unregister_props():
         bpy.app.handlers.load_pre.remove(_on_load)
     if _migrate_presets in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(_migrate_presets)
+    try: _palette.cancel_timers()            # (a pending palette preview refresh)
+    except Exception: pass
     try: del bpy.types.WindowManager.og_bake_status
     except Exception: pass
     try: del bpy.types.Collection.og_bake

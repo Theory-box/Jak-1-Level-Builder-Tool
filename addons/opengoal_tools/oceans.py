@@ -124,10 +124,24 @@ def make_grid(ctx, o):
     return ob
 
 
+def slot_of(g, water):
+    """The grid's material slot index of Ocean water / No water (the export reads the material's
+    name, not the slot: a reordered / missing slot is found, or added)."""
+    want = MAT_WATER if water else MAT_NONE
+    mats = g.data.materials
+    for i, m in enumerate(mats):
+        if m is not None and m.name.startswith(want):         # (.001 copies too, like the export)
+            return i
+    water_m, none_m = setup_materials()
+    mats.append(water_m if water else none_m)
+    return len(mats) - 1
+
+
 def set_faces(g, mi, selected=False):
-    """Material mi (0 water, 1 no water) on the grid's faces (only the selected ones if asked).
+    """Water (mi 0) or no water (mi 1) on the grid's faces (only the selected ones if asked).
     In Edit Mode through bmesh, so leaving Edit Mode keeps it. Returns how many changed."""
     import bmesh
+    mi = slot_of(g, mi == 0)
     n = 0
     if g.mode == "EDIT":
         bm = bmesh.from_edit_mesh(g.data)
@@ -168,10 +182,11 @@ def load_template(ctx, o, name):
         bpy.ops.object.mode_set(mode="OBJECT")
     me = g.data
     mw = g.matrix_world
+    wi, ni = slot_of(g, True), slot_of(g, False)
     for f in me.polygons:
         c, r = cell_of(g, mw @ f.center)
         if 0 <= c < CELLS and 0 <= r < CELLS:
-            f.material_index = 0 if v["water"][r][c] == "1" else 1
+            f.material_index = wi if v["water"][r][c] == "1" else ni
     ca = me.color_attributes.get(COLOR_ATTR) or me.color_attributes.new(COLOR_ATTR, "BYTE_COLOR", "POINT")
     for vert, d in zip(me.vertices, ca.data):
         c, r = point_of(g, mw @ vert.co)
@@ -187,15 +202,19 @@ def load_template(ctx, o, name):
 def grid_problems(o):
     g = o.grid
     if o.water_from != "own" and o.color_from != "own":
-        return []
+        # (the grid only places a game map's water / colours: without one it sits at the origin)
+        return ["grey: no grid mesh: the map is centred on the origin (a grid mesh places it)"] \
+            if g is None else []
     if g is None or g.type != "MESH":
         return ["no grid mesh (Make Grid Mesh)"]
     out = []
     if len(g.data.polygons) != CELLS * CELLS:
         out.append(f"the grid mesh needs {CELLS * CELLS} faces (it has {len(g.data.polygons)})")
-    if any(abs(s - 1.0) > 1e-4 for s in g.scale) or any(abs(r) > 1e-4 for r in g.rotation_euler):
-        out.append("the grid mesh is scaled or rotated (the game's grid can't be)")
-    if abs(g.location.z) > 1e-3:
+    # (world matrix: a parent's rotation / scale counts too; the export only reads the grid's position)
+    loc, rot, sc = g.matrix_world.decompose()
+    if any(abs(s - 1.0) > 1e-4 for s in sc) or min(rot.angle, 6.283185307 - rot.angle) > 1e-4:
+        out.append("the grid mesh is scaled or rotated (also by its parent): the game's grid can't be")
+    if abs(loc.z) > 1e-3:
         out.append("grey: the sea is always at y = 0 in game")
     return out
 
@@ -272,8 +291,20 @@ class OG_OT_OceanMakeGrid(bpy.types.Operator):
     index: IntProperty(options={"HIDDEN"})
 
     def execute(self, ctx):
+        if not (0 <= self.index < len(ctx.scene.og_oceans)):
+            return {"CANCELLED"}
         o = ctx.scene.og_oceans[self.index]
+        old = o.grid
         make_grid(ctx, o)
+        # (the grid it replaces is deleted when it was one of ours that no other map uses: it stayed behind)
+        if old is not None and old.name.startswith("OCEAN_") and old.mode != "EDIT" and \
+                not any(x.grid == old for sc in bpy.data.scenes for x in getattr(sc, "og_oceans", ())):
+            me = old.data if old.type == "MESH" else None
+            bpy.data.objects.remove(old)
+            if me is not None and me.users == 0:
+                bpy.data.meshes.remove(me)
+            if o.grid is not None:
+                o.grid.name = o.grid.data.name = f"OCEAN_{clean(o.name)}"   # (not .001 now the old one is gone)
         return {"FINISHED"}
 
 
@@ -287,6 +318,8 @@ class OG_OT_OceanFill(bpy.types.Operator):
     selected: BoolProperty(options={"HIDDEN"})         # only the selected faces (Edit Mode)
 
     def execute(self, ctx):
+        if not (0 <= self.index < len(ctx.scene.og_oceans)):
+            return {"CANCELLED"}
         o = ctx.scene.og_oceans[self.index]
         g = o.grid
         if g is None or g.type != "MESH":
@@ -325,6 +358,8 @@ class OG_OT_OceanCutOut(bpy.types.Operator):
     index: IntProperty(options={"HIDDEN"})
 
     def execute(self, ctx):
+        if not (0 <= self.index < len(ctx.scene.og_oceans)):
+            return {"CANCELLED"}
         o = ctx.scene.og_oceans[self.index]
         g = o.grid
         if g is None or g.type != "MESH":
@@ -345,10 +380,11 @@ class OG_OT_OceanCutOut(bpy.types.Operator):
             bpy.ops.object.mode_set(mode="OBJECT")
         n = 0
         mw = g.matrix_world
+        ni = slot_of(g, False)
         for f in g.data.polygons:
             c = mw @ f.center
-            if f.material_index != 1 and any(x0 <= c.x <= x1 and y0 <= c.y <= y1 for x0, x1, y0, y1 in boxes):
-                f.material_index = 1
+            if f.material_index != ni and any(x0 <= c.x <= x1 and y0 <= c.y <= y1 for x0, x1, y0, y1 in boxes):
+                f.material_index = ni
                 n += 1
         g.data.update()
         self.report({"INFO"}, f"{n} cell(s) cut out")
@@ -378,6 +414,8 @@ class OG_OT_OceanTemplate(bpy.types.Operator):
         return {"RUNNING_MODAL"}
 
     def execute(self, ctx):
+        if not (0 <= self.index < len(ctx.scene.og_oceans)):
+            return {"CANCELLED"}
         o = ctx.scene.og_oceans[self.index]
         if not load_template(ctx, o, self.pick):
             return {"CANCELLED"}
@@ -449,17 +487,34 @@ def _level_warnings(scene, col):
     if not o.export:
         out.append((f"{map_symbol(o)} isn't exported (its Export box is off)", True, "ocean_map"))
     if o.grid is not None:
+        past = _past_grid(objs, o.grid, col)
+        if past:
+            out.append((f"'{past}' reaches past the ocean grid (only far ocean there)", False, "ocean_past_grid"))
+    return out
+
+
+_PAST = {}         # (level, grid, scene generation) -> first mesh past the grid ("" none)
+
+
+def _past_grid(objs, g, col):
+    """The first level mesh whose bounding box reaches past the grid: worked out again only after
+    the scene changed (custom_actors._GEN), not on every panel redraw."""
+    from .custom_actors import _GEN
+    key = (col.name, g.name, _GEN[0])
+    if key not in _PAST:
         from mathutils import Vector
-        t = o.grid.matrix_world.translation
+        t = g.matrix_world.translation
         x0, x1, y0, y1 = t.x - HALF, t.x + HALF, t.y - HALF, t.y + HALF
+        found = ""
         for ob in objs:
-            if ob.type == "MESH" and ob != o.grid and not ob.name.startswith("VOL_"):
+            if ob.type == "MESH" and ob != g and not ob.name.startswith("VOL_"):
                 pts = [ob.matrix_world @ Vector(c) for c in ob.bound_box]
                 if any(p.x < x0 or p.x > x1 or p.y < y0 or p.y > y1 for p in pts):
-                    out.append((f"'{ob.name}' reaches past the ocean grid (only far ocean there)", False,
-                                "ocean_past_grid"))
+                    found = ob.name
                     break
-    return out
+        _PAST.clear()
+        _PAST[key] = found
+    return _PAST[key]
 
 
 def _project_used(kind):

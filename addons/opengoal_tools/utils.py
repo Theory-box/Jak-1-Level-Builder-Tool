@@ -346,14 +346,19 @@ def _prop_row(layout, obj, key, label, default):
     if key not in obj:
         # Schedule write outside draw — timer fires after current redraw
         # (once per object / key, not once per redraw until it fires)
+        # (a linked object can't take it: not tried; a failed write isn't tried again either,
+        # it was rescheduled on every redraw)
         obj_name = obj.name
-        if (obj_name, key) not in _PENDING_DEFAULTS:
+        if obj.library is None and (obj_name, key) not in _PENDING_DEFAULTS:
             _PENDING_DEFAULTS.add((obj_name, key))
             def _init(name=obj_name, k=key, v=default):
-                _PENDING_DEFAULTS.discard((name, k))
                 o = bpy.data.objects.get(name)
-                if o is not None and k not in o:
-                    o[k] = v
+                try:
+                    if o is not None and k not in o:
+                        o[k] = v
+                    _PENDING_DEFAULTS.discard((name, k))
+                except (AttributeError, TypeError, RuntimeError):
+                    pass
                 return None  # don't repeat
             bpy.app.timers.register(_init, first_interval=0.0)
         # Show greyed placeholder this frame

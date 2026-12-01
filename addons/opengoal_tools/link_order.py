@@ -81,7 +81,8 @@ class OG_OT_LinkOrderDrag(bpy.types.Operator):
         if event.type in {'ESC', 'RIGHTMOUSE'}:
             state.items.move(state.index, self.start_index)
             state.index = self.start_index
-            ctx.area.tag_redraw()
+            if ctx.area is not None:         # (modal events can come without an area)
+                ctx.area.tag_redraw()
             return {'CANCELLED'}
         if event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
             return {'FINISHED'}
@@ -90,7 +91,8 @@ class OG_OT_LinkOrderDrag(bpy.types.Operator):
             dest = max(0, min(len(state.items)-1, self.start_index + round((self.start_y-event.mouse_y)/row_height)))
             state.items.move(state.index, dest)
             state.index = dest
-            ctx.area.tag_redraw()
+            if ctx.area is not None:
+                ctx.area.tag_redraw()
         return {'RUNNING_MODAL'}
 
 

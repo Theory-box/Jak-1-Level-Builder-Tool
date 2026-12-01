@@ -332,11 +332,13 @@ def import_navmeshes(ctx, entries):
     from .operators.links import _link_navmesh
     from .export.navmesh import NAV_MATERIALS
     from .goal_import import all_entries
-    from .goal_import_actors import LAST_ACTORS
+    from .goal_import_actors import LAST_ACTORS, level_actor_objects
     from .collections import actor_lump_name
     made, skipped = [], []
-    by_lump = {actor_lump_name(o.name): o for o in ctx.scene.objects if o.name.startswith("ACTOR_")}
-    by_lump.update({k: bpy.data.objects[v] for k, v in LAST_ACTORS.items() if v in bpy.data.objects})
+    # (the active level's actors only: never another level's same-named actor / custom-nav rows)
+    by_lump = {actor_lump_name(o.name): o for o in level_actor_objects(ctx.scene)}
+    in_level = {o.name for o in by_lump.values()}
+    by_lump.update({k: bpy.data.objects[v] for k, v in LAST_ACTORS.items() if v in in_level})
     aid_lump = {}
     for x in all_entries():
         a = x.get("aid", x["data"].get("aid") if isinstance(x.get("data"), dict) else None)

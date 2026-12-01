@@ -107,6 +107,7 @@ def _link_navmesh(scene, nm, actors):
     ensure_nav_materials(nm)
     for a in actors:
         a["og_navmesh_link"] = nm.name
+        a.update_tag()          # (custom props don't notify the depsgraph: the panels' cached scans follow it)
     return nm
 
 
@@ -277,6 +278,7 @@ class OG_OT_UnlinkNavMesh(Operator):
         for o in objs:
             if "og_navmesh_link" in o:
                 del o["og_navmesh_link"]
+                o.update_tag()      # (the panels' cached scans follow it)
                 count += 1
         self.report({"INFO"}, f"Unlinked {count} actor(s)")
         return {"FINISHED"}
@@ -389,6 +391,7 @@ class OG_OT_PathShare(Operator):
                 continue
             o.og_waypoint_sources.clear()
             _actor_set_link(o, "path-actor", 0, actor.name)
+            o.update_tag()          # (the panels' cached scans follow it)
             moved.append(o.name)
         msg = f"{len(moved)} actor(s) now use the path of {actor.name}"
         if skipped:
@@ -416,6 +419,7 @@ class OG_OT_NavMeshShare(Operator):
         for o in others:
             del o["og_navmesh_link"]
             _actor_set_link(o, "nav-mesh-actor", 0, actor.name)
+            o.update_tag()          # (the panels' cached scans follow it)
         self.report({"INFO"}, f"{len(others)} actor(s) now use the nav-mesh of {actor.name}")
         return {"FINISHED"}
 

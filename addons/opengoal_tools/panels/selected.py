@@ -27,6 +27,21 @@ from ..utils import _is_linkable, _draw_platform_settings, _prop_row
 from .. import model_preview as _mp
 
 
+_SCANS: dict = {}
+
+
+def _scan_cached(key, fn):
+    """fn() (a scan of the scene's objects) worked out again only after the
+    scene changed (custom_actors._GEN), not on every panel redraw."""
+    from ..custom_actors import _GEN
+    if _SCANS.get("__gen__") != _GEN[0]:
+        _SCANS.clear()
+        _SCANS["__gen__"] = _GEN[0]
+    if key not in _SCANS:
+        _SCANS[key] = fn()
+    return _SCANS[key]
+
+
 def _entity_passes_filter(etype, props):
     """Return True if this entity should be visible given the current tpage filter.
 
@@ -636,10 +651,8 @@ def _draw_selected_navmesh(layout, sel):
     layout.label(text=sel.name, icon="MOD_MESHDEFORM")
 
     # Find which actors reference this mesh
-    linked_actors = []
-    for o in bpy.data.objects:
-        if o.get("og_navmesh_link") == sel.name:
-            linked_actors.append(o.name)
+    linked_actors = _scan_cached(("nav_users", sel.name), lambda: [
+        o.name for o in bpy.data.objects if o.get("og_navmesh_link") == sel.name])
 
     if linked_actors:
         box = layout.box()
@@ -661,10 +674,11 @@ def _draw_selected_navmesh(layout, sel):
     except Exception:
         pass
     from ..export.navmesh import nav_issues, nav_soft_issues
-    for issue in nav_issues(sel):
+    hard, soft = _scan_cached(("nav_issues", sel.name), lambda: (nav_issues(sel), nav_soft_issues(sel)))
+    for issue in hard:
         w = layout.row(); w.alert = True
         w.label(text=issue, icon="ERROR")
-    for issue in nav_soft_issues(sel):        # soft: works, enemies can't use all of it
+    for issue in soft:        # soft: works, enemies can't use all of it
         layout.label(text=issue, icon="INFO")
     from ..nav_ui import draw_nav_extras
     draw_nav_extras(layout, sel)

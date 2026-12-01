@@ -508,17 +508,24 @@ CLASSES = (OGWarningSettings, OG_OT_RequiredPopup, OG_OT_RequiredLevelPopup)
 # Rebuilt after an edit: any depsgraph update that isn't only a move (see
 # _on_depsgraph), any addon operator (track_operators: link / path list edits
 # send no depsgraph update), undo / redo, file load.
-_CACHE = {"dirty": True, "by_actor": {}, "soft": {}, "names": set()}
+_CACHE = {"dirty": True, "by_actor": {}, "soft": {}, "names": set(), "key": None}
 
 
 def mark_dirty(*_a):
     _CACHE["dirty"] = True
 
 
+def _cache_key(scene):
+    # (another scene / active level shows its own warnings: switching sends no edit)
+    props = getattr(scene, "og_props", None)
+    return (scene.name, str(getattr(props, "active_level", "") or "") if props is not None else "")
+
+
 def level_missing(scene):
     """{actor name: missing list} for every actor of the active level with
-    something missing. Cached until the next edit."""
-    if _CACHE["dirty"]:
+    something missing. Cached until the next edit (or another scene / level)."""
+    key = _cache_key(scene)
+    if _CACHE["dirty"] or _CACHE["key"] != key:
         from .export.navmesh import nav_pass
         nav_pass(True)
         try:
@@ -547,6 +554,7 @@ def _rebuild(scene):
     _CACHE["by_actor"] = res
     _CACHE["soft"] = sres
     _CACHE["names"] = {o.name for o in objs}
+    _CACHE["key"] = _cache_key(scene)
     _CACHE["dirty"] = False
 
 

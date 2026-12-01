@@ -48,17 +48,25 @@
         (set! v1-1 (or (not *target*) (not (logtest? (-> *target* state-flags) (state-flags grabbed))))))
       (sound-play "prec-button1" :pitch -1)
       0
-      (let ((gp-2 #f))
+      ;; (no snowcam sends 'die here: once down, it goes on to idle-down when its camera is over,
+      ;; at the latest 10 s after; it stayed in this state, actor-pause off, for good)
+      (let ((gp-2 #f)
+            (cam (the-as handle #f)))
         (loop
           (let ((s5-1 (new 'stack-no-clear 'vector))
                 (f0-1 (+ -1433.6 (-> self orig-trans y))))
             (set! (-> s5-1 quad) (-> self root trans quad))
             (cond
               ((= (-> s5-1 y) f0-1)
-               (when (not gp-2)
-                 (set! gp-2 #t)
-                 (send-to-all (-> self link) 'notice)
-                 (lt-pov-play-start (-> self root trans) (lt-pov-play-mode (-> self entity)))))   ;; its Camera (Actor Settings)
+               (cond
+                 ((not gp-2)
+                  (set! gp-2 #t)
+                  (set-time! (-> self state-time))
+                  (send-to-all (-> self link) 'notice)
+                  (set! cam (lt-pov-play-start (-> self root trans) (lt-pov-play-mode (-> self entity)))))   ;; its Camera (Actor Settings)
+                 ((or (time-elapsed? (-> self state-time) (seconds 10))
+                      (and (not (lt-pov-play-busy? cam)) (time-elapsed? (-> self state-time) (seconds 1))))
+                  (go snow-switch-idle-down))))
               (else
                (set! (-> s5-1 y) (seek-with-smooth (-> self root trans y) f0-1 (* 6144.0 (seconds-per-frame)) 0.2 204.8))
                (move-to-point! (-> self root) s5-1))))

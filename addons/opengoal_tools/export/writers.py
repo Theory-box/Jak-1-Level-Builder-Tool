@@ -1167,8 +1167,20 @@ def patch_game_gp(name, code_deps=None, scene=None):
 
 def export_glb(ctx, name):
     # every export starts here (main thread): clean a renamed level's old files first
-    from ..level_rename import before_export
-    before_export(ctx.scene, _active_level_col(ctx.scene), name)
+    from ..level_rename import before_export, pending_old_name, old_name_owner, KEY as _OLD_KEY
+    _col = _active_level_col(ctx.scene)
+    _old = pending_old_name(_col) if _col is not None else ""
+    if _old and _old != name:
+        # (a copy (Save As) of another .blend renamed its level: the old name's files are that .blend's
+        # (its og-project.jsonc section records them), so they stay; only this level forgets the old name)
+        _owner = old_name_owner(ctx.scene, _old)
+        if _owner:
+            from ..collections import retarget_tasks
+            if retarget_tasks(ctx.scene, _old, _col.name):
+                log(f"[rename clean] tasks of '{_old}' now belong to '{_col.name}'")
+            log(f"[rename clean] '{_old}' is a level of '{_owner}' in the project: its files stay")
+            _col[_OLD_KEY] = name
+    before_export(ctx.scene, _col, name)
     from ..export_filter import allowed as _allowed
     if not _allowed("glb", ctx.scene):
         return None

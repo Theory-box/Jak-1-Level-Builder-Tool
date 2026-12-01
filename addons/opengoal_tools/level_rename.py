@@ -199,6 +199,10 @@ class OG_OT_CleanOldLevelName(bpy.types.Operator):
         old = pending_old_name(col) if col is not None else ""
         if not old:
             return {"CANCELLED"}
+        owner = old_name_owner(ctx.scene, old)
+        if owner:                        # (another .blend's level: its files stay)
+            self.report({"WARNING"}, f"'{old}' is a level of '{owner}' in the project: its files stay")
+            return {"CANCELLED"}
         remove_level_files(old)
         new = _level_name(col)
         n = repoint_references(old, new, ctx.scene)
@@ -228,19 +232,52 @@ It isn't a level of this .blend: make sure no other .blend still uses it"""
         return {"FINISHED"}
 
 
+def old_name_owner(scene, old):
+    """The project section (another .blend) that still records level `old`, or None.
+    (a Save As copy renaming its level must not delete the original's files; a section of this same
+    .blend file is its own former name: adopt_renamed's)"""
+    from . import project_file as _pf
+    me = bpy.data.filepath.replace("\\", "/")
+    try:
+        return next((k for k, sec in _pf.others(scene).items()
+                     if old in (sec.get("levels") or {}) and not (me and sec.get("file") == me)), None)
+    except Exception:
+        return None
+
+
+_DRAW_CACHE = {}                         # (scene, old, name) -> (time, owner, files exist)
+
+
+def _draw_info(scene, old, name):
+    """The project owner of the old name / the new name's files on disk: looked up at most every 2 s
+    (they were read from disk on every redraw)."""
+    import time
+    key = (scene.name, old, name)
+    hit = _DRAW_CACHE.get(key)
+    if hit is None or time.monotonic() - hit[0] > 2.0:
+        _DRAW_CACHE.clear()
+        hit = (time.monotonic(), old_name_owner(scene, old) if old else None, level_files_exist(name))
+        _DRAW_CACHE[key] = hit
+    return hit[1], hit[2]
+
+
 def draw_name_warning(layout, col):
     """Under the level name: the old name's files that will be cleaned / a clash."""
     old = pending_old_name(col)
     scene = bpy.context.scene
+    name = _level_name(col)
+    owner, exists = _draw_info(scene, old, name)
     if old:
         box = layout.box()
         auto = getattr(scene.og_props, "og_clean_renamed", True)
-        r = box.row(); r.alert = not auto
-        r.label(text=(f"Old files of '{old}' are removed on the next export" if auto
-                      else f"Old files of '{old}' stay (auto clean is off)"), icon="INFO" if auto else "ERROR")
-        box.operator("og.clean_old_level_name", icon="TRASH")
-    name = _level_name(col)
-    if str(col.get(KEY, "") or "") != name and level_files_exist(name):
+        r = box.row(); r.alert = not auto and not owner
+        if owner:
+            r.label(text=f"Old files of '{old}' stay: '{owner}' uses that level", icon="INFO")
+        else:
+            r.label(text=(f"Old files of '{old}' are removed on the next export" if auto
+                          else f"Old files of '{old}' stay (auto clean is off)"), icon="INFO" if auto else "ERROR")
+            box.operator("og.clean_old_level_name", icon="TRASH")
+    if str(col.get(KEY, "") or "") != name and exists:
         w = layout.row(); w.alert = True
         w.label(text=f"'{name}' already has level files (another .blend?): exporting overwrites them", icon="ERROR")
 

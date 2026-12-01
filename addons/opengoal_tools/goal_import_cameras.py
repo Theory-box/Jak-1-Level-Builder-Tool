@@ -18,19 +18,21 @@ _ROLES = ("vol", "pvol", "cutoutvol")
 
 def _group(entries):
     """[(name, [entries])]: "<name>-<n>" joins "<name>" when only the volume differs."""
+    # (done by entry, not by name: a same-named camera from another file is
+    # its own camera, given a free name, instead of silently skipped)
     groups, done = [], set()
     for e in entries:
         try:
-            if e["name"] in done:
+            if id(e) in done:
                 continue
             base = e["name"]
             members = [e]
             for o in entries:
                 m = re.fullmatch(re.escape(base) + r"-(\d+)", o["name"])
-                if m and o["name"] not in done and _same(o["data"], e["data"]):
+                if m and id(o) not in done and o.get("source") == e.get("source") and _same(o["data"], e["data"]):
                     members.append(o)
             for x in members:
-                done.add(x["name"])
+                done.add(id(x))
             groups.append((base, members))
         except (IndexError, KeyError, TypeError, ValueError, AttributeError) as _err:
             # (one malformed entry is reported and skipped: the others still import)

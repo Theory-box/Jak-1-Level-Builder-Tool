@@ -175,7 +175,12 @@ def export_oceans(scene):
     from .. import oceans as O
     from ..moods import group_name
     from .moods_export import LT_DIR, _register, _unregister
-    errs = [f"ocean {i + 1}: {t}" for i, t in O.problems(scene) if not t.startswith("grey:")]
+    from ..collections import _active_level_col
+    # (only the maps this build writes: the always-loaded ones and the active level's own; another
+    # level's "with its levels" map with a problem no longer stops every build)
+    mine = O.level_ocean(scene, _active_level_col(scene))
+    used = {i for i, o in enumerate(scene.og_oceans) if o.place == "game" or o == mine}
+    errs = [f"ocean {i + 1}: {t}" for i, t in O.problems(scene) if not t.startswith("grey:") and i in used]
     if errs:
         for e in errs:
             log(f"[oceans] {e}")
@@ -201,4 +206,9 @@ def level_lines(scene, col):
     o = O.level_ocean(scene, col)
     if o is None or not o.export or o.place != "level":
         return []
+    # (its own map's problems: written anyway it broke the level's code / showed a wrong ocean)
+    k = next(i for i, x in enumerate(scene.og_oceans) if x == o)
+    errs = [t for i, t in O.problems(scene) if i == k and not t.startswith("grey:")]
+    if errs:
+        raise RuntimeError(f"Oceans: {O.map_symbol(o)}: " + "; ".join(errs[:3]))
     return ocean_gc(o)

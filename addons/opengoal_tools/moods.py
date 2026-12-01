@@ -690,6 +690,16 @@ def problems(scene):
         seen.add(n)
         if not any(t.enabled for t in m.times) and "timeline" in (m.fog_interp, m.palette_interp, m.sky_interp):
             out.append(("mood", i, "the timeline has no slot on"))
+        elif "timeline" in (m.fog_interp, m.palette_interp, m.sky_interp) and m.time_preset != "fixed":
+            # (two slots at one hour: the hour tables keep one, the other is skipped / pops in)
+            at = {}
+            for s, t in enumerate(m.times):
+                if t.enabled:
+                    at.setdefault(t.hour, []).append(s)
+            for h, ss in sorted(at.items()):
+                if len(ss) > 1:
+                    out.append(("mood", i, f"two slots at {h}:00 (slots {', '.join(map(str, ss))}): "
+                                           "give each its own hour"))
     # tables borrowed from another mood of this file: it must be exported, and not borrow back
     by_name = {m.name: m for m in scene.og_moods}
     for i, m in enumerate(scene.og_moods):
@@ -798,8 +808,14 @@ class OG_OT_MoodRemove(bpy.types.Operator):
 
     def execute(self, ctx):
         coll = ctx.scene.og_mood_funcs if self.kind == "func" else ctx.scene.og_moods
-        if 0 <= self.index < len(coll):
-            coll.remove(self.index)
+        if not (0 <= self.index < len(coll)):
+            return {"CANCELLED"}
+        ng = getattr(coll[self.index], "match_curve_ng", None)
+        coll.remove(self.index)
+        # its own curve (a fake-user node group) goes with it unless another mood still uses it
+        if ng is not None and not any(m.match_curve_ng == ng for sc in bpy.data.scenes
+                                      for m in getattr(sc, "og_moods", ())):
+            bpy.data.node_groups.remove(ng)
         return {"FINISHED"}
 
 
@@ -817,12 +833,21 @@ class OG_OT_MoodDuplicate(bpy.types.Operator):
             return {"CANCELLED"}
         src = coll[self.index]
         dst = coll.add()
+        before = set(bpy.data.node_groups)
         _copy(src, dst)
-        if getattr(dst, "match_curve_ng", None) is not None:
-            dst.match_curve_ng = src.match_curve_ng.copy()
+        # (copying match_curve ran its update, which made a curve the copied pointer then replaced)
+        for ng in set(bpy.data.node_groups) - before:
+            bpy.data.node_groups.remove(ng)
         names = {x.name for x in coll}
         dst.name = next(f"{src.name}-copy{'' if k == 1 else k}" for k in range(1, 99)
                         if f"{src.name}-copy{'' if k == 1 else k}" not in names)
+        if getattr(dst, "match_curve_ng", None) is not None:
+            # (its own curve only when it uses one: a copy nothing used stayed behind as a fake-user orphan)
+            if dst.match_curve in _CURVE_FIXED:
+                dst.match_curve_ng = None
+            else:
+                dst.match_curve_ng = src.match_curve_ng.copy()
+                dst.match_curve_ng.name = f"OG Mood Curve {dst.name}"
         coll.move(len(coll) - 1, self.index + 1)
         return {"FINISHED"}
 
@@ -856,6 +881,8 @@ class OG_OT_MoodFxAdd(bpy.types.Operator):
     kind: EnumProperty(name="Effect", items=[(k, l, d) for k, l, d in EFFECTS])
 
     def execute(self, ctx):
+        if not (0 <= self.index < len(ctx.scene.og_mood_funcs)):
+            return {"CANCELLED"}                 # (a stale button: the list changed)
         f = ctx.scene.og_mood_funcs[self.index]
         e = f.effects.add()
         e.kind = self.kind
@@ -873,6 +900,8 @@ class OG_OT_MoodFxRemove(bpy.types.Operator):
     fx: IntProperty(options={"HIDDEN"})
 
     def execute(self, ctx):
+        if not (0 <= self.index < len(ctx.scene.og_mood_funcs)):
+            return {"CANCELLED"}
         f = ctx.scene.og_mood_funcs[self.index]
         if 0 <= self.fx < len(f.effects):
             f.effects.remove(self.fx)
@@ -949,6 +978,8 @@ class OG_OT_MoodFuncTemplate(bpy.types.Operator):
         return {"RUNNING_MODAL"}
 
     def execute(self, ctx):
+        if not (0 <= self.index < len(ctx.scene.og_mood_funcs)):
+            return {"CANCELLED"}
         f = ctx.scene.og_mood_funcs[self.index]
         load_func_template(f, self.pick)
         self.report({"INFO"}, f"update-mood-{clean(f.name)}: {FUNC_TEMPLATES[self.pick][0]}")
@@ -975,6 +1006,8 @@ class OG_OT_MoodTemplate(bpy.types.Operator):
         return {"RUNNING_MODAL"}
 
     def execute(self, ctx):
+        if not (0 <= self.index < len(ctx.scene.og_moods)) or not self.pick:
+            return {"CANCELLED"}
         m = ctx.scene.og_moods[self.index]
         load_vanilla(m, self.pick)
         self.report({"INFO"}, f"{m.name}: tables of {self.pick}")
@@ -990,6 +1023,8 @@ class OG_OT_MoodPreset(bpy.types.Operator):
     preset: EnumProperty(items=PRESET_ITEMS)
 
     def execute(self, ctx):
+        if not (0 <= self.index < len(ctx.scene.og_moods)):
+            return {"CANCELLED"}
         m = ctx.scene.og_moods[self.index]
         apply_preset(m, self.preset)
         m.fog_interp = m.palette_interp = m.sky_interp = "timeline"

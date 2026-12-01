@@ -37,6 +37,7 @@ def mark(names):
 def invalidate(*_a):
     _CACHE.clear()
     _DIRTY.clear()
+    _BATCHES.clear()                      # (undo / load: the meshes may have changed)
     _ALL[0] = True
     _redraw()
 
@@ -126,7 +127,9 @@ def _mesh_batch(sh, name):
     me = bpy.data.meshes.get(name) if name else None
     if me is None:
         return None
-    key = (name, len(me.vertices), len(me.edges))
+    nv = len(me.vertices)                  # (a few coordinates: moved vertices rebuild it too)
+    sig = tuple(me.vertices[i].co[:] for i in {0, nv // 2, nv - 1}) if nv else ()
+    key = (name, me.as_pointer(), nv, len(me.edges), hash(sig))
     b = _BATCHES.get(key)
     if b is None:
         for k in [k for k in _BATCHES if isinstance(k, tuple) and k[0] == name]:
