@@ -50,6 +50,7 @@ class OG_OT_SelectAndFrame(Operator):
 class OG_OT_DeleteObject(Operator):
     """Delete an object by name, also cleaning up any linked volumes."""
     bl_idname = "og.delete_object"
+    bl_options = {"REGISTER", "UNDO"}
     bl_label  = "Delete"
     bl_description = "Delete this object (volumes linked to it will be unlinked)"
 

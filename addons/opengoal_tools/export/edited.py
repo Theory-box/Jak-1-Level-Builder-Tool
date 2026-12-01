@@ -57,9 +57,12 @@ def _read(source, path):
     for m in re.finditer(r"^;;\s*edits:\s*(.+)$", head, re.M):
         edits += m.group(1).split()
     place = re.search(r"^;;\s*place:\s*(obs|shared)\b", head, re.M)
+    # particle ids it defines (__PART_n__ / __GROUP_n__: the level's own, given at export)
+    parts = max([int(x) + 1 for x in re.findall(r"__PART_(\d+)__", text)] or [0])
+    groups = max([int(x) + 1 for x in re.findall(r"__GROUP_(\d+)__", text)] or [0])
     return {"id": f"{source}:{path.stem}", "source": source, "stem": path.stem, "path": path,
             "child": "(deftype __TYPE__" in text, "edits": edits,
-            "place": place.group(1) if place else "obs"}
+            "place": place.group(1) if place else "obs", "parts": parts, "groups": groups}
 
 
 def files():
@@ -84,6 +87,13 @@ def files():
         for s, p in paths:
             r = _read(s, p)
             out[r["id"]] = r
+        # a Custom code folder file named like an addon one: its types get "-custom" (both used in one
+        # level / shared, they defined the same type names)
+        addon_stems = {r["stem"] for r in out.values() if r["source"] == "addon"}
+        for r in out.values():
+            r.setdefault("file_stem", r["stem"])
+            if r["source"] != "addon" and r["file_stem"] in addon_stems:
+                r["stem"] = f"{r['file_stem']}-custom"
         _CACHE.update(key=key, files=out)
     return _CACHE["files"]
 
@@ -142,6 +152,8 @@ def _variant_id(o, etype):
 
 def place(scene, rec):
     """obs / shared for a file (this .blend's setting, else the file's header)."""
+    if rec.get("parts") or rec.get("groups"):
+        return "obs"                 # (its particles take the level's own ids: in each level's code)
     if scene is None or any(custom_actor(e) for e in rec["edits"]):
         return rec["place"]
     return str(scene.get("og_edited_place", {}).get(rec["id"], rec["place"]))
@@ -174,12 +186,29 @@ def used(scene, objects):
 def gc_lines(scene, pfx, objects):
     """GOAL of the level's obs-placed edited files (__TYPE__ = <level>-<stem>)."""
     lines = []
-    for r in used(scene, objects).values():
+    recs = list(used(scene, objects).values())
+    need = particle_needs(recs)
+    if need != (0, 0):
+        from ..project_file import particle_bases
+        from ..collections import _active_level_col
+        p0, g0 = particle_bases(scene, _active_level_col(scene), need)
+    po = go = 0
+    for r in recs:
         if place(scene, r) != "obs":
             continue
-        text = r["path"].read_text(encoding="utf-8")
-        lines += [""] + text.replace("__TYPE__", f"{pfx}-{r['stem']}").rstrip("\n").split("\n")
+        text = r["path"].read_text(encoding="utf-8").replace("__TYPE__", f"{pfx}-{r['stem']}")
+        if r.get("parts") or r.get("groups"):
+            text = re.sub(r"__PART_(\d+)__", lambda m: str(p0 + po + int(m.group(1))), text)
+            text = re.sub(r"__GROUP_(\d+)__", lambda m: str(g0 + go + int(m.group(1))), text)
+            po += r.get("parts", 0)
+            go += r.get("groups", 0)
+        lines += [""] + text.rstrip("\n").split("\n")
     return lines
+
+
+def particle_needs(recs):
+    """(particle ids, group ids) the files define (their __PART_n__ / __GROUP_n__)."""
+    return (sum(r.get("parts", 0) for r in recs), sum(r.get("groups", 0) for r in recs))
 
 
 def shared_objects(scene, objects):
@@ -199,7 +228,7 @@ def ensure_shared(scene, objects):
             continue
         text = r["path"].read_text(encoding="utf-8").replace("__TYPE__", f"lt-{r['stem']}")
         write_if_changed(_goal_src() / SHARED_DIR / f"lt-{r['stem']}.gc", text)
-        etypes = r["edits"] or [r["stem"]]
+        etypes = r["edits"] or [r.get("file_stem", r["stem"])]
         deps = ["process-drawable"] + [Path(o).stem for e in etypes for o in ETYPE_CODE.get(e, [])]
         deps = list(dict.fromkeys(deps))
         lines.append(f'(goal-src "{SHARED_DIR}/lt-{r["stem"]}.gc" {" ".join(chr(34) + d + chr(34) for d in deps)}) {_TAG}')

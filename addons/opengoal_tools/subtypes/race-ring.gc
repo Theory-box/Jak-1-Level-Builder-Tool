@@ -1,7 +1,7 @@
 ;; Race ring for custom levels (vanilla: rolling-race-ring.gc). This child:
 ;;   - 'ring-color [r g b] (0-1): the ring particles' colour, per ring
 ;;     (vanilla: purple, or cyan for rolling-ring-chase-2). Own copies of the
-;;     ring particles (part ids 3500-3511, groups 1000-1002); the colour is
+;;     ring particles (part ids __PART_0__.., groups __GROUP_0__..: the level's particle ids); the colour is
 ;;     written into them before each spawn, like vanilla does for the facing.
 ;;   - 'cell-anim on the last ring: 0 purple-ring cell animation
 ;;     (race-ring-anim), 1 blue-ring one (race-ring-second-anim), 2 none: the
@@ -22,16 +22,16 @@
    __TYPE__-wait))
 
 (defpartgroup __TYPE__-ring
-  :id 1000
+  :id __GROUP_0__
   :linger-duration (seconds 0)
   :bounds (static-bspherem 0 0 0 8)
   :parts
-  ((sp-item 3500 :fade-after (meters 100) :falloff-to (meters 100))
-   (sp-item 3501 :fade-after (meters 80))
-   (sp-item 3502 :flags (is-3d))
-   (sp-item 3503 :flags (is-3d))))
+  ((sp-item __PART_0__ :fade-after (meters 100) :falloff-to (meters 100))
+   (sp-item __PART_1__ :fade-after (meters 80))
+   (sp-item __PART_2__ :flags (is-3d))
+   (sp-item __PART_3__ :flags (is-3d))))
 
-(defpart 3500
+(defpart __PART_0__
   :init-specs
   ((:texture (starflash effects))
    (:num 2.0 2.0)
@@ -50,7 +50,7 @@
    (:conerot-radius (meters 4.5))
    (:rotate-y (degrees 0))))
 
-(defpart 3501
+(defpart __PART_1__
   :init-specs
   ((:texture (starflash effects))
    (:num 1.0)
@@ -69,7 +69,7 @@
    (:conerot-radius (meters 4.5))
    (:rotate-y (degrees 0))))
 
-(defpart 3502
+(defpart __PART_2__
   :init-specs
   ((:texture (water-ring effects))
    (:num 1.0)
@@ -86,7 +86,7 @@
    (:timer (seconds 0.035))
    (:flags (bit2 bit3))))
 
-(defpart 3503
+(defpart __PART_3__
   :init-specs
   ((:texture (middot effects))
    (:num 1.0)
@@ -103,16 +103,16 @@
    (:flags (bit2 bit3))))
 
 (defpartgroup __TYPE__-spawn-ring
-  :id 1001
+  :id __GROUP_1__
   :duration (seconds 0.017)
   :linger-duration (seconds 0.47)
   :bounds (static-bspherem 0 0 0 8)
   :parts
-  ((sp-item 3504 :fade-after (meters 100) :falloff-to (meters 100))
-   (sp-item 3505 :flags (is-3d))
-   (sp-item 3506 :flags (is-3d))))
+  ((sp-item __PART_4__ :fade-after (meters 100) :falloff-to (meters 100))
+   (sp-item __PART_5__ :flags (is-3d))
+   (sp-item __PART_6__ :flags (is-3d))))
 
-(defpart 3504
+(defpart __PART_4__
   :init-specs
   ((:texture (starflash effects))
    (:num 32.0)
@@ -128,21 +128,21 @@
    (:timer (seconds 0.5))
    (:flags (bit3))
    (:next-time (seconds 0.067) (seconds 0.065))
-   (:next-launcher 3507)
+   (:next-launcher __PART_7__)
    (:conerot-x (degrees 0) (degrees 360))
    (:conerot-radius (meters 0))
    (:rotate-y (degrees 0))))
 
-(defpart 3507
+(defpart __PART_7__
   :init-specs
   ((:r 64.0 1 64.0)
    (:g 64.0 1 64.0)
    (:b 64.0 1 64.0)
    (:a 0.0 63 1.0)
    (:next-time (seconds 0.067) (seconds 0.065))
-   (:next-launcher 3507)))
+   (:next-launcher __PART_7__)))
 
-(defpart 3505
+(defpart __PART_5__
   :init-specs
   ((:texture (water-ring effects))
    (:num 1.0)
@@ -160,14 +160,14 @@
    (:timer (seconds 0.5))
    (:flags (bit2 bit3 left-multiply-quat))
    (:next-time (seconds 0.017))
-   (:next-launcher 3508)))
+   (:next-launcher __PART_8__)))
 
-(defpart 3508
+(defpart __PART_8__
   :init-specs ((:r 128.0 1 127.0)
    (:g 128.0 1 127.0)
-   (:b 128.0 1 127.0) (:a 32.0 32.0) (:next-time (seconds 0.017)) (:next-launcher 3508)))
+   (:b 128.0 1 127.0) (:a 32.0 32.0) (:next-time (seconds 0.017)) (:next-launcher __PART_8__)))
 
-(defpart 3506
+(defpart __PART_6__
   :init-specs
   ((:texture (middot effects))
    (:num 1.0)
@@ -185,21 +185,21 @@
    (:timer (seconds 0.5))
    (:flags (bit2 bit3 left-multiply-quat))
    (:next-time (seconds 0.017))
-   (:next-launcher 3509)))
+   (:next-launcher __PART_9__)))
 
-(defpart 3509
+(defpart __PART_9__
   :init-specs ((:r 128.0 1 127.0)
    (:g 128.0 1 127.0)
-   (:b 128.0 1 127.0) (:a 32.0 32.0) (:next-time (seconds 0.017)) (:next-launcher 3509)))
+   (:b 128.0 1 127.0) (:a 32.0 32.0) (:next-time (seconds 0.017)) (:next-launcher __PART_9__)))
 
 (defpartgroup __TYPE__-explode-ring
-  :id 1002
+  :id __GROUP_2__
   :duration (seconds 0.017)
   :linger-duration (seconds 0.5)
   :bounds (static-bspherem 0 0 0 8)
-  :parts ((sp-item 3510 :fade-after (meters 100) :falloff-to (meters 100)) (sp-item 3511 :flags (is-3d))))
+  :parts ((sp-item __PART_10__ :fade-after (meters 100) :falloff-to (meters 100)) (sp-item __PART_11__ :flags (is-3d))))
 
-(defpart 3510
+(defpart __PART_10__
   :init-specs
   ((:texture (starflash effects))
    (:num 64.0)
@@ -220,7 +220,7 @@
    (:conerot-radius (meters 4.5))
    (:rotate-y (degrees 0))))
 
-(defpart 3511
+(defpart __PART_11__
   :init-specs
   ((:texture (water-ring effects))
    (:num 2.0)
@@ -253,27 +253,27 @@
 (defun __TYPE__-part-callback ((arg0 part-tracker))
   (let* ((ring (-> (the-as (pointer __TYPE__) (-> arg0 userdata)) 0))
          (f0-0 (-> ring rot-y)))
-    (set! (-> *part-id-table* 3500 init-specs 15 initial-valuef) f0-0)
-    (set! (-> *part-id-table* 3501 init-specs 15 initial-valuef) f0-0)
-    (set! (-> *part-id-table* 3502 init-specs 4 initial-valuef) (+ -182.04445 f0-0))
-    (set! (-> *part-id-table* 3503 init-specs 4 initial-valuef) f0-0)
-    (set! (-> *part-id-table* 3504 init-specs 17 initial-valuef) f0-0)
-    (set! (-> *part-id-table* 3505 init-specs 4 initial-valuef) f0-0)
-    (set! (-> *part-id-table* 3506 init-specs 4 initial-valuef) f0-0)
-    (set! (-> *part-id-table* 3510 init-specs 17 initial-valuef) f0-0)
-    (set! (-> *part-id-table* 3511 init-specs 4 initial-valuef) f0-0)
-    (__TYPE__-tint 3500 5 64.0 64.0 (-> ring color))
-    (__TYPE__-tint 3501 5 64.0 64.0 (-> ring color))
-    (__TYPE__-tint 3502 7 128.0 127.0 (-> ring color))
-    (__TYPE__-tint 3503 7 128.0 127.0 (-> ring color))
-    (__TYPE__-tint 3504 5 64.0 64.0 (-> ring color))
-    (__TYPE__-tint 3507 0 64.0 64.0 (-> ring color))
-    (__TYPE__-tint 3505 7 128.0 127.0 (-> ring color))
-    (__TYPE__-tint 3508 0 128.0 127.0 (-> ring color))
-    (__TYPE__-tint 3506 7 128.0 127.0 (-> ring color))
-    (__TYPE__-tint 3509 0 128.0 127.0 (-> ring color))
-    (__TYPE__-tint 3510 5 64.0 64.0 (-> ring color))
-    (__TYPE__-tint 3511 7 128.0 127.0 (-> ring color)))
+    (set! (-> *part-id-table* __PART_0__ init-specs 15 initial-valuef) f0-0)
+    (set! (-> *part-id-table* __PART_1__ init-specs 15 initial-valuef) f0-0)
+    (set! (-> *part-id-table* __PART_2__ init-specs 4 initial-valuef) (+ -182.04445 f0-0))
+    (set! (-> *part-id-table* __PART_3__ init-specs 4 initial-valuef) f0-0)
+    (set! (-> *part-id-table* __PART_4__ init-specs 17 initial-valuef) f0-0)
+    (set! (-> *part-id-table* __PART_5__ init-specs 4 initial-valuef) f0-0)
+    (set! (-> *part-id-table* __PART_6__ init-specs 4 initial-valuef) f0-0)
+    (set! (-> *part-id-table* __PART_10__ init-specs 17 initial-valuef) f0-0)
+    (set! (-> *part-id-table* __PART_11__ init-specs 4 initial-valuef) f0-0)
+    (__TYPE__-tint __PART_0__ 5 64.0 64.0 (-> ring color))
+    (__TYPE__-tint __PART_1__ 5 64.0 64.0 (-> ring color))
+    (__TYPE__-tint __PART_2__ 7 128.0 127.0 (-> ring color))
+    (__TYPE__-tint __PART_3__ 7 128.0 127.0 (-> ring color))
+    (__TYPE__-tint __PART_4__ 5 64.0 64.0 (-> ring color))
+    (__TYPE__-tint __PART_7__ 0 64.0 64.0 (-> ring color))
+    (__TYPE__-tint __PART_5__ 7 128.0 127.0 (-> ring color))
+    (__TYPE__-tint __PART_8__ 0 128.0 127.0 (-> ring color))
+    (__TYPE__-tint __PART_6__ 7 128.0 127.0 (-> ring color))
+    (__TYPE__-tint __PART_9__ 0 128.0 127.0 (-> ring color))
+    (__TYPE__-tint __PART_10__ 5 64.0 64.0 (-> ring color))
+    (__TYPE__-tint __PART_11__ 7 128.0 127.0 (-> ring color)))
   0
   (none))
 
@@ -338,7 +338,7 @@
       (case message
         (('notify)
          (when (and (= (-> block param 0) 'die) (= proc (-> self part-track process 0)))
-           (set! (-> self part-track) (__TYPE__-track (get-part-group 1000)))
+           (set! (-> self part-track) (__TYPE__-track (get-part-group __GROUP_0__)))
            (set! (-> self keep-part-track-alive) #t)
            #t))))
   :enter
@@ -349,7 +349,7 @@
          (process-entity-status! self (entity-perm-status bit-3) #f))
         (else (logclear! (-> self mask) (process-mask actor-pause)) (process-entity-status! self (entity-perm-status bit-3) #t)))
       (set! (-> self keep-part-track-alive) #f)
-      (set! (-> self part-track) (__TYPE__-track (get-part-group 1001)))
+      (set! (-> self part-track) (__TYPE__-track (get-part-group __GROUP_1__)))
       (set! (-> self old-hips quad) (-> (target-pos 26) quad))
       (+! (-> self old-hips x) 1.0)
       (set! (-> self state-time) (-> *display* game-frame-counter)))
@@ -357,7 +357,7 @@
     (behavior ()
       (sound-play "close-racering")
       (let ((a0-3 (handle->process (-> self part-track)))) (if a0-3 (deactivate a0-3)))
-      (set! (-> self part-track) (__TYPE__-track (get-part-group 1002)))
+      (set! (-> self part-track) (__TYPE__-track (get-part-group __GROUP_2__)))
       (cond
         ((first-ring? self)
          (logclear! (-> self mask) (process-mask actor-pause))
@@ -370,7 +370,7 @@
         ((handle->process (-> self part-track))
          (if (-> self keep-part-track-alive) (set-time! (-> (the-as part-tracker (-> self part-track process 0)) start-time))))
         (else
-         (set! (-> self part-track) (__TYPE__-track (get-part-group 1000)))
+         (set! (-> self part-track) (__TYPE__-track (get-part-group __GROUP_0__)))
          (set! (-> self keep-part-track-alive) #t)))
       (when (last-ring? self)
         (case (-> self cell-anim)

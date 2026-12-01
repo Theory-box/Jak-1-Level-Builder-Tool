@@ -145,11 +145,15 @@ def emit_schema_lumps(get, fields, etype=None, choice_tables=None):
         # (e.g. the Sunken on / off water fields for those looks only).
         if f.get("export_if_visible") and f.get("visible_if"):
             def _ok(k, v):
+                # (the controlling field's default when it was never set: an old object without it lost
+                # its lump)
+                cf = next((x for x in fields if x.get("key") == k), None)
+                d = _resolve_default(cf, etype) if cf else None
                 if isinstance(v, list):
-                    return get(k) in v
+                    return get(k, d) in v
                 if isinstance(v, dict) and "not" in v:
-                    return get(k, v.get("default")) != v["not"]
-                return get(k) == v
+                    return get(k, v.get("default", d)) != v["not"]
+                return get(k, d) == v
             if not all(_ok(k, v) for k, v in f["visible_if"].items()):
                 continue
         lp = f.get("lump") if isinstance(f.get("lump"), dict) else None

@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from .fileio import atomic_write, write_text_keep
+
 import bpy, os, re, json, math, mathutils
 from .. import boundary_viz as _bviz
 from .fileio import write_if_changed
@@ -29,6 +31,42 @@ from .paths import (
     log,
 )
 
+
+
+def goal_balanced(text):
+    """'' when the GOAL text's parentheses and strings close, else what's wrong (user-typed commands, flags,
+    names go into the shared level-info.gc / load-boundary-data.gc: one typo breaks every level's build)."""
+    depth, i, n = 0, 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == ";":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if c == "#" and text[i + 1:i + 2] == "\\":
+            i += 3                                   # a character literal (#\( ...)
+            continue
+        if c == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                i += 2 if text[i] == "\\" else 1
+            if i >= n:
+                return "a string isn't closed (a \" missing)"
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth < 0:
+                return "a ) closes nothing"
+        i += 1
+    return "" if depth == 0 else f"{depth} ( not closed"
+
+
+def level_info_re(name):
+    """A level's own level-info.gc entry: its (define <name> ...) up to its (cons! *level-load-list* '<name>),
+    never running into another define (so 'foo' doesn't match 'foo-b' or eat the entries between them)."""
+    n = re.escape(name)
+    return re.compile(rf"\n\(define {n}\s(?:(?!\n\(define ).)*?\n\(cons! \*level-load-list\* '{n}\)\n", re.DOTALL)
 
 def _effective_nick(scene, name):
     """Resolve the active level's vis-nick: explicit override if set, else auto-derived from name.
@@ -371,10 +409,8 @@ def write_gc(name, has_triggers=False, has_aggro_triggers=False, has_custom_trig
         if _bcl:
             lines += ["", ";; --- battlecontrollers with an intro camera ---"] + _bcl
             log(f"  [write_gc] {sum(1 for l in _bcl if l.startswith('(deftype'))} battlecontroller type(s)")
-        from .. import pov as _pov
-        _pl = _pov.skel_lines(_pov.level_groups(_level_objects(scene)), scene)
-        if _pl:
-            lines += ["", ";; --- camera animations (pov-camera) the level's actors play ---"] + _pl
+        # (camera animations' skeleton groups: pov.write_global, in GAME.CGO: defined by each level they
+        # pointed at freed memory once one of two levels using them unloaded)
         from . import edited as _ed
         _sl = _ed.gc_lines(scene, _pfx, _level_objects(scene))
         if _sl:
@@ -411,7 +447,7 @@ def write_gc(name, has_triggers=False, has_aggro_triggers=False, has_custom_trig
         if old_text and _deftypes(old_text) != _deftypes(new_text):
             TYPES_CHANGED = True
             log("  [write_gc] level type definitions changed — GOALC will be restarted before (mi)")
-        p.write_text(new_text, encoding="utf-8")
+        write_text_keep(p, new_text)
         log(f"Wrote {p}")
 
 
@@ -889,7 +925,7 @@ def patch_level_info(name, spawns, scene=None):
         return
     if not (_keep_settings and _keep_cps):
         # one part filtered: that part comes from the level's current entry
-        _old = re.search(rf"\n\(define {re.escape(name)}\b.*?\(cons!.*?'{re.escape(name)}\)\n", txt, flags=re.DOTALL)
+        _old = level_info_re(name).search(txt)
         if _old:
             _cont = re.compile(r":continues\n.*?\n       :tasks", re.DOTALL)
             _old_c = _cont.search(_old.group(0)).group(0)
@@ -898,8 +934,11 @@ def patch_level_info(name, spawns, scene=None):
             else:                                    # old settings, new checkpoints
                 _new_c = _cont.search(block).group(0)
                 block = _cont.sub(lambda m: _new_c, _old.group(0), count=1)
-    txt = re.sub(rf"\n\(define {re.escape(name)}\b.*?\(cons!.*?'{re.escape(name)}\)\n",
-                 "", txt, flags=re.DOTALL)
+    txt = level_info_re(name).sub("", txt)
+    _bad = goal_balanced(block)
+    if _bad:
+        raise RuntimeError(f"level-info.gc entry of '{name}' not written: {_bad} (Level Settings: load commands, "
+                           "checkpoint commands / flags, ocean / mood names you typed)")
     marker = ";;;;; CUSTOM LEVELS"
     new_txt = (txt.replace(marker, marker+block, 1) if marker in txt
                else txt + "\n;;;;; CUSTOM LEVELS\n" + block)
@@ -943,12 +982,16 @@ def _lb_cmd_form(cmd, lev0, lev1, disp, name, level):
         d = "#f" if d in ("", "off", "#f") else d           # display / display-no-wait
         return f"(display {_sym(lev0)} {d})"
     if cmd == "vis":
-        nick = (name or "").strip() or _nick(level)
+        # (the level's own vis nickname: its override too)
+        nick = (name or "").strip() or _effective_nick(bpy.context.scene, level)
         return f"(vis {nick} #f)"
     if cmd == "force-vis":
         return f"(force-vis {_sym(lev0)} #t)"
     if cmd == "checkpt":
         cn = (name or "").strip()
+        if not cn:
+            return None                               # (no checkpoint named: nothing, not checkpt "")
+        cn = cn.replace("\\", "").replace('"', "")
         return f'(checkpt "{cn}" #f)'
     return None
 
@@ -1022,6 +1065,10 @@ def patch_load_boundaries(name, boundaries, scene=None):
                  f"  (static-lb-list\n        {entries}))\n"
                  f"(doarray (i {sym}) (load-boundary-from-template (the-as (array object) i)))\n"
                  f"{end}\n")
+        _bad = goal_balanced(block)
+        if _bad:
+            raise RuntimeError(f"load-boundary-data.gc block of '{name}' not written: {_bad} (load boundary "
+                               "commands / flags you typed)")
         txt = txt.rstrip() + "\n" + block
 
     write_if_changed(p, txt, wrote=f"Patched load-boundary-data.gc ({len(boundaries)} boundaries for {name})",
@@ -1108,18 +1155,32 @@ def patch_game_gp(name, code_deps=None, scene=None):
         else:
             txt += "\n" + correct_block
 
+    # (removed levels left their block's blank line: runs of them grew with every level added again)
+    txt = re.sub(r"\n{4,}", "\n\n\n", txt)
     if crlf:
         txt = txt.replace("\n", "\r\n")
     # (mi) goes by file times: an unchanged game.gp must not be rewritten
     if txt.encode("utf-8") == raw:
         log("game.gp already correct"); return
-    p.write_bytes(txt.encode("utf-8"))
+    atomic_write(p, txt.encode("utf-8"))
     log(f"Patched game.gp  (extra goal-src: {[gc for _,gc,_ in (code_deps or []) if gc is not None]})")
 
 def export_glb(ctx, name):
     # every export starts here (main thread): clean a renamed level's old files first
-    from ..level_rename import before_export
-    before_export(ctx.scene, _active_level_col(ctx.scene), name)
+    from ..level_rename import before_export, pending_old_name, old_name_owner, KEY as _OLD_KEY
+    _col = _active_level_col(ctx.scene)
+    _old = pending_old_name(_col) if _col is not None else ""
+    if _old and _old != name:
+        # (a copy (Save As) of another .blend renamed its level: the old name's files are that .blend's
+        # (its og-project.jsonc section records them), so they stay; only this level forgets the old name)
+        _owner = old_name_owner(ctx.scene, _old)
+        if _owner:
+            from ..collections import retarget_tasks
+            if retarget_tasks(ctx.scene, _old, _col.name):
+                log(f"[rename clean] tasks of '{_old}' now belong to '{_col.name}'")
+            log(f"[rename clean] '{_old}' is a level of '{_owner}' in the project: its files stay")
+            _col[_OLD_KEY] = name
+    before_export(ctx.scene, _col, name)
     from ..export_filter import allowed as _allowed
     if not _allowed("glb", ctx.scene):
         return None

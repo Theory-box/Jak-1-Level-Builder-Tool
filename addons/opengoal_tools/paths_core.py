@@ -192,7 +192,8 @@ def auto_select(p, root: Path, exe_folders, data_folders, only_if_empty: bool = 
     import re
 
     def _ver_key(d: Path):
-        m = re.search(r"(\d+)[._-](\d+)[._-](\d+)", str(d))
+        # (below the root only: a version-like number in the root's own path counted for every folder)
+        m = re.search(r"(\d+)[._-](\d+)[._-](\d+)", rel_to(root, d))
         return tuple(int(x) for x in m.groups()) if m else (0, 0, 0)
 
     if exe_folders and not (only_if_empty and p.og_active_version
@@ -212,5 +213,7 @@ def auto_select(p, root: Path, exe_folders, data_folders, only_if_empty: bool = 
         elif exe_dir is not None and exe_dir in data_folders:
             best = exe_dir
         else:
-            best = next((d for d in data_folders if "active" in str(d).lower()), data_folders[0])
+            # (a folder name below the root: "active" anywhere in the full path matched "inactive" / the root)
+            best = next((d for d in data_folders if "active" in (x.lower() for x in Path(rel_to(root, d)).parts)),
+                        data_folders[0])
         p.og_active_data = rel_to(root, best)

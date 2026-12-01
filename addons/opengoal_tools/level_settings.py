@@ -57,6 +57,13 @@ class OGLevelSettings(bpy.types.PropertyGroup):
     ocean_custom: StringProperty(name="Ocean Map", default="", description="e.g. *ocean-map-village1*")
     sun_fade: FloatProperty(name="Sun Fade", default=1.0, min=0.0, max=1.0, subtype="FACTOR",
                             description="How much of the sun is drawn (the mood / time of day code fades it with this)")
+    part_start: IntProperty(name="First particle id", default=0, min=0, max=3583,
+                            description="The level's own particle ids start here (race rings ... define "
+                                        "theirs from it). 0: a free block (the game's go up to 2968; other "
+                                        "levels of the project avoided: og-project.jsonc)")
+    group_start: IntProperty(name="First particle group id", default=0, min=0, max=1023,
+                             description="The level's own particle group ids start here. 0: a free block (the "
+                                         "game's go up to 708)")
     bsphere: PointerProperty(
         name="Bounding Sphere", type=bpy.types.Object, poll=_bsphere_poll,
         description="Empty (sphere): its position and size (display size x scale) are the level's bsphere. "
@@ -112,6 +119,11 @@ def mood_value(col):
 
 def mood_func_value(s, mood_default):
     if s is None or s.mood_func == "AUTO":
+        # "Same as mood" with a custom mood: the game has no update-mood-<custom> (a crash at level load):
+        # the game's default function
+        from .data import MOOD_LEVELS
+        if mood_default not in {x[0] for x in MOOD_LEVELS} | {"village1"}:
+            return "'update-mood-default"
         return f"'update-mood-{mood_default}"
     if s.mood_func == "CUSTOM":
         v = s.mood_func_custom.strip().lstrip("'")
@@ -126,6 +138,10 @@ def ocean_value(s):
         return "'none"
     if s.ocean == "CUSTOM":
         v = s.ocean_custom.strip().lstrip("'")
+        import re as _re
+        if v and not _re.fullmatch(r"[^\s()\"';]+", v):
+            raise RuntimeError(f"Ocean name '{v}' isn't a symbol (no spaces, brackets or quotes): it goes into the "
+                               "shared level-info.gc")
         return f"'{v}" if v else "#f"
     return f"'*ocean-map-{s.ocean}*"
 

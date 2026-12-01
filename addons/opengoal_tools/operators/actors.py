@@ -497,6 +497,7 @@ class OG_OT_SetElevatorMode(Operator):
 class OG_OT_SetPlatformDefaults(Operator):
     """Reset sync values on the selected platform actor to defaults."""
     bl_idname = "og.set_platform_defaults"
+    bl_options = {"REGISTER", "UNDO"}
     bl_label  = "Reset Sync Defaults"
 
     def execute(self, ctx):

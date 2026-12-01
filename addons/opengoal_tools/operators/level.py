@@ -61,6 +61,30 @@ _GOAL_BOILERPLATE = """\
 
 
 
+def _project_owner(scene, name):
+    """The other .blend (or "user") with a level of this name in og-project.jsonc ('' when none)."""
+    try:
+        from ..project_file import _others_safe
+        return _others_safe(scene)["levels"].get(name, ("",))[0]
+    except Exception:
+        return ""
+
+
+def _project_max_base():
+    try:
+        from ..project_file import _others_safe
+        return max([b for b, _n, _l in _others_safe(None)["aids"]] or [0])
+    except Exception:
+        return 0
+
+
+def _vanilla_level_names():
+    """The game's level names (a custom level with one would replace its level-info entry)."""
+    from .. import db
+    # (and "lt": the add-on's shared files / types are lt-<name>, a level's types <level>-<name>)
+    return set(db.DB.get("TextureSlots", {})) | {"title", "intro", "demo", "halfpipe", "default-level", "lt"}
+
+
 def _validate_level(op, scene, raw_name, index, nick, exclude=None):
     """Checks a new / edited level's name, index and vis nickname (exclude:
     the level being edited). Returns (name, nick) or None after reporting."""
@@ -70,8 +94,15 @@ def _validate_level(op, scene, raw_name, index, nick, exclude=None):
         err = "Level name cannot be empty"
     elif len(name) > 10:
         err = f"Level name '{name}' is {len(name)} chars — max 10"
+    elif not re.fullmatch(r"[a-z][a-z0-9-]*", name):
+        # (it goes into GOAL code and file paths as is)
+        err = f"Level name '{name}': letters, digits and dashes only, starting with a letter"
+    elif name in _vanilla_level_names():
+        err = f"'{name}' is one of the game's levels: pick another name"
     elif any(c != exclude and c.get("og_level_name", "") == name for c in _all_level_collections(scene)):
         err = f"A level named '{name}' already exists"
+    elif _project_owner(scene, name):
+        err = f"'{name}' is a level of another .blend of this project ('{_project_owner(scene, name)}')"
     elif _level_index_in_use(scene, index, exclude_col=exclude):
         err = f"Level index {index} is already in use by another level"
     if err is None:
@@ -134,7 +165,7 @@ class OG_OT_CreateLevel(Operator):
     def invoke(self, ctx, event):
         levels = _all_level_collections(ctx.scene)
         if levels:
-            max_id = max(c.get("og_base_id", 10000) for c in levels)
+            max_id = max([c.get("og_base_id", 10000) for c in levels] + [_project_max_base()])
             self.base_id = max_id + 1000
             self.level_name = "new-level"
         self.level_index = _next_free_level_index(ctx.scene)
@@ -179,7 +210,7 @@ class OG_OT_AssignCollectionAsLevel(Operator):
     def invoke(self, ctx, event):
         levels = _all_level_collections(ctx.scene)
         if levels:
-            max_id = max(c.get("og_base_id", 10000) for c in levels)
+            max_id = max([c.get("og_base_id", 10000) for c in levels] + [_project_max_base()])
             self.base_id = max_id + 1000
         self.level_index = _next_free_level_index(ctx.scene)
         self.vis_nick = _suggest_unique_vis_nick(ctx.scene, self.level_name)
@@ -212,6 +243,13 @@ class OG_OT_AssignCollectionAsLevel(Operator):
         if col.name not in [c.name for c in ctx.scene.collection.children]:
             # It might be nested — link to scene root
             ctx.scene.collection.children.link(col)
+        # ...and out of its old parents (else it's in two places: its objects in two levels)
+        for parent in bpy.data.collections:
+            if parent.library is None and parent.children.get(col.name) is col:
+                try:
+                    parent.children.unlink(col)
+                except Exception as e:
+                    log(f"[collections] could not unlink '{col.name}' from '{parent.name}': {e}")
 
         _init_level_col(ctx, col, name, self.base_id, self.level_index, nick_clean, self.texture_source)
 
@@ -268,6 +306,12 @@ class OG_OT_DeleteLevel(Operator):
     bl_options  = {"REGISTER", "UNDO"}
 
     col_name: StringProperty(name="Collection Name")
+
+    def invoke(self, ctx, event):
+        # (it wipes the level's settings: tasks, mood, commands ...)
+        return ctx.window_manager.invoke_confirm(self, event, title="Remove Level",
+                                                 message=f"Remove '{self.col_name}' from the levels and clear its "
+                                                         "level settings? (Its objects stay)")
 
     def execute(self, ctx):
         target = None
@@ -473,6 +517,7 @@ class OG_OT_EditLevel(Operator):
 class OG_OT_SetMusicZoneBank(bpy.types.Operator):
     """Pick a music bank for the selected music zone"""
     bl_idname   = "og.set_music_zone_bank"
+    bl_options = {"REGISTER", "UNDO"}
     bl_label    = "Set Music Bank"
     bl_property = "bank"
 
@@ -500,6 +545,7 @@ class OG_OT_SetMusicZoneBank(bpy.types.Operator):
 class OG_OT_SetMusicZoneFlava(bpy.types.Operator):
     """Pick a flava variant for the selected music zone"""
     bl_idname   = "og.set_music_zone_flava"
+    bl_options = {"REGISTER", "UNDO"}
     bl_label    = "Set Music Flava"
     bl_property = "flava"
 

@@ -14,7 +14,7 @@ from bpy.props import (StringProperty, BoolProperty, IntProperty,
 from bpy.types import Operator
 from ..export import _lname, log, export_glb
 from ..build import (
-    _BUILD_STATE, _PLAY_STATE, _QUICK_EXPORT_STATE, _BUILD_PLAY_STATE, kill_gk, launch_gk, _bg_build,
+    _BUILD_STATE, _PLAY_STATE, _QUICK_EXPORT_STATE, _BUILD_PLAY_STATE, kill_gk, launch_gk, _bg_compile, write_quick_files,
     _bg_play, _bg_quick_export, _bg_build_and_play, write_level_files, patch_entity_gc, _bg_compile,
     _file_times, LAUNCH,
 )
@@ -37,8 +37,32 @@ def _booted_cp(ctx):
 
 
 def compile_running() -> bool:
-    """An Export & Compile / Quick Level Export compile is under way."""
-    return any(st.get("status") and not st.get("done") for st in (_BUILD_STATE, _QUICK_EXPORT_STATE))
+    """An Export & Compile / Quick Level Export / Export, Build & Play compile is under way."""
+    return any(st.get("status") and not st.get("done") for st in (_BUILD_STATE, _QUICK_EXPORT_STATE,
+                                                                   _BUILD_PLAY_STATE))
+
+
+def _busy(op):
+    """A build is running: a second one would rewrite the shared files under it (reported)."""
+    if compile_running():
+        op.report({"WARNING"}, "A build is already running: wait for it to finish")
+        return True
+    return False
+
+
+def _write_main(op, ctx, name, writer, state):
+    """Export the GLB and write the level's files here, on the main thread (the thread only compiles).
+    Returns False after reporting an error."""
+    ctx.workspace.status_text_set(f"OpenGOAL: writing {name}'s files...")
+    try:
+        export_glb(ctx, name)
+        writer(name, ctx.scene, ctx.evaluated_depsgraph_get(), state)
+    except Exception as e:
+        op.report({"ERROR"}, f"Export failed: {e}")
+        return False
+    finally:
+        ctx.workspace.status_text_set(None)
+    return True
 
 
 def _after_compile(ctx, ok):
@@ -58,8 +82,12 @@ class _BuildWatch:
     _timer = None
 
     def modal(self, ctx, event):
+        if event.type == "ESC" and event.value == "PRESS":     # stop waiting for the compile
+            from ..build import BUILD_CANCEL
+            BUILD_CANCEL["flag"] = True
+            return {"RUNNING_MODAL"}
         if event.type == "TIMER":
-            ctx.workspace.status_text_set("OpenGOAL: " + _BUILD_STATE.get("status","Working..."))
+            ctx.workspace.status_text_set("OpenGOAL: " + _BUILD_STATE.get("status","Working...") + "  (Esc: stop waiting)")
             if _BUILD_STATE.get("done"):
                 ctx.window_manager.event_timer_remove(self._timer)
                 ctx.workspace.status_text_set(None)
@@ -87,17 +115,14 @@ class OG_OT_ExportBuild(_BuildWatch, Operator):
             self.report({"ERROR"}, "Enter a level name first"); return {"CANCELLED"}
         if len(name) > 10:
             self.report({"ERROR"}, f"Level name '{name}' is {len(name)} chars — max 10"); return {"CANCELLED"}
-        if len(name) > 10:
-            self.report({"ERROR"}, f"Level name '{name}' is {len(name)} chars — max is 10. Shorten it in Level Settings.")
+        if _busy(self):
             return {"CANCELLED"}
-        try:
-            export_glb(ctx, name)
-        except Exception as e:
-            self.report({"ERROR"}, f"GLB export failed: {e}"); return {"CANCELLED"}
+        times = _file_times()
+        if not _write_main(self, ctx, name, write_level_files, {}):
+            return {"CANCELLED"}
         _BUILD_STATE.clear()
         _BUILD_STATE.update({"done":False,"status":"Starting...","error":None,"ok":False})
-        depsgraph = ctx.evaluated_depsgraph_get()  # fetch on main thread — unsafe from bg thread
-        threading.Thread(target=_bg_build, args=(name, ctx.scene, depsgraph, _boot_cp(ctx)), daemon=True).start()
+        threading.Thread(target=_bg_compile, args=(times, _boot_cp(ctx)), daemon=True).start()
         wm = ctx.window_manager
         self._timer = wm.event_timer_add(0.5, window=ctx.window)
         wm.modal_handler_add(self)
@@ -141,9 +166,11 @@ class OG_OT_ExportBuildAll(_BuildWatch, Operator):
         levels = _all_level_collections(ctx.scene)
         if not levels:
             self.report({"ERROR"}, "No level in this file"); return {"CANCELLED"}
+        if _busy(self):
+            return {"CANCELLED"}
         prev = props.active_level
         times = _file_times()
-        navmesh, done = [], []
+        navmesh, done, ranges = [], [], {}
         try:
             # the collectors read the active level: make each one active in turn
             for col in levels:
@@ -154,7 +181,8 @@ class OG_OT_ExportBuildAll(_BuildWatch, Operator):
                 export_glb(ctx, name)
                 navmesh += write_level_files(name, ctx.scene, ctx.evaluated_depsgraph_get(), navmesh=False)
                 done.append(name)
-            patch_entity_gc(navmesh, ctx.scene)          # every level's nav-meshes, not only the last one's
+                ranges[name] = (int(col.get("og_base_id", 10000)), 4096)
+            patch_entity_gc(navmesh, ctx.scene, ranges)  # every level's nav-meshes, not only the last one's
         except Exception as e:
             self.report({"ERROR"}, f"Export of {col.name} failed: {e}"); return {"CANCELLED"}
         finally:
@@ -330,20 +358,23 @@ class OG_OT_QuickExport(Operator):
             self.report({"ERROR"}, "Enter a level name first"); return {"CANCELLED"}
         if len(name) > 10:
             self.report({"ERROR"}, f"Level name '{name}' is {len(name)} chars — max 10"); return {"CANCELLED"}
-        try:
-            export_glb(ctx, name)
-        except Exception as e:
-            self.report({"ERROR"}, f"GLB export failed: {e}"); return {"CANCELLED"}
+        if _busy(self):
+            return {"CANCELLED"}
+        if not _write_main(self, ctx, name, write_quick_files, {}):
+            return {"CANCELLED"}
         _QUICK_EXPORT_STATE.clear()
         _QUICK_EXPORT_STATE.update({"done": False, "status": "Starting...", "error": None, "ok": False})
-        depsgraph = ctx.evaluated_depsgraph_get()  # fetch on main thread — unsafe from bg thread
-        threading.Thread(target=_bg_quick_export, args=(name, ctx.scene, depsgraph, _boot_cp(ctx)), daemon=True).start()
+        threading.Thread(target=_bg_quick_export, args=(name, _boot_cp(ctx)), daemon=True).start()
         wm = ctx.window_manager
         self._timer = wm.event_timer_add(0.5, window=ctx.window)
         wm.modal_handler_add(self)
         return {"RUNNING_MODAL"}
 
     def modal(self, ctx, event):
+        if event.type == "ESC" and event.value == "PRESS" and compile_running():   # stop waiting for the compile
+            from ..build import BUILD_CANCEL
+            BUILD_CANCEL["flag"] = True
+            return {"RUNNING_MODAL"}
         if event.type == "TIMER":
             ctx.workspace.status_text_set("OpenGOAL Quick Export: " + _QUICK_EXPORT_STATE.get("status", "Working..."))
             if _QUICK_EXPORT_STATE.get("done"):
@@ -369,27 +400,35 @@ class OG_OT_ExportBuildPlay(Operator):
 
     def execute(self, ctx):
         name = _lname(ctx)
-        if not name:
-            self.report({"ERROR"}, "Enter a level name first")
+        if not _check_name(self, name):
             return {"CANCELLED"}
-        try:
-            export_glb(ctx, name)
-        except Exception as e:
-            self.report({"ERROR"}, f"GLB export failed: {e}")
+        if _busy(self):
             return {"CANCELLED"}
-
+        times = _file_times()
+        if not _write_main(self, ctx, name, write_level_files, {}):
+            return {"CANCELLED"}
         _BUILD_PLAY_STATE.clear()
         _BUILD_PLAY_STATE.update({"done": False, "status": "Starting...", "error": None, "ok": False})
         from ..build import BOOT
-        BOOT["mode"] = ctx.scene.og_props.og_boot_mode
-        depsgraph = ctx.evaluated_depsgraph_get()  # fetch on main thread — unsafe from bg thread
-        threading.Thread(target=_bg_build_and_play, args=(name, ctx.scene, depsgraph, _boot_cp(ctx, f"{name}-start")), daemon=True).start()
+        props = ctx.scene.og_props
+        BOOT["mode"] = props.og_boot_mode
+        # the Spawn dropdown's checkpoint (none: the level's start)
+        cp = getattr(props, "og_launch_checkpoint", "none")
+        spawn = cp if cp and cp != "none" else f"{name}-start"
+        threading.Thread(target=_bg_build_and_play,
+                         args=(name, times, _boot_cp(ctx, spawn), float(getattr(props, "og_launch_boot_wait", 4.0)),
+                               float(getattr(props, "og_launch_listener_wait", 1.0)), spawn),
+                         daemon=True).start()
         wm = ctx.window_manager
         self._timer = wm.event_timer_add(0.5, window=ctx.window)
         wm.modal_handler_add(self)
         return {"RUNNING_MODAL"}
 
     def modal(self, ctx, event):
+        if event.type == "ESC" and event.value == "PRESS" and compile_running():   # stop waiting for the compile
+            from ..build import BUILD_CANCEL
+            BUILD_CANCEL["flag"] = True
+            return {"RUNNING_MODAL"}
         if event.type == "TIMER":
             ctx.workspace.status_text_set("OpenGOAL: " + _BUILD_PLAY_STATE.get("status", "Working..."))
             if _BUILD_PLAY_STATE.get("done"):

@@ -28,7 +28,7 @@ from .. import model_preview as _mp
 from .. import db as _db
 
 
-from .selected import _draw_actor_links
+from .selected import _draw_actor_links, _scan_cached
 
 
 class OG_PT_ActorNavBehaviour(Panel):
@@ -167,7 +167,8 @@ class OG_PT_ActorNavMesh(Panel):
             row.operator("og.unlink_navmesh", text="", icon="X").actor_name = sel.name
             from ..operators.links import bin_button
             bin_button(row, [nm_obj], "og.unlink_navmesh", "nav-mesh", actor_name=sel.name)
-            others = [o for o in ctx.scene.objects if o is not sel and o.get("og_navmesh_link") == nm_obj.name]
+            others = _scan_cached(("nav_others", ctx.scene.name, sel.name, nm_obj.name), lambda: [
+                o.name for o in ctx.scene.objects if o is not sel and o.get("og_navmesh_link") == nm_obj.name])
             if others:
                 warn = layout.column(align=True)
                 warn.alert = True
@@ -176,8 +177,7 @@ class OG_PT_ActorNavMesh(Panel):
                 layout.operator("og.navmesh_share", text="Make other connected actors use this as nav-mesh-actor",
                                 icon="LINKED").actor_name = sel.name
             try:
-                nm_obj.data.calc_loop_triangles()
-                tc = len(nm_obj.data.loop_triangles)
+                tc = sum(len(p.vertices) - 2 for p in nm_obj.data.polygons)   # (no triangulating per redraw)
                 layout.label(text=f"{tc} triangles", icon="MESH_DATA")
             except Exception:
                 pass
@@ -1233,8 +1233,9 @@ def draw_path_panel(layout, ctx, sel, etype, opts=None):
 
         # Same path on other actors: share it (path-actor) like a nav-mesh
         if etype and not opts.get("lump"):
-            from ..operators.links import path_users
-            others = path_users(scene, sel)
+            from ..operators.links import path_users, path_key
+            others = _scan_cached(("path_users", scene.name, sel.name, path_key(sel)),
+                                  lambda: [o.name for o in path_users(scene, sel)])
             if others:
                 warn = layout.column(align=True)
                 warn.alert = True
@@ -1401,7 +1402,7 @@ _EDITED_ITEMS: list = []
 def _edited_items(self, ctx):
     o = ctx.active_object if ctx else None
     if o is None or not o.name.startswith("ACTOR_"):
-        _EDITED_ITEMS[:] = [("", "Default", "")]
+        _EDITED_ITEMS[:] = [("__default__", "Default", "")]   # ("" is a separator: no valid item)
         return _EDITED_ITEMS
     from ..export.edited import choices
     _EDITED_ITEMS[:] = [(i or "__default__", l, d, n) for n, (i, l, d) in enumerate(choices(actor_etype(o)))]
@@ -1560,16 +1561,17 @@ class OG_PT_ActorGoalCode(Panel):
                           icon="TEXT")
 
             # Shared-block warning: list other actors using the same text block
-            users = [o for o in ctx.scene.objects
-                     if (o.type == "EMPTY"
-                         and hasattr(o, "og_goal_code_ref")
-                         and o.og_goal_code_ref.text_block is txt
-                         and o != sel)]
+            users = _scan_cached(("code_users", ctx.scene.name, sel.name, txt.name), lambda: [
+                o.name for o in ctx.scene.objects
+                if (o.type == "EMPTY"
+                    and hasattr(o, "og_goal_code_ref")
+                    and o.og_goal_code_ref.text_block is txt
+                    and o != sel)])
             if users:
                 box = layout.box()
                 box.label(text=f"Shared with {len(users)} other actor(s):", icon="LINKED")
                 for u in users[:4]:
-                    box.label(text=f"  {u.name}", icon="BLANK1")
+                    box.label(text=f"  {u}", icon="BLANK1")
                 if len(users) > 4:
                     box.label(text=f"  … and {len(users) - 4} more", icon="BLANK1")
                 note = box.row()

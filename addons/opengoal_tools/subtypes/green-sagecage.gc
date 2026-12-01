@@ -182,6 +182,7 @@ complete (broken) and his task's cell is taken."
   (process-taskable-method-40 this arg0 *green-sagecage-sg* 3 40 (new 'static 'vector :w 4096.0) 5)
   (set! (-> this tasks) (get-task-control (-> this entity extra perm task)))
   (set! (-> this triggered) #f)
+  (set! (-> this ready-time) 0)   ; (a new process' fields aren't cleared: a stale time skipped the 1 s wait)
   (play-reminder this)
   (set! (-> this evilbro) (the-as handle #f))
   (set! (-> this evilsis) (the-as handle #f))

@@ -122,6 +122,20 @@ def _load() -> dict:
     if ov:
         try:
             data = _parse(ov)
+            if not isinstance(data, dict):
+                raise ValueError("not a JSON object")
+            # an older override lacks the newer sections (ObjectTypes, PAT, Parents ...): the bundled
+            # ones fill them in (a KeyError there kept the add-on from enabling)
+            try:
+                bundled = _parse(_bundled_db_path())
+                missing = [k for k in bundled if k not in data]
+                for k in missing:
+                    data[k] = bundled[k]
+                if missing:
+                    print(f"[OpenGOAL] database override {ov.name}: sections from the bundled database: "
+                          f"{', '.join(missing)}")
+            except Exception:
+                pass
             DB_PATH, DB_SOURCE = ov, source
             return data
         except FileNotFoundError:

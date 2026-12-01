@@ -6,7 +6,25 @@
 # ───────────────────────────────────────────────────────────────────────
 from __future__ import annotations
 
+import os
+
 from .paths import log
+
+
+def atomic_write(p, data: bytes):
+    """Write a file in one step: a temp file next to it, then replaced (a crash / error mid-write leaves the
+    old file whole: the game's shared files are every level's)."""
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".og-tmp")
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, p)
+
+
+def write_text_keep(p, text):
+    """Write text (LF inside), keeping the file's own line ends (CRLF if it had them), atomically."""
+    crlf = p.exists() and b"\r\n" in p.read_bytes()
+    atomic_write(p, (text.replace("\r\n", "\n").replace("\n", "\r\n") if crlf else text).encode("utf-8"))
 
 
 def write_if_changed(p, text, wrote=None, skipped="") -> bool:
@@ -16,8 +34,7 @@ def write_if_changed(p, text, wrote=None, skipped="") -> bool:
         if skipped:
             log(skipped)
         return False
-    p.parent.mkdir(parents=True, exist_ok=True)
-    p.write_text(text, encoding="utf-8")
+    write_text_keep(p, text)
     log(f"Wrote {p}" if wrote is None else wrote)
     return True
 
@@ -36,7 +53,7 @@ def rewrite(path, fn, wrote=None) -> bool:
     out = new.encode("utf-8")
     if out == raw:
         return False
-    path.write_bytes(out)
+    atomic_write(path, out)
     if wrote:
         log(wrote)
     return True

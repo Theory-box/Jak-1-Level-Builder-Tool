@@ -86,8 +86,13 @@ def point_colors(o):
     g = o.grid
     if g is None:
         return out
+    if g.mode == "EDIT":
+        g.update_from_editmode()                     # (else the colours as they were before Edit Mode)
     ca = g.data.color_attributes.get(COLOR_ATTR)
     if ca is None or ca.domain != "POINT":
+        if ca is not None:
+            from .paths import log
+            log(f"[oceans] {o.name}: {COLOR_ATTR} is per {ca.domain.lower()}, not per point: its far colour used")
         return out
     mw = g.matrix_world
     ox, oy = mw.translation.x, mw.translation.y
@@ -125,7 +130,8 @@ def ocean_gc(o):
         out[-1] += ")))"
         syms["colors"] = f"*{n}-ocean-colors*"
     else:
-        syms["colors"] = f"*ocean-colors-{o.color_from}*"
+        # (the game's sunken map uses village2's colours: there is no *ocean-colors-sunken*)
+        syms["colors"] = f"*ocean-colors-{'village2' if o.color_from == 'sunken' else o.color_from}*"
     if o.water_from == "own":
         w = water_cells(o)
         pool, mids = mask_tables(w)
@@ -169,7 +175,12 @@ def export_oceans(scene):
     from .. import oceans as O
     from ..moods import group_name
     from .moods_export import LT_DIR, _register, _unregister
-    errs = [f"ocean {i + 1}: {t}" for i, t in O.problems(scene) if not t.startswith("grey:")]
+    from ..collections import _active_level_col
+    # (only the maps this build writes: the always-loaded ones and the active level's own; another
+    # level's "with its levels" map with a problem no longer stops every build)
+    mine = O.level_ocean(scene, _active_level_col(scene))
+    used = {i for i, o in enumerate(scene.og_oceans) if o.place == "game" or o == mine}
+    errs = [f"ocean {i + 1}: {t}" for i, t in O.problems(scene) if not t.startswith("grey:") and i in used]
     if errs:
         for e in errs:
             log(f"[oceans] {e}")
@@ -195,4 +206,9 @@ def level_lines(scene, col):
     o = O.level_ocean(scene, col)
     if o is None or not o.export or o.place != "level":
         return []
+    # (its own map's problems: written anyway it broke the level's code / showed a wrong ocean)
+    k = next(i for i, x in enumerate(scene.og_oceans) if x == o)
+    errs = [t for i, t in O.problems(scene) if i == k and not t.startswith("grey:")]
+    if errs:
+        raise RuntimeError(f"Oceans: {O.map_symbol(o)}: " + "; ".join(errs[:3]))
     return ocean_gc(o)

@@ -39,6 +39,8 @@ from ..utils import _prop_row
 _ALT_TIP = ". Alt+click: all selected actors with this setting"
 
 
+_SFX_CHOICES: dict = {}
+
 def alt_targets(context, key, all_selected):
     """The active actor, plus (Alt held) every other selected actor that has
     the field `key` — like Blender's Alt+edit on regular properties."""
@@ -206,11 +208,15 @@ def _resolve_choices(choices_spec):
         if choices_spec == "SoundBanks":
             return [{"value": b["id"], "label": b["label"]} for b in _db.sound_banks()]
         if choices_spec in ("BankSFX", "BankSFXOrNone"):
-            out = [{"value": "none", "label": "None"}] if choices_spec == "BankSFXOrNone" else []
-            for bank, sounds in _db.bank_sfx().items():
-                for s in sounds:
-                    out.append({"value": s, "label": f"[{bank}] {s}"})
-            return out
+            # (built once per database: the whole sound list was rebuilt on every redraw)
+            key = (choices_spec, id(_db.DB))
+            if key not in _SFX_CHOICES:
+                out = [{"value": "none", "label": "None"}] if choices_spec == "BankSFXOrNone" else []
+                for bank, sounds in _db.bank_sfx().items():
+                    for s in sounds:
+                        out.append({"value": s, "label": f"[{bank}] {s}"})
+                _SFX_CHOICES[key] = out
+            return _SFX_CHOICES[key]
         # Generic: any top-level named table of {id/value, label} entries
         # (e.g. BridgeVariants) works without a bespoke case.
         table = _db.choices_table(choices_spec)
@@ -645,7 +651,7 @@ def _objref_items(self, ctx):
     _OBJREF_ITEMS[:] = [(o.name, o.name, "", "OUTLINER_OB_CAMERA" if self.kind == "CAMERA" else "EMPTY_AXIS", i)
                         for i, o in enumerate(sorted((o for o in ctx.scene.objects if _objref_ok(o, self.kind)
                                                       and not o.name.startswith(("ACTOR_", "AMBIENT_"))),
-                                                     key=lambda o: o.name))] or [("", "(none in the scene)", "", "ERROR", 0)]
+                                                     key=lambda o: o.name))] or [("__none__", "(none in the scene)", "", "ERROR", 0)]
     return _OBJREF_ITEMS
 
 
@@ -665,7 +671,7 @@ class OG_OT_ObjrefPick(Operator):
 
     def execute(self, ctx):
         o = ctx.active_object
-        if o is None or not self.pick:
+        if o is None or not self.pick or self.pick == "__none__":
             return {"CANCELLED"}
         o[self.prop_key] = self.pick
         return {"FINISHED"}

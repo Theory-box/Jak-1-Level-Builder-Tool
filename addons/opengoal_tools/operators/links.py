@@ -28,6 +28,7 @@ import re as _re
 
 class OG_OT_MarkNavMesh(Operator):
     bl_idname = "og.mark_navmesh"
+    bl_options = {"REGISTER", "UNDO"}
     bl_label  = "Mark as NavMesh"
     bl_description = "Tag selected mesh objects as navmesh geometry and move into NavMeshes sub-collection"
     def execute(self, ctx):
@@ -46,6 +47,7 @@ class OG_OT_MarkNavMesh(Operator):
 
 class OG_OT_UnmarkNavMesh(Operator):
     bl_idname = "og.unmark_navmesh"
+    bl_options = {"REGISTER", "UNDO"}
     bl_label  = "Unmark NavMesh"
     bl_description = "Remove navmesh tag and move out of NavMeshes sub-collection into Geometry/Solid"
     def execute(self, ctx):
@@ -66,6 +68,7 @@ class OG_OT_LinkNavMesh(Operator):
     """Link selected enemy actor(s) to the selected navmesh mesh.
     Select any combination of enemy empties + one mesh — order doesn't matter."""
     bl_idname = "og.link_navmesh"
+    bl_options = {"REGISTER", "UNDO"}
     bl_label  = "Link to NavMesh"
     bl_description = "Select enemy actor(s) + navmesh mesh (any order), then click"
 
@@ -104,6 +107,7 @@ def _link_navmesh(scene, nm, actors):
     ensure_nav_materials(nm)
     for a in actors:
         a["og_navmesh_link"] = nm.name
+        a.update_tag()          # (custom props don't notify the depsgraph: the panels' cached scans follow it)
     return nm
 
 
@@ -274,6 +278,7 @@ class OG_OT_UnlinkNavMesh(Operator):
         for o in objs:
             if "og_navmesh_link" in o:
                 del o["og_navmesh_link"]
+                o.update_tag()      # (the panels' cached scans follow it)
                 count += 1
         self.report({"INFO"}, f"Unlinked {count} actor(s)")
         return {"FINISHED"}
@@ -386,6 +391,7 @@ class OG_OT_PathShare(Operator):
                 continue
             o.og_waypoint_sources.clear()
             _actor_set_link(o, "path-actor", 0, actor.name)
+            o.update_tag()          # (the panels' cached scans follow it)
             moved.append(o.name)
         msg = f"{len(moved)} actor(s) now use the path of {actor.name}"
         if skipped:
@@ -413,6 +419,7 @@ class OG_OT_NavMeshShare(Operator):
         for o in others:
             del o["og_navmesh_link"]
             _actor_set_link(o, "nav-mesh-actor", 0, actor.name)
+            o.update_tag()          # (the panels' cached scans follow it)
         self.report({"INFO"}, f"{len(others)} actor(s) now use the nav-mesh of {actor.name}")
         return {"FINISHED"}
 
@@ -420,6 +427,7 @@ class OG_OT_NavMeshShare(Operator):
 class OG_OT_AddWaypoint(Operator):
     """Add a waypoint empty linked to the selected enemy. Spawns at the 3D cursor, or at the actor position if Spawn at Position is enabled."""
     bl_idname = "og.add_waypoint"
+    bl_options = {"REGISTER", "UNDO"}
     bl_label  = "Add Waypoint"
 
     enemy_name: bpy.props.StringProperty()
@@ -492,6 +500,7 @@ class OG_OT_AddWaypoint(Operator):
 class OG_OT_DeleteWaypoint(Operator):
     """Remove a waypoint empty."""
     bl_idname = "og.delete_waypoint"
+    bl_options = {"REGISTER", "UNDO"}
     bl_label  = "Delete Waypoint"
 
     wp_name: bpy.props.StringProperty()
@@ -565,10 +574,19 @@ class OG_OT_WaypointSourceRemove(Operator):
         # empty (matches the ACTOR_*_wp_NN convention). Curves and other
         # user-linked objects are left alone — the user can delete them
         # via the normal viewport workflow if they want to.
+        def _users(ob):
+            """Objects whose paths still list ob (a duplicated actor shares the original's waypoints)."""
+            out = 0
+            for x in bpy.data.objects:
+                out += sum(1 for e in getattr(x, "og_waypoint_sources", ()) if e.obj == ob)
+                for ep in getattr(x, "og_extra_paths", ()):
+                    out += sum(1 for e in ep.sources if e.obj == ob)
+            return out
         if (src_obj is not None
                 and src_obj.type == "EMPTY"
                 and src_obj.name.startswith("ACTOR_")
-                and "_wp_" in src_obj.name):
+                and "_wp_" in src_obj.name
+                and _users(src_obj) == 0):
             try:
                 bpy.data.objects.remove(src_obj, do_unlink=True)
             except ReferenceError:
@@ -805,14 +823,18 @@ def _add_path_name_items(self, ctx):
     from .. import db as _db
     from ..export.path_modes import STANDARD_PATH_NAMES
     actor = bpy.data.objects.get(self.actor_name)
-    have = {actor.og_path_lump} | {p.name for p in actor.og_extra_paths} if actor else set()
-    etype = (actor_etype(actor) or "")
+    have = ({actor.og_path_lump} | {p.name for p in actor.og_extra_paths}) if actor else set()
+    etype = (actor_etype(actor) or "") if actor else ""
     wanted = [n for n in _db.path_names(etype) if n not in have]
     rest = [n for n in STANDARD_PATH_NAMES if n not in have and n not in wanted]
     items = [(n, n, f"{n} (this actor reads it)", i) for i, n in enumerate(wanted)]
     items += [(n, n, n, len(items) + i) for i, n in enumerate(rest)]
     items.append(("__custom__", "Custom…", "Type a lump name below", len(items)))
-    return items
+    _ADD_PATH_ITEMS[:] = items          # (kept: Blender reads the strings after this returns)
+    return _ADD_PATH_ITEMS
+
+
+_ADD_PATH_ITEMS: list = []
 
 
 class OG_OT_AddExtraPath(Operator):
@@ -943,6 +965,7 @@ class OG_OT_LinkVolume(Operator):
     Select the VOL_ mesh first, then shift-click the target, then click Link.
     A volume can hold multiple links — each fires its own action on enter."""
     bl_idname   = "og.link_volume"
+    bl_options = {"REGISTER", "UNDO"}
     bl_label    = "Link Volume"
     bl_description = "Select VOL_ mesh first, then shift-click the target (camera/checkpoint/enemy), then click"
 
@@ -995,12 +1018,22 @@ class OG_OT_LinkVolume(Operator):
 class OG_OT_UnlinkVolume(Operator):
     """Unlink a VOL_ mesh from its target. Works on selected VOL_ meshes."""
     bl_idname   = "og.unlink_volume"
+    bl_options = {"REGISTER", "UNDO"}
     bl_label    = "Unlink Volume"
     bl_description = "Remove the link from the selected VOL_ mesh and restore its generic name"
+    vol_name: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"},
+                                       description="Only this volume (the panel's): else the selected ones")
+
+    def invoke(self, ctx, event):
+        n = 1 if self.vol_name else sum(1 for o in ctx.selected_objects if o.name.startswith("VOL_"))
+        return ctx.window_manager.invoke_confirm(self, event, title="Clear All Links",
+                                                 message=f"Remove every link of {n} volume(s)?")
 
     def execute(self, ctx):
         count = 0
-        for o in ctx.selected_objects:
+        objs = [bpy.data.objects[self.vol_name]] if self.vol_name in bpy.data.objects else (
+            [] if self.vol_name else ctx.selected_objects)
+        for o in objs:
             if o.type == "MESH" and o.name.startswith("VOL_"):
                 links = _vol_links(o)
                 if len(links) > 0:
@@ -1016,6 +1049,7 @@ class OG_OT_UnlinkVolume(Operator):
 class OG_OT_CleanOrphanedLinks(Operator):
     """Remove link entries from VOL_ meshes whose targets have been deleted."""
     bl_idname   = "og.clean_orphaned_links"
+    bl_options = {"REGISTER", "UNDO"}
     bl_label    = "Clean Orphaned Links"
     bl_description = "Remove links from volumes whose target (camera/checkpoint/enemy) has been deleted"
 

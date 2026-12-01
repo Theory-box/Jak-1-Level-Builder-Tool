@@ -154,12 +154,12 @@ def _computed_lumps(o, etype):
             if link:
                 if _actor_get_link(o, link, 0):
                     flags |= bit
-            elif bool(o.get(f.get("key"), False)):
+            elif bool(o.get(f.get("key"), f.get("default", False))):   # (never set: its database default)
                 flags |= bit
         # perm-status: value_if_true bool -> fixed uint (starts-open door)
         elif (isinstance(lp, dict) and lp.get("key") == "perm-status"
               and f.get("value_if_true") is not None):
-            if bool(o.get(f.get("key"), False)):
+            if bool(o.get(f.get("key"), f.get("default", False))):
                 out["perm-status"] = [lp.get("type", "uint32"), int(f["value_if_true"])]
     if have_flags and flags:
         out["flags"] = ["uint32", flags]
@@ -213,7 +213,7 @@ def collect_actors(scene, depsgraph=None):
         _rec0 = _schema_db.find_actor(etype)
         if _rec0 and _rec0.get("export_as"):
             etype = _rec0["export_as"]
-        l = o.location
+        l = o.matrix_world.translation   # (world: a parented one too)
         gx, gy, gz = round(l.x, 4), round(l.z, 4), round(-l.y, 4)
 
         # ── Facing quaternion ────────────────────────────────────────────────
@@ -574,19 +574,24 @@ def collect_actors(scene, depsgraph=None):
             "_textures": [list(x) for x in _variant.get("textures") or []],   # variant's .jsonc textures
             **_extra,
         })
-        if _pov.library_needed([o]):  # its camera choice uses the shared lt-pov-play code
+        # its camera choice uses the shared lt-pov-play code (its edited code does: Vanilla code doesn't, and
+        # the library isn't built for it then)
+        if _edrec is not None and _pov.library_needed([o]):
             out[-1]["extra_code"] = list(out[-1].get("extra_code") or []) + ["lt-pov-play.o"]
         from .. import distribute as _dist
         if _dist.enabled(o, etype):   # copies spread along the path (sync phase)
             _copies = _dist.entities(o, out[-1])
-            out.extend(_copies)
+            # (after all the actors: an actor's id is its place in the list, and nav meshes / links are
+            # given by those ids)
+            _extra_actors.extend(_copies)
             if _copies:
                 log(f"  [distribute] {o.name}  +{len(_copies)} platforms")
         if _rings:   # race-ring with a path: one ring per point instead
             from .. import race_rings as _rr
             _chain = _rr.entities(o, out[-1])
             if _chain:
-                out[-1:] = _chain
+                out[-1:] = _chain[:1]                # (the first ring in its place, the others after all actors)
+                _extra_actors.extend(_chain[1:])
                 log(f"  [race-ring] {o.name}  {len(_chain)} rings")
         if _bc_campos is not None and not any(x["lump"]["name"] == _bc_campos["lump"]["name"] for x in _extra_actors):
             _extra_actors.append(_bc_campos)   # after all actors (AIDs follow the canonical order); one per name
@@ -627,7 +632,7 @@ def collect_actors(scene, depsgraph=None):
             continue                      # plain continue point
         from ..collections import spawn_uid
         uid = spawn_uid(o)
-        l   = o.location
+        l   = o.matrix_world.translation   # (world: a parented one too)
         gx  = round(l.x,  4)
         gy  = round(l.z,  4)
         gz  = round(-l.y, 4)

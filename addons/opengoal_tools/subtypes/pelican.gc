@@ -321,6 +321,12 @@ from the beak to the spit spot (0.67 s). #t once it has landed."
          (send-event gp-0 'trans s5-0))
        (>= f30-0 1.0)))))
 
+
+(defun __TYPE__-spit-run ((arg0 process-drawable))
+  "The spooled spit cutscene's per-frame test: moves the thrown cell, never stops the cutscene (the landing
+test returned #t after 1.3 s and the cutscene and its audio stopped there)."
+  (__TYPE__-spit-tick arg0)
+  #f)
 (defbehavior __TYPE__-pov-shot? __TYPE__ ()
   "Spit shot (Actor Settings) is a camera animation / Camera animation actor: the shot
 holds Jak (the pelican mustn't grab / release him)."
@@ -367,7 +373,7 @@ holds Jak (the pelican mustn't grab / release him)."
         (ja-play-spooled-anim (new 'static 'spool-anim :name "pelican-spit-ext" :index 11 :parts 2 :command-list '())
                               (the-as art-joint-anim pelican-sleep-ja)
                               (the-as art-joint-anim #f)
-                              (the-as (function process-drawable symbol) __TYPE__-spit-tick))
+                              (the-as (function process-drawable symbol) __TYPE__-spit-run))
         (until (__TYPE__-spit-tick self)
           (suspend))
         (until v1-31

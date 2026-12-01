@@ -50,6 +50,7 @@ def read_settings(scene):
 
 def read_blend(path):
     """read_settings() of the first scene of another .blend (linked, then removed)."""
+    had_libs, had_scenes = set(bpy.data.libraries), set(bpy.data.scenes)
     with bpy.data.libraries.load(path, link=True) as (src, dst):
         if not src.scenes:
             return None
@@ -59,8 +60,12 @@ def read_blend(path):
     try:
         return read_settings(sc) if sc is not None else None
     finally:
-        if lib is not None:
+        if lib is not None and lib not in had_libs:
             bpy.data.libraries.remove(lib)
+        elif sc is not None and sc not in had_scenes:
+            # (that .blend was already linked here: only the scene linked for this goes, the user's linked
+            # assets stay)
+            bpy.data.scenes.remove(sc)
 
 
 def apply_settings(scene, data, groups):

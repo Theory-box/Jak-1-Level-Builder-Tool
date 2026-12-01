@@ -236,8 +236,8 @@ NAV_TARGET = 250       # under the game's 255, room for the triangulation
 
 
 def nav_tri_count(obj):
-    obj.data.calc_loop_triangles()
-    return len(obj.data.loop_triangles)
+    # (counted from the faces: rebuilding the triangles on every redraw was slow, stale in Edit Mode)
+    return sum(len(p.vertices) - 2 for p in obj.data.polygons)
 
 
 def _apply_decimate(obj, ratio):
@@ -349,7 +349,7 @@ are left out, the result is merged, raised a little and reduced to the game's li
         # scene is evaluated: world matrices are still identity until then
         ctx.view_layer.update()
         mw = src.matrix_world.copy()
-        rot = mw.to_3x3()
+        rot = mw.to_3x3().inverted_safe().transposed()   # (normals: inverse transpose, right on non-uniform scale)
         # the nav-mesh gets the source's transform (same origin / rotation / scale);
         # the lift is along world Z, so it goes through the inverse
         own = mw if abs(mw.determinant()) > 1e-12 else Matrix.Identity(4)

@@ -15,8 +15,9 @@ def apply_order(scene, names, source_name="", lump_key="", slot=0):
         source = scene.objects.get(source_name)
         if source is None:
             raise ValueError('Source actor no longer exists')
-        for e in list(_actor_multi_links(source, lump_key, slot)):
-            _actor_remove_link(source, lump_key, e.slot_index)
+        # (slot numbers first: each remove shifts the collection, so held items point elsewhere)
+        for si in sorted((e.slot_index for e in _actor_multi_links(source, lump_key, slot)), reverse=True):
+            _actor_remove_link(source, lump_key, si)
         for name in names:
             _actor_add_multi_link(source, lump_key, slot, name)
     else:
@@ -80,7 +81,8 @@ class OG_OT_LinkOrderDrag(bpy.types.Operator):
         if event.type in {'ESC', 'RIGHTMOUSE'}:
             state.items.move(state.index, self.start_index)
             state.index = self.start_index
-            ctx.area.tag_redraw()
+            if ctx.area is not None:         # (modal events can come without an area)
+                ctx.area.tag_redraw()
             return {'CANCELLED'}
         if event.type == 'LEFTMOUSE' and event.value == 'RELEASE':
             return {'FINISHED'}
@@ -89,7 +91,8 @@ class OG_OT_LinkOrderDrag(bpy.types.Operator):
             dest = max(0, min(len(state.items)-1, self.start_index + round((self.start_y-event.mouse_y)/row_height)))
             state.items.move(state.index, dest)
             state.index = dest
-            ctx.area.tag_redraw()
+            if ctx.area is not None:
+                ctx.area.tag_redraw()
         return {'RUNNING_MODAL'}
 
 

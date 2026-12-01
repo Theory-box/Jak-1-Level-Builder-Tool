@@ -104,6 +104,53 @@ def skel_lines(group_ids, scene=None) -> list[str]:
     return out
 
 
+GLOBAL_FILE = "lt-pov-groups"
+
+
+def write_global(scene, groups):
+    """The skeleton groups of the camera animations the project's levels play, in one always-loaded file
+    (GAME.CGO): a level-defined one became freed memory for the other levels when its level unloaded.
+    groups: this .blend's levels' and the other .blends' (og-project.jsonc). Only written when changed;
+    removed with no group."""
+    from .export.moods_export import LT_DIR, _DGO_GAME
+    from .export.paths import _goal_src, _game_gp
+    from .export.fileio import write_if_changed, patch, rewrite
+    f = _goal_src() / LT_DIR / f"{GLOBAL_FILE}.gc"
+    lines = skel_lines(groups, scene)
+    tag = "; og-level-tools pov"
+    if not lines:
+        if f.exists():
+            f.unlink()
+            for p in (_game_gp(), _goal_src().joinpath(*_DGO_GAME)):
+                if p.exists():
+                    rewrite(p, lambda t: "".join(l for l in t.splitlines(True) if f"{GLOBAL_FILE}." not in l))
+        return
+    write_if_changed(f, "\n".join([";;-*-Lisp-*-", "(in-package goal)",
+                                    f";; {GLOBAL_FILE}.gc -- camera animations the project's levels play (OpenGOAL "
+                                    "Level Tools; their art groups are loaded with those levels)"] + lines) + "\n")
+    patch(_game_gp(), [f'(goal-src "{LT_DIR}/{GLOBAL_FILE}.gc" "process-drawable") {tag}'], '(group-list "all-code"',
+          f"{GLOBAL_FILE} goal-src")
+    patch(_goal_src().joinpath(*_DGO_GAME), [f'  "{GLOBAL_FILE}.o" {tag.replace(";", ";;", 1)}'], " ))",
+          f"{GLOBAL_FILE} object")
+
+
+def project_groups(scene):
+    """Camera animation groups every level of the project plays: this .blend's levels, the others' records."""
+    from .collections import _all_level_collections, _level_objects
+    out = set()
+    for c in _all_level_collections(scene):
+        out |= set(level_groups(_level_objects(scene, c)))
+    try:
+        from .project_file import others
+        for sec in others(scene).values():
+            for r in (sec.get("levels") or {}).values():
+                if isinstance(r, dict):
+                    out |= set(r.get("pov_groups") or [])
+    except Exception:
+        pass
+    return sorted(out)
+
+
 def art_file(group_id: str, scene=None) -> str:
     """The art group file an actor playing it lists ('' for a custom actor's: the level bundles
     those itself, and the level's art groups must be the game's)."""

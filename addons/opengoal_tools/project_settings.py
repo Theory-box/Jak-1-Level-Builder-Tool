@@ -14,6 +14,8 @@
 # ---------------------------------------------------------------------------
 from __future__ import annotations
 
+from .export.fileio import atomic_write, write_text_keep
+
 import re
 import bpy
 from bpy.props import StringProperty, PointerProperty
@@ -50,6 +52,11 @@ def vanilla_checkpoints():
 
 
 class OGProjectSettings(bpy.types.PropertyGroup):
+    project_name: StringProperty(
+        name="Name in project", default="",
+        description="This .blend's name in the project file (og-project.jsonc) and in the files named after "
+                    "it (lt-moods-<name> ...). Blank: the .blend's file name (keep it the same after a Save As "
+                    "or a rename, so the files stay this .blend's)")
     retail_checkpoint: StringProperty(
         name="Retail Boot Checkpoint", default="", search=_checkpoint_names, search_options={"SUGGESTION"},
         description="Checkpoint a retail (non-debug) boot starts at. Blank: unchanged (the title screen)")
@@ -130,7 +137,7 @@ def apply(scene):
                 continue
             if crlf:
                 new = new.replace("\n", "\r\n")
-            p.write_bytes(new.encode("utf-8"))
+            atomic_write(p, new.encode("utf-8"))
             changed.append(p.name)
     if changed:
         log(f"Project settings written: {', '.join(changed)}")
