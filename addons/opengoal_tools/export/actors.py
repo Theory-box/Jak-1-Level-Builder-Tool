@@ -213,7 +213,7 @@ def collect_actors(scene, depsgraph=None):
         _rec0 = _schema_db.find_actor(etype)
         if _rec0 and _rec0.get("export_as"):
             etype = _rec0["export_as"]
-        l = o.location
+        l = o.matrix_world.translation   # (world: a parented one too)
         gx, gy, gz = round(l.x, 4), round(l.z, 4), round(-l.y, 4)
 
         # ── Facing quaternion ────────────────────────────────────────────────
@@ -632,7 +632,7 @@ def collect_actors(scene, depsgraph=None):
             continue                      # plain continue point
         from ..collections import spawn_uid
         uid = spawn_uid(o)
-        l   = o.location
+        l   = o.matrix_world.translation   # (world: a parented one too)
         gx  = round(l.x,  4)
         gy  = round(l.z,  4)
         gz  = round(-l.y, 4)

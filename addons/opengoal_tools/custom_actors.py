@@ -3012,6 +3012,8 @@ def _on_load_or_undo(*_args):
     """Template-dependent database lookups and the spawn list follow the file / undo state."""
     from . import db
     db.invalidate()
+    from . import pov
+    pov._POV_ETYPES.clear()               # (camera choices per etype: a custom type's template may differ)
     _GEN[0] += 1
 
 
