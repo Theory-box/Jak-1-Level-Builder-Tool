@@ -224,6 +224,7 @@ def level_record(scene, name, actors=(), spawns=(), boundaries=(), navmesh=()):
             "load_boundaries": len(list(boundaries)),
             "nav_mesh_actors": [aid for aid, _m in navmesh],
             "custom_actors": _placed_custom(scene),
+            "pov_groups": _pov_groups(scene),
             "folders": [f"custom_assets/jak1/levels/{name}", f"goal_src/jak1/levels/{name}"]}
 
 
@@ -269,6 +270,15 @@ def adopt_renamed(scene):
         update_section(k, lambda sec: None)
         _log(f"[project] '{k}' was this .blend's old name: its files removed, its section dropped")
     return old
+
+
+def _pov_groups(scene):
+    try:
+        from .pov import level_groups
+        from .collections import _level_objects
+        return level_groups(_level_objects(scene))
+    except Exception:
+        return []
 
 
 def _placed_custom(scene):
