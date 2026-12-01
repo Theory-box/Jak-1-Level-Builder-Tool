@@ -740,33 +740,19 @@ def write_level_files(name, scene, depsgraph=None, state=None, navmesh=True):
     return navmesh_actors
 
 
-def _bg_build(name, scene, depsgraph=None, boot_cp=None):
+# The build threads only compile / launch: every file is written on the main thread first (the
+# collectors read Blender data and the scene's settings / paths, which a thread must not touch while
+# the user keeps editing, undoing or loading a file).
+
+def _bg_compile(times, boot_cp=None):
+    """(mi) for the files already written (Export & Compile, Export & Compile All)."""
     state = _BUILD_STATE
     try:
-        times = _file_times()
-        write_level_files(name, scene, depsgraph, state)
-
         _write_boot_cp(state, boot_cp)
         scope = _compile_scope(times)
         _restart_goalc_if_types_changed(state)
         if _compile(state, scope):
             state["ok"] = True; state["status"] = f"Build complete! ({scope}; {LAST_COMPILE['summary']})"
-    except Exception as e:
-        state["error"] = str(e)
-    finally:
-        state["done"] = True
-
-
-
-def _bg_compile(times, boot_cp=None):
-    """(mi) for files already written (Export and compile all levels)."""
-    state = _BUILD_STATE
-    try:
-        _write_boot_cp(state, boot_cp)
-        scope = _compile_scope(times)
-        _restart_goalc_if_types_changed(state)
-        if _compile(state, scope):
-            state["ok"] = True; state["status"] = f"Build complete! ({scope})"
     except Exception as e:
         state["error"] = str(e)
     finally:
@@ -880,42 +866,44 @@ def _bg_play(name, cp_name, boot_wait=4.0, listener_wait=1.0, booted_cp=None):
 
 
 
-def _bg_quick_export(name, scene, depsgraph=None, boot_cp=None):
-    """Quick Level Export: write this level's own files (.jsonc, .gd, level
-    code; the GLB is exported on the main thread first) and run (mi). Shared
-    files are not touched: level-info.gc (checkpoints / load boundaries),
-    entity.gc (nav-mesh entries), game.gp.
-    """
+def write_quick_files(name, scene, depsgraph=None, state=None):
+    """Quick Level Export's files: this level's own (.jsonc, .gd, level code; the GLB is exported
+    first). Shared files are not touched: level-info.gc (checkpoints / load boundaries), entity.gc
+    (nav-mesh entries), game.gp. (Main thread.)"""
+    state = state if state is not None else {}
+    state["status"] = "Collecting scene..."
+    _clean_orphaned_vol_links(scene)
+    actors   = collect_actors(scene, depsgraph)
+    ambients = collect_ambients(scene)
+    spawns   = collect_spawns(scene)
+    ags      = needed_ags(actors)
+    extras   = needed_extras_ags(actors)
+    from .export.actors_export import level_ags as _ca_ags
+    extras   = extras + [g for g in _ca_ags(scene, _level_objects(scene)) if g not in extras]
+    tpages   = needed_tpages(actors)
+    code_deps = needed_code(actors)  # still needed for DGO .o injection
+    cam_actors, trigger_actors = collect_cameras(scene)
+
+    state["status"] = "Writing level files..."
+    base_id = int(_get_level_prop(scene, "og_base_id", 10000))
+    aggro_actors  = collect_aggro_triggers(scene)
+    custom_actors = collect_custom_triggers(scene)
+    write_jsonc(name, actors, ambients, cam_actors + trigger_actors + aggro_actors + custom_actors + collect_task_triggers(scene), base_id, scene=scene)
+    write_nav_gc(name, scene)
+    write_gd(name, ags, code_deps, tpages, scene=scene, extras_ags=extras)
+    _lv_objs = _level_objects(scene)
+    from .export.level_tools import ensure_level_tools
+    ensure_level_tools()          # shared code: only written when missing / changed
+    from .export.edited import ensure_shared
+    ensure_shared(scene, _lv_objs)
+    write_gc(name, has_triggers=bool(trigger_actors), has_aggro_triggers=bool(aggro_actors), has_custom_triggers=bool(custom_actors), scene=scene)
+
+
+def _bg_quick_export(name, boot_cp=None):
+    """Quick Level Export's compile: (mi) re-extracts the GLB, repacks the DGO, skips unchanged .gc files
+    (its files are written on the main thread: write_quick_files)."""
     state = _QUICK_EXPORT_STATE
     try:
-        state["status"] = "Collecting scene..."
-        _clean_orphaned_vol_links(scene)
-        actors   = collect_actors(scene, depsgraph)
-        ambients = collect_ambients(scene)
-        spawns   = collect_spawns(scene)
-        ags      = needed_ags(actors)
-        extras   = needed_extras_ags(actors)
-        from .export.actors_export import level_ags as _ca_ags
-        extras   = extras + [g for g in _ca_ags(scene, _level_objects(scene)) if g not in extras]
-        tpages   = needed_tpages(actors)
-        code_deps = needed_code(actors)  # still needed for DGO .o injection
-        cam_actors, trigger_actors = collect_cameras(scene)
-
-        state["status"] = "Writing level files..."
-        base_id = int(_get_level_prop(scene, "og_base_id", 10000))
-        aggro_actors  = collect_aggro_triggers(scene)
-        custom_actors = collect_custom_triggers(scene)
-        write_jsonc(name, actors, ambients, cam_actors + trigger_actors + aggro_actors + custom_actors + collect_task_triggers(scene), base_id, scene=scene)
-        write_nav_gc(name, scene)
-        write_gd(name, ags, code_deps, tpages, scene=scene, extras_ags=extras)
-        _lv_objs = _level_objects(scene)
-        from .export.level_tools import ensure_level_tools
-        ensure_level_tools()          # shared code: only written when missing / changed
-        from .export.edited import ensure_shared
-        ensure_shared(scene, _lv_objs)
-        write_gc(name, has_triggers=bool(trigger_actors), has_aggro_triggers=bool(aggro_actors), has_custom_triggers=bool(custom_actors), scene=scene)
-
-        # Run (mi) — re-extracts GLB, repacks DGO, skips unchanged .gc files
         _write_boot_cp(state, boot_cp)
         _restart_goalc_if_types_changed(state)
         if not _compile(state, "level only"):
@@ -931,7 +919,7 @@ def _bg_quick_export(name, scene, depsgraph=None, boot_cp=None):
 
 
 
-def _bg_build_and_play(name, scene, depsgraph=None, boot_cp=None):
+def _bg_build_and_play(name, times, boot_cp=None, boot_wait=4.0, listener_wait=1.0, spawn=None):
     """Export files, compile with GOALC, then launch GK and load the level.
 
     FLOW:
@@ -945,10 +933,7 @@ def _bg_build_and_play(name, scene, depsgraph=None, boot_cp=None):
     """
     state = _BUILD_PLAY_STATE
     try:
-        # ── Phase 1: Build ────────────────────────────────────────────────────
-        times = _file_times()
-        write_level_files(name, scene, depsgraph, state)
-
+        # (Phase 1, the level's files, was written on the main thread)
         # ── Phase 2: Compile ──────────────────────────────────────────────────
         # Kill GK first — game must not be running during compile.
         # Keep GOALC alive if nREPL is working — saves startup time for (mi).
@@ -964,9 +949,6 @@ def _bg_build_and_play(name, scene, depsgraph=None, boot_cp=None):
         # ── Phase 3: Launch game and load level ───────────────────────────────
         # GOALC keeps running (a restart would make the next build recompile
         # all the game code). Same steps as Play: GK, (lt), then the spawn.
-        props = getattr(scene, "og_props", None)
-        boot_wait = float(getattr(props, "og_launch_boot_wait", 4.0))
-        listener_wait = float(getattr(props, "og_launch_listener_wait", 1.0))
         state["status"] = f"Launching game (waiting {boot_wait:g}s for boot)..."
         err = _start_game(state, boot_wait, listener_wait)
         log(f"[launch] {BOOT.get('mode')}: {err or 'ok'}")
@@ -984,7 +966,8 @@ def _bg_build_and_play(name, scene, depsgraph=None, boot_cp=None):
         time.sleep(listener_wait)
         # the continue-point's :lev0 loads the level (see _bg_play)
         state["status"] = "Spawning player..."
-        goalc_send(f"(start 'play (get-continue-by-name *game-info* \"{name}-start\"))", timeout=1)
+        cp = spawn or f"{name}-start"                # (the Spawn dropdown's checkpoint, else the level start)
+        goalc_send(f"(start 'play (get-continue-by-name *game-info* \"{cp}\"))", timeout=1)
         state["status"] = "Done!"
         state["ok"] = True
 
