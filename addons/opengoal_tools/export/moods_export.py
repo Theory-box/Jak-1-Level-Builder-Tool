@@ -134,7 +134,9 @@ def mood_gc(m, scene=None):
         out += [f"      {entry(e, got)}" for e, got in zip(getattr(m, kind), ov)]
         out[-1] += ")))"
         if kind == "lights":                     # shadows from the directions (the game's 65 degree clamp)
-            out.append(f"(dotimes (i 8) (update-mood-shadow-direction (-> *{n}-lights-table* data i)))")
+            # (lit entries only: an unused entry's zero direction gave NaN shadows)
+            on = [i for i, e in enumerate(getattr(m, kind)) if e.enabled]
+            out += [f"(update-mood-shadow-direction (-> *{n}-lights-table* data {i}))" for i in on]
     interps = {}
     for prop in ("fog_interp", "palette_interp", "sky_interp"):
         v = getattr(m, prop)
@@ -272,8 +274,10 @@ def _slot_fx_lines(e, p, state):
                "  (let ((l (-> arg0 light-group 0 dir2)))",
                "    (set-vector! (-> l direction) 0.0 -1.0 0.0 0.0)",
                f"    (set-vector! (-> l color) {_f(c[0])} {_f(c[1])} {_f(c[2])} 1.0)",
-               f"    (set! (-> l levels x) (* {_f(e.strength)} (+ 0.875 (* 0.075 (sin (* 65536.0 {_f(3.1 * e.speed)} now)))"
-               f" (* 0.05 (sin (* 65536.0 {_f(7.3 * e.speed)} now)))))))"]
+               # (waves by the fraction of their turn: 65536 x 7.3 x the seconds since boot ran out of float
+               # precision after about an hour, freezing the glow)
+               f"    (set! (-> l levels x) (* {_f(e.strength)} (+ 0.875 (* 0.075 (sin (* 65536.0 (lt-mood-frac (* {_f(3.1 * e.speed)} now)))))"
+               f" (* 0.05 (sin (* 65536.0 (lt-mood-frac (* {_f(7.3 * e.speed)} now)))))))))"]
         if e.drive_slots:
             out += [f"  (let* ((u (* now {_f(3.75 * e.speed)})) (k (logand (the int u) 3)) (p (logand (+ k 3) 3))",
                     "         (fr (- u (the float (the int u)))))",
@@ -449,6 +453,9 @@ def export_moods(scene):
             lines += CLOCK_LIB
         if gen is func_gc and any(e.enabled and e.active_hours for x in items for e in x.effects):
             lines += GATE_LIB
+        if gen is func_gc and any(e.enabled and e.kind == "lava" for x in items for e in x.effects):
+            lines += ["", "(defun lt-mood-frac ((x float))", "  \"x's fraction (a wave's place in its turn).\"",
+                      "  (- x (the float (the int x))))"]
         for x in items:
             lines += gen(x, scene) if gen is mood_gc else gen(x)
         write_if_changed(_goal_src() / LT_DIR / f"{name}.gc", "\n".join(lines) + "\n")

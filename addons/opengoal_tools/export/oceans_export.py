@@ -86,8 +86,13 @@ def point_colors(o):
     g = o.grid
     if g is None:
         return out
+    if g.mode == "EDIT":
+        g.update_from_editmode()                     # (else the colours as they were before Edit Mode)
     ca = g.data.color_attributes.get(COLOR_ATTR)
     if ca is None or ca.domain != "POINT":
+        if ca is not None:
+            from .paths import log
+            log(f"[oceans] {o.name}: {COLOR_ATTR} is per {ca.domain.lower()}, not per point: its far colour used")
         return out
     mw = g.matrix_world
     ox, oy = mw.translation.x, mw.translation.y

@@ -332,7 +332,9 @@ class OG_OT_OceanCutOut(bpy.types.Operator):
         from mathutils import Vector
         boxes = []
         for ob in ctx.selected_objects:
-            if ob == g:
+            # (islands: meshes / curves; lights, empties, volumes, load boundaries cut nothing)
+            if ob == g or ob.type not in ("MESH", "CURVE", "SURFACE", "META", "FONT") or \
+                    ob.name.startswith(("VOL_", "WATER_", "LOADBND_", "NAVMESH_")):
                 continue
             pts = [ob.matrix_world @ Vector(c) for c in ob.bound_box]
             boxes.append((min(p.x for p in pts), max(p.x for p in pts), min(p.y for p in pts), max(p.y for p in pts)))
@@ -610,6 +612,13 @@ def _squares_batch(sh):
 
 
 def _draw_squares():
+    try:
+        _draw_squares_()
+    except Exception:
+        pass
+
+
+def _draw_squares_():
     sc = bpy.context.scene
     grids = [o.grid for o in getattr(sc, "og_oceans", ()) if o.grid is not None]
     if not grids:
@@ -619,7 +628,8 @@ def _draw_squares():
     sh = gpu.shader.from_builtin("UNIFORM_COLOR")
     b = _squares_batch(sh)
     gpu.state.depth_test_set("LESS_EQUAL")
-    gpu.state.line_width_set(2.0)
+    if bpy.app.version < (4, 0) or gpu.platform.backend_type_get() == "OPENGL":
+        gpu.state.line_width_set(2.0)                 # (wide lines: OpenGL only; Metal / Vulkan draw 1 px)
     sh.bind()
     sh.uniform_float("color", (0.2, 0.9, 1.0, 1.0))
     for g in grids:
