@@ -118,11 +118,18 @@ class OG_OT_SpawnCheckpoint(Operator):
                          description="Continue point <level>-<name>; blank = start / cp1, cp2 ...")
 
     def invoke(self, ctx, event):
+        from ..collections import _active_level_col
+        if _active_level_col(ctx.scene) is None:     # (its name has the level's nickname: an error without one)
+            self.report({"ERROR"}, "Make or pick a level first: a checkpoint belongs to a level")
+            return {"CANCELLED"}
         self.name = _cp_default_name(ctx.scene)
         return ctx.window_manager.invoke_props_dialog(self)
 
     def execute(self, ctx):
-        from ..collections import spawn_uid
+        from ..collections import spawn_uid, _active_level_col
+        if _active_level_col(ctx.scene) is None:
+            self.report({"ERROR"}, "Make or pick a level first: a checkpoint belongs to a level")
+            return {"CANCELLED"}
         name = _cp_clean(self.name) or _cp_default_name(ctx.scene)
         used = {spawn_uid(o) for o in _level_objects(ctx.scene)
                 if o.name.startswith("CHECKPOINT_") and not o.name.endswith("_CAM")}
@@ -142,6 +149,7 @@ class OG_OT_SpawnCheckpoint(Operator):
 
 class OG_OT_SpawnLoadBoundary(Operator):
     bl_idname = "og.spawn_load_boundary"
+    bl_options = {"REGISTER", "UNDO"}
     bl_label  = "Add Load Boundary"
     bl_description = (
         "Add a load-boundary plane at the 3D cursor. Crossing it fires the "
@@ -182,6 +190,7 @@ class OG_OT_SpawnLoadBoundary(Operator):
 
 class OG_OT_SpawnCamAnchor(Operator):
     bl_idname = "og.spawn_cam_anchor"
+    bl_options = {"REGISTER", "UNDO"}
     bl_label  = "Add Spawn Camera"
     bl_description = (
         "Place a camera-anchor empty linked to the selected CHECKPOINT_ empty. "
@@ -293,6 +302,7 @@ def make_actor(ctx, etype, location, name=None, variant=None, variant_sub=None, 
 
 class OG_OT_SpawnEntity(Operator):
     bl_idname = "og.spawn_entity"
+    bl_options = {"REGISTER", "UNDO"}
     bl_label  = "Add Entity"
     bl_description = "Place selected entity at the 3D cursor"
     # Which OGProperties prop holds the selected type. Sub-panels set this
@@ -484,6 +494,7 @@ class OG_OT_DuplicateEntity(Operator):
 
 class OG_OT_ClearPreviews(Operator):
     bl_idname   = "og.clear_previews"
+    bl_options = {"REGISTER", "UNDO"}
     bl_label    = "Clear Preview Models"
     bl_description = "Remove all enemy preview meshes from the scene"
 
@@ -608,6 +619,7 @@ class OG_OT_AddMusicZone(Operator):
 
 class OG_OT_SpawnCamera(Operator):
     bl_idname = "og.spawn_camera"
+    bl_options = {"REGISTER", "UNDO"}
     bl_label  = "Add Camera"
     bl_description = (
         "Place a Blender camera at the 3D cursor.\n"
@@ -702,6 +714,7 @@ class OG_OT_SpawnVolume(Operator):
     If the active object is a linkable target (CAMERA_, SPAWN_, CHECKPOINT_),
     the volume is auto-linked to it immediately on spawn."""
     bl_idname = "og.spawn_volume"
+    bl_options = {"REGISTER", "UNDO"}
     bl_label  = "Add Trigger Volume"
     bl_description = (
         "Add a box mesh trigger volume at the 3D cursor. "
@@ -760,6 +773,7 @@ class OG_OT_SpawnVolume(Operator):
 class OG_OT_SpawnVolumeAutoLink(Operator):
     """Internal: spawn a volume and auto-link to the given target."""
     bl_idname = "og.spawn_volume_autolink"
+    bl_options = {"REGISTER", "UNDO"}
     bl_label  = "Add & Link Trigger Volume"
     bl_description = "Spawn a trigger volume and immediately link it to the active object"
 
@@ -847,6 +861,7 @@ class OG_OT_SpawnAggroTrigger(Operator):
 
 class OG_OT_SpawnCamAlign(Operator):
     bl_idname = "og.spawn_cam_align"
+    bl_options = {"REGISTER", "UNDO"}
     bl_label  = "Add Player Anchor"
     bl_description = (
         "Add a CAMERA_N_ALIGN empty for standoff (side-scroller) mode.\n"
@@ -875,6 +890,7 @@ class OG_OT_SpawnCamAlign(Operator):
 
 class OG_OT_SpawnCamPivot(Operator):
     bl_idname = "og.spawn_cam_pivot"
+    bl_options = {"REGISTER", "UNDO"}
     bl_label  = "Add Orbit Pivot"
     bl_description = (
         "Add a CAMERA_N_PIVOT empty for orbit mode.\n"
@@ -902,6 +918,7 @@ class OG_OT_SpawnCamPivot(Operator):
 
 class OG_OT_SpawnCamLookAt(Operator):
     bl_idname = "og.spawn_cam_look_at"
+    bl_options = {"REGISTER", "UNDO"}
     bl_label  = "Add Look-At Target"
     bl_description = (
         "Add an empty that the camera will always face.\n"
@@ -1059,6 +1076,7 @@ class OG_OT_MeshToVolume(Operator):
 class OG_OT_SpawnPlatform(Operator):
     """Place a platform actor empty at the 3D cursor."""
     bl_idname     = "og.spawn_platform"
+    bl_options = {"REGISTER", "UNDO"}
     bl_label      = "Add Platform"
     bl_description = "Place a platform actor at the 3D cursor"
 
@@ -1104,6 +1122,7 @@ class OG_OT_PickNavMesh(Operator):
     """Link the active mesh object as the navmesh for the selected enemy actor.
     Select the enemy, then shift-click the navmesh quad, then click this button."""
     bl_idname      = "og.pick_navmesh"
+    bl_options = {"REGISTER", "UNDO"}
     bl_label       = "Pick NavMesh Mesh"
     bl_description = "Select enemy actor(s) + navmesh mesh (active), then click"
 

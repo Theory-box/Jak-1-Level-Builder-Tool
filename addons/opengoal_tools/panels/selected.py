@@ -465,7 +465,7 @@ def _draw_selected_volume(layout, sel, scene):
     _draw_link_search(box, "Search target…", "og.vol_link_search", vol_name=sel.name, search_for="target")
 
     if n > 0:
-        layout.operator("og.unlink_volume", text="Clear All Links", icon="X")
+        layout.operator("og.unlink_volume", text="Clear All Links", icon="X").vol_name = sel.name
 
     from ..tasks import draw_vol_task_actions
     draw_vol_task_actions(layout, sel)

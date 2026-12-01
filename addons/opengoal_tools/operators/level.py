@@ -504,6 +504,7 @@ class OG_OT_EditLevel(Operator):
 class OG_OT_SetMusicZoneBank(bpy.types.Operator):
     """Pick a music bank for the selected music zone"""
     bl_idname   = "og.set_music_zone_bank"
+    bl_options = {"REGISTER", "UNDO"}
     bl_label    = "Set Music Bank"
     bl_property = "bank"
 
@@ -531,6 +532,7 @@ class OG_OT_SetMusicZoneBank(bpy.types.Operator):
 class OG_OT_SetMusicZoneFlava(bpy.types.Operator):
     """Pick a flava variant for the selected music zone"""
     bl_idname   = "og.set_music_zone_flava"
+    bl_options = {"REGISTER", "UNDO"}
     bl_label    = "Set Music Flava"
     bl_property = "flava"
 

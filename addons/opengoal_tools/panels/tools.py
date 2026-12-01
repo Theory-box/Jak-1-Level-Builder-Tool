@@ -23,6 +23,8 @@ from ..build import _EXE, _data, _goalc, _gk, _user_dir
 from .. import model_preview as _mp
 
 
+_VCOUNT: dict = {}
+
 class OG_PT_VertexExport(Panel):
     bl_label       = "Export As"
     bl_idname      = "OG_PT_vertex_export"
@@ -56,14 +58,21 @@ class OG_PT_VertexExport(Panel):
             row  = box.row(align=True)
             row.label(text=f"{info['label']}  [{info.get('cat','')}]", icon="CHECKMARK")
             row.operator("og.clear_vertex_export", text="", icon="X")
-            # Use evaluated mesh so the preview count reflects modifiers
-            try:
-                depsgraph = ctx.evaluated_depsgraph_get()
-                o_eval    = o.evaluated_get(depsgraph)
-                vcount    = len(o_eval.to_mesh().vertices)
-                o_eval.to_mesh_clear()
-            except Exception:
-                vcount = len(o.data.vertices)
+            # Use evaluated mesh so the preview count reflects modifiers (counted again only after the scene
+            # changed: copying the evaluated mesh on every redraw was slow on big meshes)
+            from ..custom_actors import _GEN
+            key = (o.name, _GEN[0])
+            vcount = _VCOUNT.get(key)
+            if vcount is None:
+                try:
+                    depsgraph = ctx.evaluated_depsgraph_get()
+                    o_eval    = o.evaluated_get(depsgraph)
+                    vcount    = len(o_eval.to_mesh().vertices)
+                    o_eval.to_mesh_clear()
+                except Exception:
+                    vcount = len(o.data.vertices)
+                _VCOUNT.clear()
+                _VCOUNT[key] = vcount
             box.label(text=f"{vcount} vert{'ex' if vcount == 1 else 'ices'} → {vcount} actor{'s' if vcount != 1 else ''} (post-modifiers)", icon="INFO")
         else:
             layout.label(text="No entity assigned", icon="INFO")
@@ -110,6 +119,18 @@ class OG_PT_VertexExport(Panel):
 
 
 
+_STRAY: dict = {}
+_PATHS: dict = {}
+
+
+def _paths_ok():
+    """(gk, goalc, game.gp) exist: looked at once every 2 s, not on every redraw (the panel is always open)."""
+    import time
+    if time.monotonic() - _PATHS.get("t", -10) > 2.0:
+        _PATHS.update(t=time.monotonic(), v=(_gk().exists(), _goalc().exists(), _game_gp().exists()))
+    return _PATHS["v"]
+
+
 class OG_PT_BuildPlay(Panel):
     bl_label       = "▶  Build & Play"
     bl_idname      = "OG_PT_build_play"
@@ -120,9 +141,7 @@ class OG_PT_BuildPlay(Panel):
 
     def draw(self, ctx):
         layout = self.layout
-        gk_ok  = _gk().exists()
-        gc_ok  = _goalc().exists()
-        gp_ok  = _game_gp().exists()
+        gk_ok, gc_ok, gp_ok = _paths_ok()
 
         if not (gk_ok and gc_ok and gp_ok):
             box = layout.box()
@@ -171,7 +190,11 @@ class OG_PT_BuildPlay(Panel):
             from ..export.glb import stray_meshes
             layout.separator(factor=0.3)
             layout.operator("og.glb_export_settings", text="GLB Export Settings", icon="SETTINGS")
-            stray = stray_meshes(level_col)
+            from ..custom_actors import _GEN
+            key = (level_col.name, _GEN[0])          # (walked again only after the scene changed)
+            if _STRAY.get("key") != key:
+                _STRAY.update(key=key, v=stray_meshes(level_col))
+            stray = _STRAY["v"]
             if stray:
                 box = layout.box()
                 box.alert = True

@@ -539,7 +539,7 @@ class OG_OT_RunAudit(Operator):
     """Scan the active level for configuration errors, warnings, and info"""
     bl_idname  = "og.run_audit"
     bl_label   = "Run Audit"
-    bl_options = {"REGISTER"}
+    bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, ctx):
         scene   = ctx.scene
