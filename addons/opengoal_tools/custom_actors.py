@@ -1266,14 +1266,22 @@ def _stored_sig(a):
 
 
 def _inward(o):
-    """Most faces point toward the mesh's centre (collision is one-sided)."""
+    """The faces point inward (collision is one-sided): the closed mesh's signed volume is negative (the
+    old test against the centre was wrong for L-shapes and rings). Open meshes (no volume) aren't judged."""
     me = o.data
     if not me.polygons:
         return False
-    from mathutils import Vector
-    c = sum((v.co for v in me.vertices), Vector()) / len(me.vertices)
-    inward = sum(1 for f in me.polygons if f.normal.dot(f.center - c) < 0)
-    return inward > len(me.polygons) / 2
+    vol = 0.0
+    co = [v.co for v in me.vertices]
+    for f in me.polygons:
+        vs = f.vertices
+        a = co[vs[0]]
+        for i in range(1, len(vs) - 1):
+            vol += a.dot(co[vs[i]].cross(co[vs[i + 1]]))
+    from collections import Counter
+    use = Counter(k for f in me.polygons for k in f.edge_keys)
+    closed = use and all(n == 2 for n in use.values())
+    return bool(closed) and vol < -1e-9
 
 
 def _has_textures(meshes):

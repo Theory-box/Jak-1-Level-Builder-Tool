@@ -15403,6 +15403,7 @@
         {
           "panel": "custom-fields",
           "fields": [
+            {"key": "og_button_id", "export": false, "note": "Its camera / order (extra-id) is the Camera / order setting: the button id would overwrite it."},
             {
               "key": "og_sq_button_cam",
               "label": "Camera / order",

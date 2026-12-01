@@ -154,12 +154,12 @@ def _computed_lumps(o, etype):
             if link:
                 if _actor_get_link(o, link, 0):
                     flags |= bit
-            elif bool(o.get(f.get("key"), False)):
+            elif bool(o.get(f.get("key"), f.get("default", False))):   # (never set: its database default)
                 flags |= bit
         # perm-status: value_if_true bool -> fixed uint (starts-open door)
         elif (isinstance(lp, dict) and lp.get("key") == "perm-status"
               and f.get("value_if_true") is not None):
-            if bool(o.get(f.get("key"), False)):
+            if bool(o.get(f.get("key"), f.get("default", False))):
                 out["perm-status"] = [lp.get("type", "uint32"), int(f["value_if_true"])]
     if have_flags and flags:
         out["flags"] = ["uint32", flags]
