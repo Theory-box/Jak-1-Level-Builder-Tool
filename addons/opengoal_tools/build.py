@@ -818,7 +818,8 @@ def write_level_files(name, scene, depsgraph=None, state=None, navmesh=True):
                            "this one? Level > Project Settings > Name in project: its name)")
     aggro_actors  = collect_aggro_triggers(scene)
     custom_actors = collect_custom_triggers(scene)
-    write_jsonc(name, actors, ambients, cam_actors + trigger_actors + aggro_actors + custom_actors + collect_task_triggers(scene), base_id, scene=scene)
+    _trig = cam_actors + trigger_actors + aggro_actors + custom_actors + collect_task_triggers(scene)
+    write_jsonc(name, actors, ambients, _trig, base_id, scene=scene)
     write_nav_gc(name, scene)          # custom-nav system: the level's -nav.gc
     write_gd(name, ags, code_deps, tpages, scene=scene, extras_ags=extras)
     navmesh_actors = _collect_navmesh_actors(scene)
@@ -854,7 +855,7 @@ def write_level_files(name, scene, depsgraph=None, state=None, navmesh=True):
         raise RuntimeError("Oceans: " + "; ".join(errs[:3]))
     # the project file: this level's record in this .blend's section (og-project.jsonc)
     from . import project_file as _pf
-    _pf.record_level(scene, name, _pf.level_record(scene, name, actors, spawns, _boundaries, navmesh_actors))
+    _pf.record_level(scene, name, _pf.level_record(scene, name, list(actors) + list(_trig), spawns, _boundaries, navmesh_actors))
     return navmesh_actors
 
 
