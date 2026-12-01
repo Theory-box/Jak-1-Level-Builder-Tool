@@ -619,6 +619,9 @@ def problems(scene):
             out.append(("mood", i, "needs a name"))
         elif n in vanilla or n in seen:
             out.append(("mood", i, f"name '{n}' is already used (the game's or this file's)"))
+        elif n in _project_used("moods"):
+            out.append(("mood", i, f"name '{n}' is also a mood of '{_project_used('moods')[n]}' (another .blend of "
+                                   "the project): rename one"))
         elif _engine_clash([f"*{n}*", f"*{n}-fog-table*", f"*{n}-lights-table*", f"*{n}-sun-table*", f"*{n}-hours*"]):
             out.append(("mood", i, f"name '{n}' makes a name the game already uses "
                                    f"({_engine_clash([f'*{n}*', f'*{n}-fog-table*', f'*{n}-lights-table*', f'*{n}-sun-table*', f'*{n}-hours*'])})"))
@@ -643,12 +646,24 @@ def problems(scene):
                                        f"{max(effect_slots(e) + sky)}): use a lower first slot or fewer slots"))
         if not n or n in vfuncs or n in seen:
             pass
+        elif n in _project_used("mood_functions"):
+            out.append(("func", i, f"name '{n}' is also a mood function of '{_project_used('mood_functions')[n]}' "
+                                   "(another .blend of the project): rename one"))
         elif _engine_clash([f"update-mood-{n}"] + [f"{n}-fx{j}" for j in range(len(f.effects))]):
             # (update-mood-fog, -lava, -lightning ... are the game's helpers: a function calling itself)
             out.append(("func", i, f"name '{n}' makes a name the game already uses "
                                    f"({_engine_clash([f'update-mood-{n}'] + [f'{n}-fx{j}' for j in range(len(f.effects))])})"))
         seen.add(n)
     return out
+
+
+def _project_used(kind):
+    """{name: owner} of the other .blends' (og-project.jsonc) moods / mood functions."""
+    try:
+        from .project_file import _others_safe
+        return _others_safe(None)[kind]
+    except Exception:
+        return {}
 
 
 def _engine_clash(names):

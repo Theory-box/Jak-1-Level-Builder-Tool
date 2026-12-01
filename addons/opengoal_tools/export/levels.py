@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from .fileio import atomic_write, write_text_keep
+
 import bpy, os, re, json, math, mathutils
 from pathlib import Path
 from .fileio import rewrite
@@ -211,7 +213,7 @@ def _strip_level_registrations(name):
         from .writers import level_info_re
         new_txt = level_info_re(name).sub("", txt)
         if new_txt != txt:
-            li_path.write_text(new_txt, encoding="utf-8")
+            write_text_keep(li_path, new_txt)
             msgs.append(f"Cleaned level-info.gc entry for '{name}'")
         else:
             msgs.append(f"level-info.gc had no entry for '{name}'")
@@ -240,7 +242,7 @@ def _strip_level_registrations(name):
         end   = f";; ===== END OG CUSTOM BOUNDARIES: {name} ====="
         new_txt = re.sub(rf"\n{re.escape(begin)}.*?{re.escape(end)}\n", "\n", txt, flags=re.DOTALL)
         if new_txt != txt:
-            lb_path.write_text(new_txt, encoding="utf-8")
+            write_text_keep(lb_path, new_txt)
             msgs.append(f"Cleaned load-boundary-data.gc block for '{name}'")
         else:
             msgs.append(f"load-boundary-data.gc had no boundaries for '{name}'")

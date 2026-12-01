@@ -223,7 +223,74 @@ def level_record(scene, name, actors=(), spawns=(), boundaries=(), navmesh=()):
             "continue_points": [s.get("name") for s in spawns if isinstance(s, dict) and s.get("name")],
             "load_boundaries": len(list(boundaries)),
             "nav_mesh_actors": [aid for aid, _m in navmesh],
+            "custom_actors": _placed_custom(scene),
             "folders": [f"custom_assets/jak1/levels/{name}", f"goal_src/jak1/levels/{name}"]}
+
+
+def _remove_group_files(group):
+    """A former name's files: lt-moods- / lt-mood-funcs- / lt-oceans-<group>.gc (and their game.gp / GAME.CGO
+    lines), its task group."""
+    from .export.moods_export import LT_DIR, _DGO_GAME
+    from .export.paths import _goal_src, _game_gp
+    from .export.fileio import rewrite
+    names = [f"lt-moods-{group}", f"lt-mood-funcs-{group}", f"lt-oceans-{group}"]
+    for n in names:
+        f = _goal_src() / LT_DIR / f"{n}.gc"
+        if f.exists():
+            f.unlink()
+    for p in (_game_gp(), _goal_src().joinpath(*_DGO_GAME)):
+        if p.exists():
+            rewrite(p, lambda t: "".join(l for l in t.splitlines(True) if not any(f"{n}." in l for n in names)))
+    try:
+        from .export.tasks_export import remove_group
+        remove_group(group)
+    except Exception as e:
+        _log(f"[project] task group {group}: {e}")
+
+
+def adopt_renamed(scene):
+    """This .blend under a new name (Name in project changed / the file renamed with its name): the
+    sections of the same .blend file under other names are its old ones: their files (named after the old
+    name) are removed and the sections dropped, so the old and new names don't define the same things."""
+    me = project_name(scene)
+    p = path()
+    if not me or p is None or not p.exists() or not bpy.data.filepath:
+        return []
+    mine = bpy.data.filepath.replace("\\", "/")
+    from .collections import _all_level_collections, level_name
+    my_levels = {level_name(c) for c in _all_level_collections(scene)}
+    # its old name, or a copy of it (Save As: every level of that section is one of this .blend's): the
+    # project can only hold one of them, the one exported last
+    old = [k for k, v in (load().get("blends") or {}).items()
+           if k != me and isinstance(v, dict)
+           and (v.get("file") == mine or (v.get("levels") and set(v["levels"]) <= my_levels))]
+    for k in old:
+        _remove_group_files(k)
+        update_section(k, lambda sec: None)
+        _log(f"[project] '{k}' was this .blend's old name: its files removed, its section dropped")
+    return old
+
+
+def _placed_custom(scene):
+    try:
+        from .export.actors_export import level_models
+        from .collections import _level_objects
+        return level_models(scene, _level_objects(scene))
+    except Exception:
+        return []
+
+
+def levels_placing(scene, actor):
+    """Levels of the project (this .blend's and the others' last exports) that place this custom actor."""
+    from .collections import _all_level_collections, level_name, _level_objects
+    from .export.actors_export import level_models
+    out = {level_name(c) for c in _all_level_collections(scene)
+           if actor in level_models(scene, _level_objects(scene, c))}
+    for owner, sec in others(scene).items():
+        for ln, r in (sec.get("levels") or {}).items():
+            if isinstance(r, dict) and actor in (r.get("custom_actors") or []):
+                out.add(ln)
+    return sorted(out)
 
 
 def record_level(scene, name, record):
@@ -231,6 +298,7 @@ def record_level(scene, name, record):
     me = project_name(scene)
     if not me:
         return None
+    adopt_renamed(scene)
 
     def fn(sec):
         sec = blend_section(scene, sec)
@@ -242,6 +310,8 @@ def record_level(scene, name, record):
 def record_blend(scene):
     """The .blend's blend-wide part only (custom actor export, moods / oceans / tasks changes)."""
     me = project_name(scene)
+    if me:
+        adopt_renamed(scene)
     return update_section(me, lambda sec: blend_section(scene, sec)) if me else None
 
 
@@ -279,6 +349,32 @@ def used_by_others(scene=None, data=None):
                 out[k][n] = owner
         for t in sec.get("tasks") or []:
             out["tasks"][t] = owner
+    return out
+
+
+def _others_safe(scene):
+    try:
+        return used_by_others(scene) if path() is not None else used_by_others(scene, empty())
+    except Exception:
+        return used_by_others(scene, empty())
+
+
+def conflicts(scene, name, index, nick, base, count):
+    """What a level of this .blend clashes with in the rest of the project (other .blends' sections and
+    the user section): its name, level index, vis nickname, actor ids. [text] (empty: none)."""
+    u = _others_safe(scene)
+    out = []
+    if name in u["levels"]:
+        out.append(f"level name '{name}' is also a level of '{u['levels'][name][0]}'")
+    if index in u["indexes"] and u["indexes"][index] != name:
+        out.append(f"level index {index} is also level '{u['indexes'][index]}'s")
+    if nick and nick in u["nicks"] and u["nicks"][nick] != name:
+        out.append(f"vis nickname '{nick}' is also level '{u['nicks'][nick]}'s")
+    for b, n, ln in u["aids"]:
+        if ln != name and base < b + max(n, 1) and b < base + max(count, 1):
+            out.append(f"actor ids {base + 1}-{base + max(count, 1)} overlap level '{ln}'s ({b + 1}-{b + max(n, 1)}): "
+                       "change Base Actor ID")
+            break
     return out
 
 

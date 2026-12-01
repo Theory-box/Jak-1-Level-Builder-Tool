@@ -14,6 +14,8 @@
 # ---------------------------------------------------------------------------
 from __future__ import annotations
 
+from .export.fileio import atomic_write, write_text_keep
+
 import re
 import bpy
 from bpy.props import StringProperty, PointerProperty
@@ -135,7 +137,7 @@ def apply(scene):
                 continue
             if crlf:
                 new = new.replace("\n", "\r\n")
-            p.write_bytes(new.encode("utf-8"))
+            atomic_write(p, new.encode("utf-8"))
             changed.append(p.name)
     if changed:
         log(f"Project settings written: {', '.join(changed)}")

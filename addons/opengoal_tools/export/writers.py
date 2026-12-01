@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from .fileio import atomic_write, write_text_keep
+
 import bpy, os, re, json, math, mathutils
 from .. import boundary_viz as _bviz
 from .fileio import write_if_changed
@@ -418,7 +420,7 @@ def write_gc(name, has_triggers=False, has_aggro_triggers=False, has_custom_trig
         if old_text and _deftypes(old_text) != _deftypes(new_text):
             TYPES_CHANGED = True
             log("  [write_gc] level type definitions changed — GOALC will be restarted before (mi)")
-        p.write_text(new_text, encoding="utf-8")
+        write_text_keep(p, new_text)
         log(f"Wrote {p}")
 
 
@@ -1119,7 +1121,7 @@ def patch_game_gp(name, code_deps=None, scene=None):
     # (mi) goes by file times: an unchanged game.gp must not be rewritten
     if txt.encode("utf-8") == raw:
         log("game.gp already correct"); return
-    p.write_bytes(txt.encode("utf-8"))
+    atomic_write(p, txt.encode("utf-8"))
     log(f"Patched game.gp  (extra goal-src: {[gc for _,gc,_ in (code_deps or []) if gc is not None]})")
 
 def export_glb(ctx, name):

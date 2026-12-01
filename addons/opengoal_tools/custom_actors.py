@@ -1028,6 +1028,15 @@ def engine_clash(n):
     return next((x for x in mine if x in eng), "")
 
 
+def _project_actors():
+    """{name: owner} of the other .blends' custom actors (og-project.jsonc)."""
+    try:
+        from .project_file import _others_safe
+        return _others_safe(None)["custom_actors"]
+    except Exception:
+        return {}
+
+
 def checks(scene, a):
     """[(text, red)] for the actor."""
     return _checks(scene, a)
@@ -1061,6 +1070,9 @@ def _checks(scene, a):
         out.append((f"another custom actor is also named '{n}' once cleaned (they'd overwrite each other)", True))
     elif engine_clash(n):
         out.append((f"'{n}' makes names the game already uses ({engine_clash(n)}): pick another name", True))
+    elif n in _project_actors():
+        out.append((f"another .blend of the project ('{_project_actors()[n]}') has a custom actor '{n}': their "
+                    "files would overwrite each other (rename one)", True))
     meshes = [o for o in model_objects(a) if o.type == "MESH"]
     arm = a.armature
     if a.template == "camera":
@@ -1200,6 +1212,15 @@ def _checks(scene, a):
                 out.append(("Exploder joints: export it again (its _explode bones aren't in the last export)", False))
             if len(eb) > 40:
                 out.append((f"Exploder joints: {len(eb)} bones fly apart (the game's use about 10-20)", False))
+    if a.template in CODED and a.code_place != "ALWAYS" and clean(a.name):
+        try:
+            from .project_file import levels_placing
+            lv = levels_placing(scene, clean(a.name)) if scene is not None else []
+        except Exception:
+            lv = []
+        if len(lv) > 1:
+            out.append((f"placed in {len(lv)} levels ({', '.join(lv[:3])}): each defines it, and when one unloads "
+                        "next to the other its actors can crash: Code: Own file, always loaded", False))
     if a.template == "crate" and a.crate_custom:
         c = actor_by_name(scene, clean(a.crate_custom)) if scene is not None else None
         if c is None or c.template != "collectable":
@@ -1918,6 +1939,8 @@ class OG_OT_CaExport(bpy.types.Operator):
                 done += 1
         if done:
             from .project_file import record_blend
+            from .export.actors_export import unregister_missing
+            unregister_missing(sc)            # (its former actors' build lines; before the section changes)
             record_blend(sc)                  # (its custom actors in the project file)
         if errs:
             self.report({"ERROR"}, "; ".join(errs[:3]))

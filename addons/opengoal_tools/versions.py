@@ -12,6 +12,8 @@
 # ---------------------------------------------------------------------------
 from __future__ import annotations
 
+from .export.fileio import atomic_write, write_text_keep
+
 import re
 import subprocess
 from pathlib import Path
@@ -110,7 +112,7 @@ def set_debug_continue_point(cp) -> bool:
         return False
     if m.group(1) != cp:
         txt = txt[:m.start(1)] + cp + txt[m.end(1):]
-        p.write_bytes(txt.encode("utf-8"))
+        atomic_write(p, txt.encode("utf-8"))
     return True
 
 

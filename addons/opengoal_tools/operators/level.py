@@ -61,6 +61,23 @@ _GOAL_BOILERPLATE = """\
 
 
 
+def _project_owner(scene, name):
+    """The other .blend (or "user") with a level of this name in og-project.jsonc ('' when none)."""
+    try:
+        from ..project_file import _others_safe
+        return _others_safe(scene)["levels"].get(name, ("",))[0]
+    except Exception:
+        return ""
+
+
+def _project_max_base():
+    try:
+        from ..project_file import _others_safe
+        return max([b for b, _n, _l in _others_safe(None)["aids"]] or [0])
+    except Exception:
+        return 0
+
+
 def _vanilla_level_names():
     """The game's level names (a custom level with one would replace its level-info entry)."""
     from .. import db
@@ -83,6 +100,8 @@ def _validate_level(op, scene, raw_name, index, nick, exclude=None):
         err = f"'{name}' is one of the game's levels: pick another name"
     elif any(c != exclude and c.get("og_level_name", "") == name for c in _all_level_collections(scene)):
         err = f"A level named '{name}' already exists"
+    elif _project_owner(scene, name):
+        err = f"'{name}' is a level of another .blend of this project ('{_project_owner(scene, name)}')"
     elif _level_index_in_use(scene, index, exclude_col=exclude):
         err = f"Level index {index} is already in use by another level"
     if err is None:
@@ -145,7 +164,7 @@ class OG_OT_CreateLevel(Operator):
     def invoke(self, ctx, event):
         levels = _all_level_collections(ctx.scene)
         if levels:
-            max_id = max(c.get("og_base_id", 10000) for c in levels)
+            max_id = max([c.get("og_base_id", 10000) for c in levels] + [_project_max_base()])
             self.base_id = max_id + 1000
             self.level_name = "new-level"
         self.level_index = _next_free_level_index(ctx.scene)
@@ -190,7 +209,7 @@ class OG_OT_AssignCollectionAsLevel(Operator):
     def invoke(self, ctx, event):
         levels = _all_level_collections(ctx.scene)
         if levels:
-            max_id = max(c.get("og_base_id", 10000) for c in levels)
+            max_id = max([c.get("og_base_id", 10000) for c in levels] + [_project_max_base()])
             self.base_id = max_id + 1000
         self.level_index = _next_free_level_index(ctx.scene)
         self.vis_nick = _suggest_unique_vis_nick(ctx.scene, self.level_name)

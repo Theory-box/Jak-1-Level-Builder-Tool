@@ -524,6 +524,11 @@ def _next_free_level_index(scene, exclude_col=None):
         idx = c.get("og_level_index", None)
         if isinstance(idx, int) and idx > 0:
             used.add(idx)
+    try:                                       # (and the rest of the project: og-project.jsonc)
+        from .project_file import _others_safe
+        used |= set(_others_safe(scene)["indexes"])
+    except Exception:
+        pass
     i = 100
     while i in used:
         i += 1
@@ -537,6 +542,14 @@ def _level_index_in_use(scene, idx, exclude_col=None):
             continue
         if int(c.get("og_level_index", -1)) == int(idx):
             return True
+    try:                                       # another .blend's level (og-project.jsonc)
+        from .project_file import _others_safe
+        own = level_name(exclude_col) if exclude_col is not None else None
+        o = _others_safe(scene)["indexes"].get(int(idx))
+        if o is not None and o != own:
+            return True
+    except Exception:
+        pass
     return False
 
 
@@ -562,6 +575,14 @@ def _vis_nick_in_use(scene, nick, exclude_col=None):
             continue
         if _resolve_vis_nick(c) == nick_clean:
             return True
+    try:                                   # another .blend's level (og-project.jsonc)
+        from .project_file import _others_safe
+        own = level_name(exclude_col) if exclude_col is not None else None
+        o = _others_safe(scene)["nicks"].get(nick_clean)
+        if o is not None and o != own:
+            return True
+    except Exception:
+        pass
     return False
 
 

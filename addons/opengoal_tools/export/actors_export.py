@@ -605,20 +605,38 @@ def register(name, gen_mesh=False):
 
 
 def unregister_missing(scene):
-    """Drop the build lines of custom actors this file no longer has."""
+    """Drop the build lines (and own files) of custom actors this .blend had at its last export and no longer
+    has (renamed / removed), unless another .blend of the project has one of that name. Only this .blend's
+    own former actors (its og-project.jsonc section) go: game.gp is shared by the whole project."""
     from .. import custom_actors as CA
-    keep = {CA.clean(a.name) for a in scene.og_custom_actors}
+    from .. import project_file as PF
+    me = PF.project_name(scene)
+    p = PF.path()
+    if not me or p is None or not p.exists():
+        return []
+    before = set((PF.load().get("blends", {}).get(me) or {}).get("custom_actors") or {})
+    now = {CA.clean(a.name) for a in scene.og_custom_actors}
+    stale = before - now - set(PF._others_safe(scene)["custom_actors"])
+    if not stale:
+        return []
+    import re as _re
 
-    def fn(t):
-        out = []
-        for l in t.splitlines(True):
-            if _TAG in l:
-                n = l.split('"')[1] if '"' in l else ""
-                if n not in keep:
-                    continue
-            out.append(l)
-        return "".join(out)
-    rewrite(_game_gp(), fn)
+    def owner(l):
+        m = _re.search(r'\(build-actor "([^"]+)"', l) or _re.search(r'lt-ca-([a-z0-9-]+)\.gc"', l)
+        return m.group(1) if m else ""
+
+    rewrite(_game_gp(), lambda t: "".join(l for l in t.splitlines(True) if not (_TAG in l and owner(l) in stale)))
+    from .moods_export import LT_DIR, _DGO_GAME
+    from .paths import _goal_src
+    for n in stale:
+        f = _goal_src() / LT_DIR / f"lt-ca-{n}.gc"
+        if f.exists():
+            f.unlink()
+        cgo = _goal_src().joinpath(*_DGO_GAME)
+        if cgo.exists():
+            rewrite(cgo, lambda t, n=n: "".join(l for l in t.splitlines(True) if f"lt-ca-{n}." not in l))
+    log(f"[custom actor] removed the build lines of {', '.join(sorted(stale))} (no longer in this .blend)")
+    return sorted(stale)
 
 
 # ── GOAL code (Basic actor) ────────────────────────────────────────────────

@@ -5,6 +5,7 @@
 # ---------------------------------------------------------------------------
 
 import bpy
+from .export.fileio import atomic_write, write_text_keep
 import os, re, json, socket, subprocess, threading, time
 from pathlib import Path
 from .data import needed_tpages
@@ -114,7 +115,7 @@ def _apply_engine_patches():
         "(method-of-type res-lump lookup-tag-idx) (the-as entity-actor s5-2) 'cutoutvol 'base 0.0"
     )
     if new_text != text:
-        vol_h.write_text(new_text, encoding="utf-8")
+        write_text_keep(vol_h, new_text)
         patched.append("vol-h.gc")
         log("  [patch] vol-h.gc patched: 'exact -> 'base for vol-control lookup")
     return patched
@@ -143,7 +144,7 @@ def _apply_actor_light_patch():
     if new.count(_AL_TAG) != 2:
         log("  [patch] drawable.gc: Actor Light hook not added (the draw code isn't what the addon expects)")
         return False
-    p.write_text(new, encoding="utf-8", newline="\r\n" if b"\r\n" in p.read_bytes() else "\n")
+    write_text_keep(p, new)
     log("  [patch] drawable.gc: Actor Light hook added (full engine compile)")
     return True
 
@@ -488,11 +489,36 @@ _BUILD_STATE = {"done":False, "status":"", "error":None, "ok":False}
 
 
 
-def patch_entity_gc(navmesh_actors, scene=None):
+def _old_nav_cases(txt):
+    """The nav-mesh cases already in entity.gc's block: [(level or "", aid, case text)] (levels written
+    before the per-level labels: "")."""
+    import re
+    m = re.search(r"\(case \(-> this aid\)\n(.*?)\n  \)\n  ;; the real login", txt, re.S)
+    if not m:
+        return []
+    out, level, cur = [], "", None
+    for line in m.group(1).split("\n"):
+        lab = re.match(r"    ;; \[level (\S+)\]$", line)
+        if lab:
+            level = lab.group(1)
+            continue
+        start = re.match(r"    \(\((\d+)\)", line)
+        if start:
+            cur = [level, int(start.group(1)), [line]]
+            out.append(cur)
+        elif cur is not None:
+            cur[2].append(line)
+    return [(lv, aid, "\n".join(lines)) for lv, aid, lines in out]
+
+
+def patch_entity_gc(navmesh_actors, scene=None, levels=None):
     """
     Patch engine/entity/entity.gc to add lt-aid-nav-setup (the current nav-mesh system).
 
-    navmesh_actors: list of (actor_aid, mesh_data) tuples.
+    navmesh_actors: list of (actor_aid, mesh_data) tuples of the levels being written: `levels`
+    {level name: (first aid, actor count)}. The block keeps every other level's cases (other levels of
+    this .blend, other .blends': a build used to drop them), labelled by level; old unlabelled cases go
+    when their id is one of the written levels'.
 
     Adds/replaces:
       1. A (defun lt-aid-nav-setup ...) with one case per actor.
@@ -511,6 +537,20 @@ def patch_entity_gc(navmesh_actors, scene=None):
     raw  = p.read_bytes()
     crlf = b"\r\n" in raw
     txt  = raw.decode("utf-8").replace("\r\n", "\n")
+    # the other levels' cases, kept (their level still has its folder; ids of the written levels go)
+    levels = levels or {}
+    written = {aid for aid, _m in navmesh_actors}
+
+    def _ours(aid):
+        return any(b < aid <= b + max(n, 1) + 2048 for b, n in levels.values())   # (its id range, generous)
+    from .export.paths import _data as _dr
+    kept = []
+    for lv, aid, case in _old_nav_cases(txt):
+        if lv in levels or aid in written or (not lv and _ours(aid)):
+            continue
+        if lv and not (_dr() / "custom_assets" / "jak1" / "levels" / lv).is_dir():
+            continue                                  # (a level removed from the project)
+        kept.append((lv, aid, case))
 
     # ── Strip any previously injected block ──────────────────────────────────
     import re
@@ -550,15 +590,15 @@ def patch_entity_gc(navmesh_actors, scene=None):
                               "  (lt-custom-nav-setup this)\n  (let* ((entity-type (-> this etype))", 1)
         out = txt.replace("\n", "\r\n") if crlf else txt
         if out.encode("utf-8") != raw:
-            p.write_bytes(out.encode("utf-8"))
+            atomic_write(p, out.encode("utf-8"))
             log("Patched entity.gc: custom-nav hook" + (" (TFL's own hook used)" if tfl_nav_present() else ""))
         return
 
-    if not navmesh_actors:
+    if not navmesh_actors and not kept:
         # Nothing to inject — just clean file
         out = txt.replace("\n", "\r\n") if crlf else txt
         if out.encode("utf-8") != raw:
-            p.write_bytes(out.encode("utf-8"))
+            atomic_write(p, out.encode("utf-8"))
             log("entity.gc: cleaned (no navmesh actors)")
         return
 
@@ -571,8 +611,16 @@ def patch_entity_gc(navmesh_actors, scene=None):
         "(defun lt-aid-nav-setup ((this entity-actor))",
         "  (case (-> this aid)",
     ]
+    by_level = {}
+    for lv, aid, case in kept:
+        by_level.setdefault(lv, []).append(case)
+    mine = next(iter(levels), "") if len(levels) == 1 else ""
     for aid, mesh in navmesh_actors:
-        lines.append(_navmesh_to_goal(mesh, aid))
+        lv = next((n for n, (b, c) in levels.items() if b < aid <= b + max(c, 1)), mine)
+        by_level.setdefault(lv, []).append(_navmesh_to_goal(mesh, aid))
+    for lv in sorted(by_level):
+        lines.append(f"    ;; [level {lv or '?'}]")
+        lines += by_level[lv]
     lines += [
         "  )",
         "  ;; the real login: user list (nav-max-users), line-of-sight routes and",
@@ -607,8 +655,8 @@ def patch_entity_gc(navmesh_actors, scene=None):
     if out.encode("utf-8") == raw:
         log("Skipped entity.gc (unchanged)")
         return
-    p.write_bytes(out.encode("utf-8"))
-    log(f"Patched entity.gc with {len(navmesh_actors)} nav-mesh actor(s)")
+    atomic_write(p, out.encode("utf-8"))
+    log(f"Patched entity.gc with {len(navmesh_actors)} nav-mesh actor(s) (+{len(kept)} of other levels kept)")
 
 def _engine_files():
     """Shared files a build may patch. The engine ones sit in game.gp's engine
@@ -681,7 +729,9 @@ def write_level_files(name, scene, depsgraph=None, state=None, navmesh=True):
     # Apply engine patches (idempotent — only writes if needed)
     _apply_engine_patches()
     from .project_settings import apply as _apply_project
-    _apply_project(scene)             # Level > Project Settings (game-info / save / pckernel lines)
+    _apply_project(scene)
+    from . import project_file as _pf0
+    _pf0.adopt_renamed(scene)          # (this .blend's sections under a former name: their files go first)             # Level > Project Settings (game-info / save / pckernel lines)
     _clean_orphaned_vol_links(scene)
     actors    = collect_actors(scene, depsgraph)
     ambients  = collect_ambients(scene)
@@ -704,6 +754,16 @@ def write_level_files(name, scene, depsgraph=None, state=None, navmesh=True):
 
     state["status"] = f"Writing files ({name})..."
     base_id = int(_get_level_prop(scene, "og_base_id", 10000))
+    # the rest of the project (og-project.jsonc: other .blends, the user section) must not share its name,
+    # index, nickname or actor ids (the shared files and saves would mix them)
+    from . import project_file as _pf
+    from .collections import _active_level_col as _alc, _resolve_vis_nick as _rvn
+    _col = _alc(scene)
+    _clash = _pf.conflicts(scene, name, int(_col.get("og_level_index", 100)) if _col is not None else 100,
+                           _rvn(_col) if _col is not None else "", base_id, len(actors) + 64)
+    if _clash:
+        raise RuntimeError("Clashes with the project: " + "; ".join(_clash) + ". (That .blend an older copy of "
+                           "this one? Level > Project Settings > Name in project: its name)")
     aggro_actors  = collect_aggro_triggers(scene)
     custom_actors = collect_custom_triggers(scene)
     write_jsonc(name, actors, ambients, cam_actors + trigger_actors + aggro_actors + custom_actors + collect_task_triggers(scene), base_id, scene=scene)
@@ -717,7 +777,7 @@ def write_level_files(name, scene, depsgraph=None, state=None, navmesh=True):
     ensure_shared(scene, _lv_objs)    # shared edited actors (lt-<file>.gc)
     write_gc(name, has_triggers=bool(trigger_actors), has_aggro_triggers=bool(aggro_actors), has_custom_triggers=bool(custom_actors), scene=scene)
     if navmesh:
-        patch_entity_gc(navmesh_actors, scene)
+        patch_entity_gc(navmesh_actors, scene, {name: (base_id, len(actors))})
     patch_level_info(name, spawns, scene)
     _boundaries = collect_load_boundaries(scene)
     patch_load_boundaries(name, _boundaries, scene)

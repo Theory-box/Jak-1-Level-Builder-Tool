@@ -166,7 +166,7 @@ class OG_OT_ExportBuildAll(_BuildWatch, Operator):
             return {"CANCELLED"}
         prev = props.active_level
         times = _file_times()
-        navmesh, done = [], []
+        navmesh, done, ranges = [], [], {}
         try:
             # the collectors read the active level: make each one active in turn
             for col in levels:
@@ -177,7 +177,8 @@ class OG_OT_ExportBuildAll(_BuildWatch, Operator):
                 export_glb(ctx, name)
                 navmesh += write_level_files(name, ctx.scene, ctx.evaluated_depsgraph_get(), navmesh=False)
                 done.append(name)
-            patch_entity_gc(navmesh, ctx.scene)          # every level's nav-meshes, not only the last one's
+                ranges[name] = (int(col.get("og_base_id", 10000)), 4096)
+            patch_entity_gc(navmesh, ctx.scene, ranges)  # every level's nav-meshes, not only the last one's
         except Exception as e:
             self.report({"ERROR"}, f"Export of {col.name} failed: {e}"); return {"CANCELLED"}
         finally:

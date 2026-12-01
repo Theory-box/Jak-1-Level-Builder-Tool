@@ -450,6 +450,15 @@ def _level_warnings(scene, col):
     return out
 
 
+def _project_used(kind):
+    """{name: owner} of the other .blends' (og-project.jsonc) moods / oceans ..."""
+    try:
+        from .project_file import _others_safe
+        return _others_safe(None)[kind]
+    except Exception:
+        return {}
+
+
 def problems(scene):
     """[(index, text)] that stop the export (texts starting with 'grey:' don't)."""
     out, seen = [], set()
@@ -461,7 +470,18 @@ def problems(scene):
             out.append((i, "needs a name"))
         elif n in seen or n in VANILLA:
             out.append((i, f"name '{n}' is already used"))
+        elif n in _project_used("oceans"):
+            out.append((i, f"name '{n}' is also an ocean of '{_project_used('oceans')[n]}' (another .blend of the "
+                           "project): rename one"))
         seen.add(n)
+        if o.place == "level":
+            # each level using a "with its levels" map defines it: when one unloads, the other's ocean points
+            # at freed memory (garbage or a crash)
+            from .collections import _all_level_collections
+            users = [c.name for c in _all_level_collections(scene) if level_ocean(scene, c) is o]
+            if len(users) > 1:
+                out.append((i, f"used by {len(users)} levels ({', '.join(users[:3])}): loaded with its levels it "
+                               "would be defined by each (a crash when one unloads): set Loaded to Always loaded"))
         out += [(i, t) for t in grid_problems(o)]
     return out
 

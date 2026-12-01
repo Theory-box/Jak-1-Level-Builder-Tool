@@ -16,6 +16,8 @@ Every file is only written when its content changed.
 """
 from __future__ import annotations
 
+from .fileio import atomic_write, write_text_keep
+
 from ..collections import is_actor
 import json
 import re
@@ -345,7 +347,7 @@ def _write_texts(scene, group):
             new = txt.replace('"game/assets/jak1/text/game_custom_text_en-US.json"',
                               f'"game/assets/jak1/text/game_custom_text_en-US.json" {entry}', 1)
             if new != txt:
-                gp.write_text(new, encoding="utf-8")
+                write_text_keep(gp, new)
                 log(f"Patched {gp.name}: {_text_json_name(group)}")
     return slots, level_text
 
