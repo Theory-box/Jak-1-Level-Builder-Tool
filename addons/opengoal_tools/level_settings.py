@@ -131,6 +131,10 @@ def ocean_value(s):
         return "'none"
     if s.ocean == "CUSTOM":
         v = s.ocean_custom.strip().lstrip("'")
+        import re as _re
+        if v and not _re.fullmatch(r"[^\s()\"';]+", v):
+            raise RuntimeError(f"Ocean name '{v}' isn't a symbol (no spaces, brackets or quotes): it goes into the "
+                               "shared level-info.gc")
         return f"'{v}" if v else "#f"
     return f"'*ocean-map-{s.ocean}*"
 

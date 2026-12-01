@@ -219,15 +219,30 @@ def _texts(scene, group):
     used = used_text_ids(group)
     nxt = [max(s.start_text_id, 0x100)]
     strings = {}            # string -> id (same string, same id)
+    # the ids the group's texts had at the last export: kept (a hint / text added in one level must not
+    # shift the ids another level's files were built with)
+    prev = {}
+    try:
+        f = _text_dir() / _text_json_name(group)
+        if f.exists():
+            for k, v in json.loads(f.read_text(encoding="utf-8")).items():
+                if isinstance(v, str) and int(k, 16) not in used:
+                    prev.setdefault(v, int(k, 16))
+    except (ValueError, OSError):
+        prev = {}
+    taken = set()
 
     def alloc(text):
         text = game_text(text)
         if text in strings:
             return strings[text]
-        while nxt[0] in used:
+        tid = prev.get(text)
+        if tid is None or tid in taken:
+            while nxt[0] in used or nxt[0] in taken or nxt[0] in prev.values():
+                nxt[0] += 1
+            tid = nxt[0]
             nxt[0] += 1
-        tid = nxt[0]
-        nxt[0] += 1
+        taken.add(tid)
         strings[text] = tid
         return tid
 

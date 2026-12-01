@@ -33,6 +33,35 @@ from .paths import (
 
 
 
+def goal_balanced(text):
+    """'' when the GOAL text's parentheses and strings close, else what's wrong (user-typed commands, flags,
+    names go into the shared level-info.gc / load-boundary-data.gc: one typo breaks every level's build)."""
+    depth, i, n = 0, 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == ";":
+            while i < n and text[i] != "\n":
+                i += 1
+            continue
+        if c == "#" and text[i + 1:i + 2] == "\\":
+            i += 3                                   # a character literal (#\( ...)
+            continue
+        if c == '"':
+            i += 1
+            while i < n and text[i] != '"':
+                i += 2 if text[i] == "\\" else 1
+            if i >= n:
+                return "a string isn't closed (a \" missing)"
+        elif c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+            if depth < 0:
+                return "a ) closes nothing"
+        i += 1
+    return "" if depth == 0 else f"{depth} ( not closed"
+
+
 def level_info_re(name):
     """A level's own level-info.gc entry: its (define <name> ...) up to its (cons! *level-load-list* '<name>),
     never running into another define (so 'foo' doesn't match 'foo-b' or eat the entries between them)."""
@@ -908,6 +937,10 @@ def patch_level_info(name, spawns, scene=None):
                 _new_c = _cont.search(block).group(0)
                 block = _cont.sub(lambda m: _new_c, _old.group(0), count=1)
     txt = level_info_re(name).sub("", txt)
+    _bad = goal_balanced(block)
+    if _bad:
+        raise RuntimeError(f"level-info.gc entry of '{name}' not written: {_bad} (Level Settings: load commands, "
+                           "checkpoint commands / flags, ocean / mood names you typed)")
     marker = ";;;;; CUSTOM LEVELS"
     new_txt = (txt.replace(marker, marker+block, 1) if marker in txt
                else txt + "\n;;;;; CUSTOM LEVELS\n" + block)
@@ -1030,6 +1063,10 @@ def patch_load_boundaries(name, boundaries, scene=None):
                  f"  (static-lb-list\n        {entries}))\n"
                  f"(doarray (i {sym}) (load-boundary-from-template (the-as (array object) i)))\n"
                  f"{end}\n")
+        _bad = goal_balanced(block)
+        if _bad:
+            raise RuntimeError(f"load-boundary-data.gc block of '{name}' not written: {_bad} (load boundary "
+                               "commands / flags you typed)")
         txt = txt.rstrip() + "\n" + block
 
     write_if_changed(p, txt, wrote=f"Patched load-boundary-data.gc ({len(boundaries)} boundaries for {name})",
