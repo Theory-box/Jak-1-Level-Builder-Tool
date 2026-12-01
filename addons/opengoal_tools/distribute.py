@@ -143,7 +143,11 @@ def apply(ctx, o):
         return
     want = start_positions(o)
     if want:
-        o.location = want[0] if o.parent is None else o.parent.matrix_world.inverted() @ want[0]
+        # (world position: a parent's inverse matrix counted too; set by location alone it missed the spot,
+        # stayed "off" and was moved again and again)
+        mw = o.matrix_world.copy()
+        mw.translation = want[0]
+        o.matrix_world = mw
 
 
 _PENDING = set()

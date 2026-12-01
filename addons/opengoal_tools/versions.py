@@ -69,8 +69,10 @@ def _vtuple(s) -> tuple:
 
 
 def _git_root(start: Path):
-    for d in [start, *start.parents]:
-        if (d / ".git").exists():
+    """The jak-project / mod-base clone the data folder is (or is right inside): not any git folder further
+    up (a release unpacked inside a versioned project folder was taken for a dev build)."""
+    for d in [start, start.parent]:
+        if (d / ".git").exists() and ((d / "goal_src").is_dir() or (d / "decompiler").is_dir()):
             return d
     return None
 

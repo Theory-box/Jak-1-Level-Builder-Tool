@@ -61,7 +61,19 @@ _BUILTIN_ITEMS = [
     ("LINEAR", "Linear", "No change (edit the curve yourself)"),
 ]
 _USER = "USER:"   # enum ids of saved presets
-_FIXED_IDS = {"JAK_FULL": 1000}
+_FIXED_IDS = {"JAK_FULL": 1000, "CUSTOM": 1001}
+
+
+def _preset_id(ident, builtins):
+    """A preset's saved number: built-ins by their place among the built-ins (a fixed list), JAK_FULL /
+    Custom fixed, saved presets from their name (numbers by position repointed levels when a preset was
+    saved / removed)."""
+    if ident in _FIXED_IDS:
+        return _FIXED_IDS[ident]
+    if ident.startswith(_USER):
+        import zlib
+        return 2000 + (zlib.crc32(ident.encode("utf-8")) & 0x0fffffff)
+    return builtins.index(ident) if ident in builtins else 0
 
 
 _PRESETS_KEY = "og_bake_curve_presets"
@@ -89,10 +101,35 @@ def _preset_items(self, ctx):
     items += [(_USER + n, n, "Saved curve") for n in sorted(user_presets())]
     items.append(("CUSTOM", "Custom", "Your own curve (choosing a preset overwrites it)"))
     # .blends save the number: added built-ins get their own (others keep theirs)
-    rest = [x for x in items if x[0] not in _FIXED_IDS]
-    _ITEMS[:] = [(a, b, c, _FIXED_IDS.get(a, rest.index((a, b, c)) if (a, b, c) in rest else 0))
-                 for a, b, c in items]
+    builtins = [a for a, _b, _c in _BUILTIN_ITEMS if a not in _FIXED_IDS]
+    _ITEMS[:] = [(a, b, c, _preset_id(a, builtins)) for a, b, c in items]
     return _ITEMS
+
+
+@bpy.app.handlers.persistent
+def _migrate_presets(*_args):
+    """Files saved before stable preset numbers: saved presets and Custom were numbered by position after
+    the built-ins: turned into their stable numbers (once per file)."""
+    for sc in bpy.data.scenes:
+        if sc.get("og_bake_ids"):
+            continue
+        try:
+            names = sorted(json_loads(sc.get(_PRESETS_KEY, "{}")))
+        except Exception:
+            names = []
+        builtins = [a for a, _b, _c in _BUILTIN_ITEMS if a not in ("JAK_FULL",)]
+        old = builtins + [_USER + n for n in names] + ["CUSTOM"]
+        for col in bpy.data.collections:
+            st = getattr(col, "og_bake", None)
+            raw = st.get("curve_preset") if st is not None else None
+            if isinstance(raw, int) and len(builtins) <= raw < len(old):
+                st["curve_preset"] = _preset_id(old[raw], [a for a in builtins if a != "CUSTOM"])
+        sc["og_bake_ids"] = 1
+
+
+def json_loads(t):
+    import json
+    return json.loads(t) if isinstance(t, str) else {}
 
 
 def preset_points(preset):
@@ -1260,13 +1297,17 @@ def _finish():
     col = bpy.data.collections.get(job.get("level", "")) if job.get("level") else None
     settings = col.og_bake if col is not None else None
     if settings is None:
+        _status("Baking done (no level: no curve / blur / effects)")   # (the status stayed at post-processing)
         return
     mapping = curve_mapping(col) if settings.use_curve else None
     luts = curve_luts(mapping) if mapping is not None else None
     fx_ran = 0
+    done_meshes = set()
     for n in job["objs"]:
         o = bpy.data.objects.get(n)
-        if o is not None:
+        # (objects sharing a mesh, Alt+D: its colours are processed once, not once per object)
+        if o is not None and o.data not in done_meshes:
+            done_meshes.add(o.data)
             post_process(o, settings, mapping, o.name in job["emit_objs"], attrs, luts)
             if settings.apply_effects:
                 from .vc_effects import apply_stack
@@ -1376,11 +1417,23 @@ def start(objs, level_col, blocking=False):
 def busy() -> bool:
     """A bake queue is running. A leftover queue (an error, a reload) with no
     Blender bake job behind it is dropped."""
-    if _JOB and not _JOB.get("blocking") and not bpy.app.is_job_running("OBJECT_BAKE") and _JOB.get("evt"):
+    if _JOB and not _JOB.get("blocking") and not bpy.app.is_job_running("OBJECT_BAKE"):
         import time
-        if time.time() - _JOB.get("t", 0) > 5.0:
+        # a finished event and nothing for 5 s, or no Blender bake for 60 s (the operator was cancelled: a
+        # file opened / the window closed mid-bake, no event came): the originals back, the queue dropped
+        if time.time() - _JOB.get("t", 0) > (5.0 if _JOB.get("evt") else 60.0):
+            try:
+                _restore(dict(_JOB))
+            except Exception:
+                pass
             _JOB.clear()
     return bool(_JOB)
+
+
+@bpy.app.handlers.persistent
+def _on_load(*_args):
+    """Another file: a bake queue of the old one is gone with it."""
+    _JOB.clear()
 
 
 # ── UI ──────────────────────────────────────────────────────────────────────
@@ -1790,7 +1843,7 @@ class OG_OT_BakeCurveRemove(bpy.types.Operator):
         if not p.startswith(_USER):
             return {"CANCELLED"}
         d = user_presets(); d.pop(p[len(_USER):], None); _save_user_presets(d)
-        col.og_bake["curve_preset"] = len(_BUILTIN_ITEMS) + len(d)   # -> Custom (keeps the curve)
+        col.og_bake["curve_preset"] = _FIXED_IDS["CUSTOM"]           # -> Custom (keeps the curve)
         self.report({"INFO"}, f"Removed curve preset '{p[len(_USER):]}'")
         return {"FINISHED"}
 
@@ -1810,6 +1863,10 @@ def register_props():
         bpy.app.handlers.object_bake_cancel.append(_on_cancel)
     if _on_complete not in bpy.app.handlers.object_bake_complete:
         bpy.app.handlers.object_bake_complete.append(_on_complete)
+    if _on_load not in bpy.app.handlers.load_pre:
+        bpy.app.handlers.load_pre.append(_on_load)
+    if _migrate_presets not in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.append(_migrate_presets)
 
 
 def unregister_props():
@@ -1817,6 +1874,10 @@ def unregister_props():
         bpy.app.handlers.object_bake_cancel.remove(_on_cancel)
     if _on_complete in bpy.app.handlers.object_bake_complete:
         bpy.app.handlers.object_bake_complete.remove(_on_complete)
+    if _on_load in bpy.app.handlers.load_pre:
+        bpy.app.handlers.load_pre.remove(_on_load)
+    if _migrate_presets in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.remove(_migrate_presets)
     try: del bpy.types.WindowManager.og_bake_status
     except Exception: pass
     try: del bpy.types.Collection.og_bake

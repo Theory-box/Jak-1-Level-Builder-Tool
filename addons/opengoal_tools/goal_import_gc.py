@@ -68,7 +68,7 @@ def _cam_rot(rows):
     r = mathutils.Vector(rows[0:3]); l = mathutils.Vector(rows[6:9])
     bl = lambda v: mathutils.Vector((v[0], -v[2], v[1]))
     z = -bl(l).normalized()
-    x = bl(r).normalized()
+    x = -bl(r).normalized()                 # (the game's "right" is look x down: the camera's -X)
     y = z.cross(x)
     return mathutils.Matrix((x, y, z)).transposed()
 

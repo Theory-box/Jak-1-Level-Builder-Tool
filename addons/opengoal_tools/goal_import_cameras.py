@@ -55,7 +55,8 @@ def camera_matrix(q):
     right, up, look = bl(r), bl(u), bl(l)
     # camera: -Z looks, +Y up; the game's up is "down" x look -> flip to keep a right-handed frame
     z = -look.normalized()
-    y = z.cross(right.normalized())
+    # the game's "right" is look x down (export/scene.py): the camera's -X (else it came in upside down)
+    y = z.cross(-right.normalized())
     x = y.cross(z)
     return mathutils.Matrix((x, y, z)).transposed()
 
