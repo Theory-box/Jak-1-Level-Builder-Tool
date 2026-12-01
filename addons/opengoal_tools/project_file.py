@@ -225,6 +225,7 @@ def level_record(scene, name, actors=(), spawns=(), boundaries=(), navmesh=()):
             "nav_mesh_actors": [aid for aid, _m in navmesh],
             "custom_actors": _placed_custom(scene),
             "pov_groups": _pov_groups(scene),
+            "particles": _LAST_PARTICLES.pop(name, {}),
             "folders": [f"custom_assets/jak1/levels/{name}", f"goal_src/jak1/levels/{name}"]}
 
 
@@ -301,6 +302,77 @@ def levels_placing(scene, actor):
             if isinstance(r, dict) and actor in (r.get("custom_actors") or []):
                 out.add(ln)
     return sorted(out)
+
+
+PART_FLOOR, PART_MAX = 2969, 3584       # the game's particle ids end at 2968; *part-id-table* holds 3584
+GROUP_FLOOR, GROUP_MAX = 709, 1024      # groups end at 708; *part-group-id-table* holds 1024
+
+
+def _ranges(scene, name, kind):
+    """[(start, count, level)] of the particle / group ids the rest of the project's levels use."""
+    out = []
+    data = load()
+    me = project_name(scene)
+    for owner, sec in (data.get("blends") or {}).items():
+        for ln, r in ((sec or {}).get("levels") or {}).items():
+            if owner == me and ln == name:
+                continue
+            pr = ((r or {}).get("particles") or {}).get(kind)
+            if isinstance(pr, list) and len(pr) == 2:
+                out.append((int(pr[0]), int(pr[1]), ln))
+    for ln, r in ((data.get("user") or {}).get("levels") or {}).items():
+        pr = ((r or {}).get("particles") or {}).get(kind)
+        if isinstance(pr, list) and len(pr) == 2:
+            out.append((int(pr[0]), int(pr[1]), ln))
+    return out
+
+
+def _free(start, n, used, floor, top):
+    """The lowest start from `start` where n ids fit between the used ranges."""
+    s = max(start, floor)
+    moved = True
+    while moved:
+        moved = False
+        for b, c, _l in used:
+            if s < b + c and b < s + n:
+                s, moved = b + c, True
+    return s if s + n <= top else None
+
+
+def particle_bases(scene, col, need):
+    """(first particle id, first group id) of the level: its settings, else a free block (the same as at
+    its last export when still free). Raises when they don't fit or overlap another level's."""
+    from .collections import level_name
+    name = level_name(col) if col is not None else ""
+    np_, ng = need
+    st = getattr(col, "og_level", None)
+    old = ((load().get("blends", {}).get(project_name(scene)) or {}).get("levels", {}).get(name) or {}).get("particles") or {}
+    out = []
+    for kind, n, floor, top, setting in (("parts", np_, PART_FLOOR, PART_MAX, "part_start"),
+                                         ("groups", ng, GROUP_FLOOR, GROUP_MAX, "group_start")):
+        used = _ranges(scene, name, kind)
+        want = int(getattr(st, setting, 0) or 0) if st is not None else 0
+        if want:
+            clash = next((l for b, c, l in used if want < b + c and b < want + n), None)
+            if clash or want + n > top or want < floor:
+                raise RuntimeError(f"level {name}: its {kind} ids {want}-{want + n - 1} "
+                                   + (f"overlap level {clash}'s" if clash else
+                                      f"must be {floor}-{top - 1}") + " (Level Settings > Others)")
+            out.append(want)
+            continue
+        prev = old.get(kind)
+        if isinstance(prev, list) and len(prev) == 2 and _free(prev[0], n, used, floor, top) == prev[0]:
+            out.append(int(prev[0]))
+            continue
+        s = _free(floor, n, used, floor, top)
+        if s is None:
+            raise RuntimeError(f"level {name}: no {n} free particle {kind} ids left in the project")
+        out.append(s)
+    _LAST_PARTICLES[name] = {"parts": [out[0], np_], "groups": [out[1], ng]}
+    return out[0], out[1]
+
+
+_LAST_PARTICLES: dict = {}               # the ranges given at this export (its record)
 
 
 def record_level(scene, name, record):

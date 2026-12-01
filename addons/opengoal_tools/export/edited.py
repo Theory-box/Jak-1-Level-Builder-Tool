@@ -57,9 +57,12 @@ def _read(source, path):
     for m in re.finditer(r"^;;\s*edits:\s*(.+)$", head, re.M):
         edits += m.group(1).split()
     place = re.search(r"^;;\s*place:\s*(obs|shared)\b", head, re.M)
+    # particle ids it defines (__PART_n__ / __GROUP_n__: the level's own, given at export)
+    parts = max([int(x) + 1 for x in re.findall(r"__PART_(\d+)__", text)] or [0])
+    groups = max([int(x) + 1 for x in re.findall(r"__GROUP_(\d+)__", text)] or [0])
     return {"id": f"{source}:{path.stem}", "source": source, "stem": path.stem, "path": path,
             "child": "(deftype __TYPE__" in text, "edits": edits,
-            "place": place.group(1) if place else "obs"}
+            "place": place.group(1) if place else "obs", "parts": parts, "groups": groups}
 
 
 def files():
@@ -149,6 +152,8 @@ def _variant_id(o, etype):
 
 def place(scene, rec):
     """obs / shared for a file (this .blend's setting, else the file's header)."""
+    if rec.get("parts") or rec.get("groups"):
+        return "obs"                 # (its particles take the level's own ids: in each level's code)
     if scene is None or any(custom_actor(e) for e in rec["edits"]):
         return rec["place"]
     return str(scene.get("og_edited_place", {}).get(rec["id"], rec["place"]))
@@ -181,12 +186,29 @@ def used(scene, objects):
 def gc_lines(scene, pfx, objects):
     """GOAL of the level's obs-placed edited files (__TYPE__ = <level>-<stem>)."""
     lines = []
-    for r in used(scene, objects).values():
+    recs = list(used(scene, objects).values())
+    need = particle_needs(recs)
+    if need != (0, 0):
+        from ..project_file import particle_bases
+        from ..collections import _active_level_col
+        p0, g0 = particle_bases(scene, _active_level_col(scene), need)
+    po = go = 0
+    for r in recs:
         if place(scene, r) != "obs":
             continue
-        text = r["path"].read_text(encoding="utf-8")
-        lines += [""] + text.replace("__TYPE__", f"{pfx}-{r['stem']}").rstrip("\n").split("\n")
+        text = r["path"].read_text(encoding="utf-8").replace("__TYPE__", f"{pfx}-{r['stem']}")
+        if r.get("parts") or r.get("groups"):
+            text = re.sub(r"__PART_(\d+)__", lambda m: str(p0 + po + int(m.group(1))), text)
+            text = re.sub(r"__GROUP_(\d+)__", lambda m: str(g0 + go + int(m.group(1))), text)
+            po += r.get("parts", 0)
+            go += r.get("groups", 0)
+        lines += [""] + text.rstrip("\n").split("\n")
     return lines
+
+
+def particle_needs(recs):
+    """(particle ids, group ids) the files define (their __PART_n__ / __GROUP_n__)."""
+    return (sum(r.get("parts", 0) for r in recs), sum(r.get("groups", 0) for r in recs))
 
 
 def shared_objects(scene, objects):

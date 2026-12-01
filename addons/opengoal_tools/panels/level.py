@@ -239,6 +239,8 @@ class OG_PT_LevelSettings(Panel):
         if body is not None:
             others = body
             body.prop(s, "bsphere")
+            r = body.row(align=True)
+            r.prop(s, "part_start"); r.prop(s, "group_start")
             if s.bsphere is None:
                 hint = body.row(); hint.enabled = False; hint.scale_y = 0.7
                 hint.label(text="No sphere: computed from the checkpoints", icon="INFO")
