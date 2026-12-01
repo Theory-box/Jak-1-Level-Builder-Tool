@@ -293,16 +293,26 @@ class OG_OT_OceanFill(bpy.types.Operator):
             return {"CANCELLED"}
         me = g.data
         setup_materials()
-        if self.what in ("water", "none"):
-            n = set_faces(g, 0 if self.what == "water" else 1, self.selected)
-            self.report({"INFO"}, f"{n} cell(s) changed")
-            return {"FINISHED"}
-        else:
-            ca = me.color_attributes.get(COLOR_ATTR) or me.color_attributes.new(COLOR_ATTR, "BYTE_COLOR", "POINT")
-            c = (*o.far_color, 128 / 255)
-            for d in ca.data:
-                d.color_srgb = c
-        me.update()
+        # (in Edit Mode the mesh data written here was overwritten on leaving it: out of it meanwhile)
+        edit = g.mode == "EDIT"
+        if edit:
+            g.update_from_editmode()
+            with ctx.temp_override(active_object=g, object=g):
+                bpy.ops.object.mode_set(mode="OBJECT")
+        try:
+            if self.what in ("water", "none"):
+                n = set_faces(g, 0 if self.what == "water" else 1, self.selected)
+                self.report({"INFO"}, f"{n} cell(s) changed")
+            else:
+                ca = me.color_attributes.get(COLOR_ATTR) or me.color_attributes.new(COLOR_ATTR, "BYTE_COLOR", "POINT")
+                c = (*o.far_color, 128 / 255)
+                for d in ca.data:
+                    d.color_srgb = c
+                me.update()
+        finally:
+            if edit:
+                with ctx.temp_override(active_object=g, object=g):
+                    bpy.ops.object.mode_set(mode="EDIT")
         return {"FINISHED"}
 
 

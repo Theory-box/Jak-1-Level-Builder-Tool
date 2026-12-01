@@ -747,6 +747,11 @@ def _lb_edge_chain(me):
         chain.append(nxt); seen.add(nxt); cur = nxt
     if len(chain) != len(me.vertices):
         return list(range(len(me.vertices)))
+    # the direction (forward / backward commands) follows the vertex order, not the edges' order (which
+    # endpoint came first): extruding from either end keeps it
+    up = sum(1 for a, b in zip(chain, chain[1:]) if b > a)
+    if up * 2 < len(chain) - 1:
+        chain.reverse()
     return chain
 
 
