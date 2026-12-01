@@ -302,12 +302,13 @@ CLOCK_LIB = [
     "(define *lt-mood-clock-owner* (the-as symbol #f))",
     "(define *lt-mood-clock-ratio* 0.0)",
     "(define *lt-mood-clock-stamp* (the-as time-frame 0))",
+    "(define *lt-mood-clock-level* -1)        ; (the level slot of the owner: one function on two levels)",
     "(defun lt-mood-clock-release ()",
     "  (when *lt-mood-clock-owner*",
     "    (set! (-> *time-of-day-proc* 0 time-ratio) *lt-mood-clock-ratio*)",
     "    (set! *lt-mood-clock-owner* #f))",
     "  (none))",
-    "(defun lt-mood-clock-take ((who symbol) (speed float))",
+    "(defun lt-mood-clock-take ((who symbol) (speed float) (lvl-idx int))",
     "  (when (not *lt-mood-clock-owner*)",
     "    (set! *lt-mood-clock-ratio* (-> *time-of-day-proc* 0 time-ratio))",
     "    (process-spawn-function process",
@@ -316,6 +317,7 @@ CLOCK_LIB = [
     "          (suspend))",
     "        (lt-mood-clock-release))))",
     "  (set! *lt-mood-clock-owner* who)",
+    "  (set! *lt-mood-clock-level* lvl-idx)",
     "  (set! *lt-mood-clock-stamp* (current-time))",
     "  (set! (-> *time-of-day-proc* 0 time-ratio) (* speed *lt-mood-clock-ratio*))",
     "  (none))",
@@ -330,15 +332,17 @@ def _time_fx(f, n):
     me = f"'update-mood-{n}"
     if f.time_mode == "lock":
         h = _f(f.lock_hour)
-        take = [f"     (lt-mood-clock-take {me} 0.0)", f"     (set-time-of-day {h})", f"     (set! arg1 {h}))"]
+        take = [f"     (lt-mood-clock-take {me} 0.0 arg2)", f"     (set-time-of-day {h})", f"     (set! arg1 {h}))"]
         what = "lock time"
     else:
-        take = [f"     (lt-mood-clock-take {me} {_f(f.time_speed)}))"]
+        take = [f"     (lt-mood-clock-take {me} {_f(f.time_speed)} arg2))"]
         what = "time speed"
     return [f"  ;; {what}: the game's clock, while Jak is in this level",
             "  (cond",
             "    ((lt-mood-clock-here? arg2)"] + take + [
-            f"    ((= *lt-mood-clock-owner* {me}) (lt-mood-clock-release)))"]
+            # (only the level that took it gives it back: the same function on a second loaded level
+            # gave it back every frame, and the first took it again, spawning a watchdog each time)
+            f"    ((and (= *lt-mood-clock-owner* {me}) (= *lt-mood-clock-level* arg2)) (lt-mood-clock-release)))"]
 
 
 def func_gc(f):
@@ -402,6 +406,26 @@ def _unregister(name):
             log(f"Patched {p.name}: removed {name}")
 
 
+def _table_order(moods):
+    """Moods whose tables others borrow first (a table is defined before a mood uses it)."""
+    from ..moods import table_source
+    names = {m.name for m in moods}
+    out, done = [], set()
+
+    def add(m, path=()):
+        if m.name in done or m.name in path:
+            return
+        for kind in ("fog", "lights", "sun"):
+            src = table_source(m, kind)
+            if src.startswith("mood:") and src[5:] in names:
+                add(next(x for x in moods if x.name == src[5:]), path + (m.name,))
+        done.add(m.name)
+        out.append(m)
+    for m in moods:
+        add(m)
+    return out
+
+
 def export_moods(scene):
     """Write this .blend's mood files (only what changed). Returns problems (nothing
     written when there are any) or []."""
@@ -412,7 +436,7 @@ def export_moods(scene):
             log(f"[moods] {e}")
         return errs
     g = M.group_name(scene)
-    moods = [m for m in scene.og_moods if m.export]
+    moods = _table_order([m for m in scene.og_moods if m.export])
     funcs = [f for f in scene.og_mood_funcs if f.export]
     for name, items, gen, what in ((f"lt-moods-{g}", moods, mood_gc, "moods"),
                                    (f"lt-mood-funcs-{g}", funcs, func_gc, "mood functions")):

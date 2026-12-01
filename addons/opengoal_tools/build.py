@@ -809,6 +809,10 @@ def write_level_files(name, scene, depsgraph=None, state=None, navmesh=True):
     _col = _alc(scene)
     _clash = _pf.conflicts(scene, name, int(_col.get("og_level_index", 100)) if _col is not None else 100,
                            _rvn(_col) if _col is not None else "", base_id, len(actors) + 64)
+    from .moods import level_missing as _lm
+    _miss = _lm(scene, _col)
+    if _miss:
+        raise RuntimeError("Level mood: " + "; ".join(_miss) + " (the game would crash loading the level)")
     if _clash:
         raise RuntimeError("Clashes with the project: " + "; ".join(_clash) + ". (That .blend an older copy of "
                            "this one? Level > Project Settings > Name in project: its name)")

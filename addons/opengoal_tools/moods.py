@@ -85,6 +85,21 @@ class OGMoodSunSlot(bpy.types.PropertyGroup):
                              description="Tint of shiny surfaces and water reflections")
 
 
+def stable_id(ident):
+    """An enum item's saved number, from its identifier: the same item keeps its number however the list
+    changes (a mood added / deleted / duplicated, a database update). (Numbers by position repointed picks.)"""
+    import zlib
+    return 0 if ident in ("custom", "timeline") else (zlib.crc32(ident.encode("utf-8")) & 0x3fffffff) + 1
+
+
+def _legacy_table_items(kind, self, scene):
+    """The list as it was numbered before stable ids (by position; without the mood itself)."""
+    v = _db.vanilla_moods().get(kind, {})
+    out = ["custom"] + [f"vanilla:{k}" for k in sorted(v)]
+    out += [f"mood:{m.name}" for m in (getattr(scene, "og_moods", None) or []) if m is not self and m.name]
+    return out
+
+
 def _table_items(kind):
     def items(self, ctx):
         v = _db.vanilla_moods().get(kind, {})
@@ -94,7 +109,7 @@ def _table_items(kind):
         for m in (getattr(sc, "og_moods", None) or []):
             if m is not self and m.name:
                 out.append((f"mood:{m.name}", f"{m.name} (this file)", "That mood's table"))
-        _ITEMS[kind][:] = [(a, b, c, i) for i, (a, b, c) in enumerate(out)]
+        _ITEMS[kind][:] = [(a, b, c, stable_id(a)) for a, b, c in out]
         return _ITEMS[kind]
     return items
 
@@ -130,8 +145,30 @@ def _match_curve_update(self, ctx):
 def _interp_items(self, ctx):
     out = [("timeline", "Timeline", "Built from the timeline above")]
     out += [(f"vanilla:{k}", k, "The game's hour table") for k in sorted(_db.vanilla_moods().get("interp", {}))]
-    _ITEMS["interp"][:] = [(a, b, c, i) for i, (a, b, c) in enumerate(out)]
+    _ITEMS["interp"][:] = [(a, b, c, stable_id(a)) for a, b, c in out]
     return _ITEMS["interp"]
+
+
+_PICKS = ("fog_from", "lights_from", "sun_from", "fog_interp", "palette_interp", "sky_interp")
+
+
+@bpy.app.handlers.persistent
+def _migrate_picks(*_args):
+    """Files saved before stable ids: their picks were positions in the lists: turned into the same items'
+    stable numbers (once per file: scene["og_mood_ids"])."""
+    for sc in bpy.data.scenes:
+        if sc.get("og_mood_ids") or not len(getattr(sc, "og_moods", ())):
+            continue
+        interp = ["timeline"] + [f"vanilla:{k}" for k in sorted(_db.vanilla_moods().get("interp", {}))]
+        for m in sc.og_moods:
+            for prop in _PICKS:
+                raw = m.get(prop)
+                if not isinstance(raw, int):
+                    continue
+                lst = interp if prop.endswith("_interp") else _legacy_table_items(prop[:-5], m, sc)
+                if 0 <= raw < len(lst):
+                    m[prop] = stable_id(lst[raw])
+        sc["og_mood_ids"] = 1
 
 
 class OGMood(bpy.types.PropertyGroup):
@@ -472,6 +509,31 @@ def level_mood(scene, col):
     return next((m for m in scene.og_moods if f"*{clean(m.name)}*" == v), None)
 
 
+def level_missing(scene, col):
+    """[text] when the level uses a custom mood / mood function nobody defines (this file's deleted or not
+    exported, no other .blend of the project has it): the game crashes loading the level."""
+    out = []
+    if col is None:
+        return out
+    if str(col.get("og_mood", "")) == "custom":
+        v = col.og_level.mood_custom.strip().lstrip("'")
+        n = v[1:-1] if v.startswith("*") and v.endswith("*") else ""
+        vanilla = {f"{k}-mood" for k in _db.vanilla_moods().get("moods", {})}
+        mine = {clean(m.name) for m in scene.og_moods if m.export}
+        from .custom_actors import engine_names as _en
+        if n and n not in vanilla and f"*{n}*" not in _en() and n not in mine and n not in _project_used("moods"):
+            out.append(f"its mood {v} isn't defined (not an exported mood of this file or of the project)")
+    if col.og_level.mood_func == "CUSTOM":
+        v = col.og_level.mood_func_custom.strip().lstrip("'")
+        n = v[len("update-mood-"):] if v.startswith("update-mood-") else ""
+        from .custom_actors import engine_names
+        mine = {clean(f.name) for f in scene.og_mood_funcs if f.export}
+        if n and v not in engine_names() and n not in mine and n not in _project_used("mood_functions"):
+            out.append(f"its mood function {v} isn't defined (not an exported mood function of this file or of "
+                       "the project)")
+    return out
+
+
 def level_func(scene, col):
     """This file's mood function a level uses (or None)."""
     if col is None or col.og_level.mood_func != "CUSTOM":
@@ -628,6 +690,27 @@ def problems(scene):
         seen.add(n)
         if not any(t.enabled for t in m.times) and "timeline" in (m.fog_interp, m.palette_interp, m.sky_interp):
             out.append(("mood", i, "the timeline has no slot on"))
+    # tables borrowed from another mood of this file: it must be exported, and not borrow back
+    by_name = {m.name: m for m in scene.og_moods}
+    for i, m in enumerate(scene.og_moods):
+        if not m.export:
+            continue
+        for kind in ("fog", "lights", "sun"):
+            cur, chain = m, [m.name]
+            while table_source(cur, kind).startswith("mood:"):
+                nxt = by_name.get(table_source(cur, kind)[5:])
+                if nxt is None:
+                    out.append(("mood", i, f"its {kind} table comes from mood '{table_source(cur, kind)[5:]}', which "
+                                           "no longer exists"))
+                    break
+                if nxt.name in chain:
+                    out.append(("mood", i, f"its {kind} table goes round in a circle ({' -> '.join(chain + [nxt.name])}):"
+                                           " one of them must have its own"))
+                    break
+                if not nxt.export:
+                    out.append(("mood", i, f"its {kind} table comes from mood '{nxt.name}', which isn't exported"))
+                    break
+                cur, chain = nxt, chain + [nxt.name]
     seen = set()
     vfuncs = {f"{k}" for k in vanilla} | {"default", "quick", "interior", "exterior"}
     for i, f in enumerate(scene.og_mood_funcs):
@@ -1322,9 +1405,13 @@ CLASSES = (OGMoodTimeSlot, OGMoodFogSlot, OGMoodLightSlot, OGMoodSunSlot, OGMood
 def register_props():
     bpy.types.Scene.og_moods = CollectionProperty(type=OGMood)
     bpy.types.Scene.og_mood_funcs = CollectionProperty(type=OGMoodFunc)
+    if _migrate_picks not in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.append(_migrate_picks)
 
 
 def unregister_props():
+    if _migrate_picks in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.remove(_migrate_picks)
     for p in ("og_moods", "og_mood_funcs"):
         if hasattr(bpy.types.Scene, p):
             delattr(bpy.types.Scene, p)
