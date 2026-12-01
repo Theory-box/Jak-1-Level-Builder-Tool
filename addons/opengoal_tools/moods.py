@@ -42,8 +42,8 @@ def clean(s):
 
 def group_name(scene=None):
     """Name of this .blend's mood files (lt-moods-<group>.gc)."""
-    g = clean(bpy.path.display_name_from_filepath(bpy.data.filepath)) if bpy.data.filepath else ""
-    return g or "moods"
+    from .project_file import project_name
+    return project_name(scene) or "moods"
 
 
 # ── per-slot settings ───────────────────────────────────────────────────────

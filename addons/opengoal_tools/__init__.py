@@ -129,6 +129,7 @@ from . import pov as _pov_mod
 from . import moods as _moods
 from . import oceans as _oceans
 from . import custom_actors as _custom_actors
+from . import project_file as _project_file
 from . import tasks as _tasks
 from . import game_text as _game_text
 from . import hints as _hints
@@ -190,6 +191,7 @@ classes = (
     *_moods.CLASSES,
     *_oceans.CLASSES,
     *_custom_actors.CLASSES,
+    *_project_file.CLASSES,
     *_tasks.CLASSES,
     *_game_text.CLASSES,
     *_hints.CLASSES,

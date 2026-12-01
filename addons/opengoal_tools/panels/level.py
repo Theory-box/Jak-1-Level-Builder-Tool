@@ -230,6 +230,8 @@ class OG_PT_LevelSettings(Panel):
             body.prop(ps, "discord_status")
             hint = body.column(); hint.enabled = False; hint.scale_y = 0.7
             hint.label(text="For every level of this .blend. Blank: the game's own", icon="INFO")
+            from ..project_file import draw as _draw_project
+            _draw_project(body.box(), scene)
 
         # ── Others ─────────────────────────────────────────────────────
         head, body = layout.panel("og_lvl_others", default_closed=True)

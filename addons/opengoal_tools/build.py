@@ -719,7 +719,8 @@ def write_level_files(name, scene, depsgraph=None, state=None, navmesh=True):
     if navmesh:
         patch_entity_gc(navmesh_actors, scene)
     patch_level_info(name, spawns, scene)
-    patch_load_boundaries(name, collect_load_boundaries(scene), scene)
+    _boundaries = collect_load_boundaries(scene)
+    patch_load_boundaries(name, _boundaries, scene)
     patch_game_gp(name, code_deps, scene=scene)
     prune_orphaned_levels()  # self-heal: drop registrations for any level whose files were deleted
     # custom tasks of the .blend (Tasks panel; only written when changed)
@@ -737,6 +738,9 @@ def write_level_files(name, scene, depsgraph=None, state=None, navmesh=True):
     errs = export_oceans(scene)
     if errs:
         raise RuntimeError("Oceans: " + "; ".join(errs[:3]))
+    # the project file: this level's record in this .blend's section (og-project.jsonc)
+    from . import project_file as _pf
+    _pf.record_level(scene, name, _pf.level_record(scene, name, actors, spawns, _boundaries, navmesh_actors))
     return navmesh_actors
 
 

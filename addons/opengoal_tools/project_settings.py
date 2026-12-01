@@ -50,6 +50,11 @@ def vanilla_checkpoints():
 
 
 class OGProjectSettings(bpy.types.PropertyGroup):
+    project_name: StringProperty(
+        name="Name in project", default="",
+        description="This .blend's name in the project file (og-project.jsonc) and in the files named after "
+                    "it (lt-moods-<name> ...). Blank: the .blend's file name (keep it the same after a Save As "
+                    "or a rename, so the files stay this .blend's)")
     retail_checkpoint: StringProperty(
         name="Retail Boot Checkpoint", default="", search=_checkpoint_names, search_options={"SUGGESTION"},
         description="Checkpoint a retail (non-debug) boot starts at. Blank: unchanged (the title screen)")

@@ -1,0 +1,400 @@
+# ---------------------------------------------------------------------------
+# project_file.py — OpenGOAL Level Tools
+# The project file: <data>/og-project.jsonc, one per OpenGOAL install (the project). Every .blend
+# working on the install keeps its own section in it (its name: Level > Project Settings > Name in
+# project, else the .blend's file name): its levels (index, vis nickname, actor ids, checkpoints, load
+# boundaries, nav-mesh actors), custom actors, moods, mood functions, oceans and tasks. A .blend only
+# ever rewrites its own section; the others tell it what the rest of the project uses (ids, names,
+# shared-file entries it must keep). The "user" section is the user's: levels / actors made without the
+# add-on, notes. "found" lists what Scan Project saw on disk that no section claims.
+# Written atomically (temp file + replace) under a lock file, so two Blenders can't mix their writes.
+# ---------------------------------------------------------------------------
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from pathlib import Path
+
+import bpy
+
+FILE = "og-project.jsonc"
+VERSION = 1
+HEADER = """// OpenGOAL Level Tools project file (one per OpenGOAL install).
+// "blends": one section per .blend (written by the add-on: each .blend only rewrites its own).
+// "user": yours: levels / custom actors made without the add-on ("levels": {"name": {"index": 40,
+//   "nick": "abc"}}), notes. The add-on reads it and never changes it.
+// "found": what Scan Project saw on disk that no section claims (move entries to "user" or remove).
+"""
+
+
+def clean(s):
+    return re.sub(r"[^a-z0-9-]+", "-", str(s or "").strip().lower()).strip("-")
+
+
+def path():
+    """The project file of the current install (None without a data folder)."""
+    try:
+        from .export.paths import _data
+        d = _data()
+    except Exception:
+        return None
+    return d / FILE if d is not None and Path(d).is_dir() else None
+
+
+def project_name(scene=None):
+    """This .blend's name in the project file (and in the files named after it: lt-moods-<name> ...):
+    Level > Project Settings > Name in project, else the .blend's file name ('' when unsaved)."""
+    scene = scene or getattr(bpy.context, "scene", None)
+    ps = getattr(scene, "og_project", None)
+    n = clean(getattr(ps, "project_name", "")) if ps is not None else ""
+    if not n and bpy.data.filepath:
+        n = clean(bpy.path.display_name_from_filepath(bpy.data.filepath))
+    return n
+
+
+# ── reading / writing ────────────────────────────────────────────────────────
+
+def _strip_comments(t):
+    out, i, n, ins = [], 0, len(t), False
+    while i < n:
+        c = t[i]
+        if ins:
+            out.append(c)
+            if c == "\\" and i + 1 < n:
+                out.append(t[i + 1]); i += 2; continue
+            if c == '"':
+                ins = False
+        elif c == '"':
+            ins = True; out.append(c)
+        elif t.startswith("//", i):
+            while i < n and t[i] != "\n":
+                i += 1
+            continue
+        else:
+            out.append(c)
+        i += 1
+    return re.sub(r",(\s*[}\]])", r"\1", "".join(out))
+
+
+def empty():
+    return {"version": VERSION, "blends": {}, "user": {"levels": {}, "custom_actors": {}, "notes": ""},
+            "found": {}}
+
+
+_CACHE: dict = {}
+
+
+def load(p=None):
+    """The project file's data (an empty one when missing / unreadable: never raises). Cached by mtime."""
+    p = p or path()
+    if p is None or not p.exists():
+        return empty()
+    try:
+        mt = p.stat().st_mtime_ns
+        if _CACHE.get("key") == (str(p), mt):
+            return json.loads(json.dumps(_CACHE["data"]))
+        data = json.loads(_strip_comments(p.read_text(encoding="utf-8")))
+    except (OSError, ValueError) as e:
+        _log(f"[project] {p.name} unreadable ({e}): treated as empty, not overwritten")
+        return dict(empty(), _unreadable=True)
+    base = empty()
+    base.update({k: v for k, v in data.items() if isinstance(v, type(base.get(k, v)))})
+    _CACHE.update(key=(str(p), mt), data=base)
+    return json.loads(json.dumps(base))
+
+
+class _Lock:
+    """og-project.lock next to the file (a second Blender waits for it; a stale one is taken after 10 s)."""
+    def __init__(self, p):
+        self.lock = p.with_suffix(".lock")
+        self.fd = None
+
+    def __enter__(self):
+        t0 = time.time()
+        while True:
+            try:
+                self.fd = os.open(str(self.lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                return self
+            except FileExistsError:
+                try:
+                    if time.time() - self.lock.stat().st_mtime > 10:
+                        self.lock.unlink()
+                        continue
+                except OSError:
+                    pass
+                if time.time() - t0 > 5:
+                    raise TimeoutError(f"{self.lock.name} is held by another Blender")
+                time.sleep(0.05)
+
+    def __exit__(self, *a):
+        try:
+            os.close(self.fd)
+            self.lock.unlink()
+        except OSError:
+            pass
+
+
+def _dump(data):
+    """The file text: the header, then the data (indented, sorted sections, short lists on one line)."""
+    txt = json.dumps({k: v for k, v in data.items() if not k.startswith("_")}, indent=2, ensure_ascii=False)
+    # lists of numbers / short strings on one line (readable: "files": ["a", "b"])
+    txt = re.sub(r"\[\s*\n\s*([^\[\]{}]*?)\s*\n\s*\]",
+                 lambda m: "[" + re.sub(r",\s*\n\s*", ", ", m.group(1)) + "]", txt)
+    return HEADER + txt + "\n"
+
+
+def update_section(name, fn, p=None):
+    """Rewrite one .blend's section: fn(section) -> section (None removes it). Read, change, write under
+    the lock; other sections are kept as they are on disk. Returns the new data (or None, not written)."""
+    p = p or path()
+    if p is None or not name:
+        return None
+    try:
+        with _Lock(p):
+            data = load(p) if p.exists() else empty()
+            if data.get("_unreadable"):
+                return None                       # (never overwrite a file the user broke: they'd lose it)
+            sec = fn(dict(data["blends"].get(name) or {}))
+            if sec is None:
+                data["blends"].pop(name, None)
+            else:
+                data["blends"][name] = sec
+            tmp = p.with_suffix(".tmp")
+            tmp.write_text(_dump(data), encoding="utf-8", newline="\n")
+            os.replace(tmp, p)
+            _CACHE.clear()
+            return data
+    except (OSError, TimeoutError) as e:
+        _log(f"[project] {p.name} not written: {e}")
+        return None
+
+
+def _log(msg):
+    try:
+        from .export.paths import log
+        log(msg)
+    except Exception:
+        print(msg)
+
+
+# ── this .blend's section ────────────────────────────────────────────────────
+
+def blend_section(scene, sec=None):
+    """This .blend's blend-wide part (custom actors, moods, mood functions, oceans, tasks); its levels'
+    records are kept (each is set by its level's export)."""
+    sec = dict(sec or {})
+    sec["file"] = bpy.data.filepath.replace("\\", "/")
+    sec["updated"] = time.strftime("%Y-%m-%d %H:%M")
+    from .collections import _all_level_collections, level_name
+    mine = {level_name(c) for c in _all_level_collections(scene)}
+    sec["levels"] = {k: v for k, v in (sec.get("levels") or {}).items() if k in mine}
+    ca = {}
+    for a in getattr(scene, "og_custom_actors", ()):
+        from .custom_actors import clean as _c, actor_parent
+        n = _c(a.name)
+        if n:
+            ca[n] = {"template": a.template, "parent": actor_parent(a) or "process-drawable",
+                     "code": a.code_place, "glb": f"custom_assets/jak1/models/custom_levels/{n}.glb"}
+    sec["custom_actors"] = ca
+    from .moods import clean as _mc
+    sec["moods"] = sorted(_mc(m.name) for m in getattr(scene, "og_moods", ()) if m.export and _mc(m.name))
+    sec["mood_functions"] = sorted(_mc(f.name) for f in getattr(scene, "og_mood_funcs", ()) if f.export and _mc(f.name))
+    sec["oceans"] = sorted(clean(o.name) for o in getattr(scene, "og_oceans", ()) if clean(o.name))
+    try:
+        from . import tasks as T
+        s = T.settings(scene)
+        sec["tasks"] = sorted(t.task_id for t in s.tasks) if s.enabled else []
+    except Exception:
+        sec.setdefault("tasks", [])
+    return sec
+
+
+def level_record(scene, name, actors=(), spawns=(), boundaries=(), navmesh=()):
+    """A level's record from its export (index, nick, actor ids, checkpoints, load boundaries, nav-mesh
+    actors, its folders)."""
+    from .collections import _active_level_col, _resolve_vis_nick
+    col = _active_level_col(scene)
+    base = int(col.get("og_base_id", 10000)) if col is not None else 10000
+    return {"index": int(col.get("og_level_index", 100)) if col is not None else 100,
+            "nick": _resolve_vis_nick(col) if col is not None else "",
+            "base_aid": base, "aid_count": len(actors),
+            "continue_points": [s.get("name") for s in spawns if isinstance(s, dict) and s.get("name")],
+            "load_boundaries": len(list(boundaries)),
+            "nav_mesh_actors": [aid for aid, _m in navmesh],
+            "folders": [f"custom_assets/jak1/levels/{name}", f"goal_src/jak1/levels/{name}"]}
+
+
+def record_level(scene, name, record):
+    """After a level's export: its record and the .blend's blend-wide part, in its section."""
+    me = project_name(scene)
+    if not me:
+        return None
+
+    def fn(sec):
+        sec = blend_section(scene, sec)
+        sec["levels"][name] = record
+        return sec
+    return update_section(me, fn)
+
+
+def record_blend(scene):
+    """The .blend's blend-wide part only (custom actor export, moods / oceans / tasks changes)."""
+    me = project_name(scene)
+    return update_section(me, lambda sec: blend_section(scene, sec)) if me else None
+
+
+# ── what the rest of the project uses ────────────────────────────────────────
+
+def others(scene=None, data=None):
+    """{section name: section} of every other .blend, plus "user" (hand-written)."""
+    data = data or load()
+    me = project_name(scene)
+    out = {k: v for k, v in (data.get("blends") or {}).items() if k != me and isinstance(v, dict)}
+    if isinstance(data.get("user"), dict):
+        out["user"] = data["user"]
+    return out
+
+
+def used_by_others(scene=None, data=None):
+    """{"levels": {name: (owner, record)}, "indexes": {index: name}, "nicks": {nick: name},
+    "aids": [(base, count, name)], "custom_actors": {name: owner}, "moods" / "mood_functions" / "oceans":
+    {name: owner}, "tasks": {id: owner}} of the other .blends and the user section."""
+    out = {"levels": {}, "indexes": {}, "nicks": {}, "aids": [], "custom_actors": {}, "moods": {},
+           "mood_functions": {}, "oceans": {}, "tasks": {}}
+    for owner, sec in others(scene, data).items():
+        for ln, r in (sec.get("levels") or {}).items():
+            r = r if isinstance(r, dict) else {}
+            out["levels"][ln] = (owner, r)
+            if isinstance(r.get("index"), int):
+                out["indexes"][r["index"]] = ln
+            if r.get("nick"):
+                out["nicks"][r["nick"]] = ln
+            if isinstance(r.get("base_aid"), int):
+                out["aids"].append((r["base_aid"], int(r.get("aid_count") or 0), ln))
+        for k in ("custom_actors", "moods", "mood_functions", "oceans"):
+            v = sec.get(k) or {}
+            for n in (v if isinstance(v, (dict, list)) else []):
+                out[k][n] = owner
+        for t in sec.get("tasks") or []:
+            out["tasks"][t] = owner
+    return out
+
+
+# ── Scan Project ─────────────────────────────────────────────────────────────
+
+def scan(scene=None):
+    """What the install has that no section claims: custom levels in level-info.gc / their folders, the
+    add-on's tagged lines in game.gp. Written to "found" (the user moves them to "user" or removes them).
+    Returns the found dict."""
+    from .export.paths import _data, _goal_src
+    data = load()
+    claimed = set()
+    for sec in list((data.get("blends") or {}).values()) + [data.get("user") or {}]:
+        claimed |= set((sec or {}).get("levels") or {})
+    from .collections import _all_level_collections, level_name
+    claimed |= {level_name(c) for c in _all_level_collections(scene or bpy.context.scene)}
+    found = {"levels": {}, "custom_actors": []}
+    try:
+        li = (_goal_src() / "engine" / "level" / "level-info.gc").read_text(encoding="utf-8", errors="replace")
+        part = li.split(";;;;; CUSTOM LEVELS", 1)[1] if ";;;;; CUSTOM LEVELS" in li else ""
+        for m in re.finditer(r"\(define (\S+)\s+\(new 'static 'level-load-info(.*?)\(cons! \*level-load-list\*",
+                             part, re.S):
+            n = m.group(1)
+            if n in claimed:
+                continue
+            idx = re.search(r":index (\d+)", m.group(2))
+            nick = re.search(r":nickname '(\S+)", m.group(2))
+            found["levels"][n] = {"index": int(idx.group(1)) if idx else None,
+                                  "nick": nick.group(1) if nick else ""}
+    except OSError:
+        pass
+    try:
+        gp = (_goal_src() / "game.gp").read_text(encoding="utf-8", errors="replace")
+        mine = set()
+        for sec in (data.get("blends") or {}).values():
+            mine |= set((sec or {}).get("custom_actors") or {})
+        if scene is not None:
+            from .custom_actors import clean as _c
+            mine |= {_c(a.name) for a in getattr(scene, "og_custom_actors", ())}
+        for m in re.finditer(r'\(build-actor "([^"]+)"[^\n]*custom-actor', gp):
+            if m.group(1) not in mine:
+                found["custom_actors"].append(m.group(1))
+    except OSError:
+        pass
+    p = path()
+    if p is not None:
+        try:
+            with _Lock(p):
+                d = load(p)
+                if not d.get("_unreadable"):
+                    d["found"] = found
+                    tmp = p.with_suffix(".tmp")
+                    tmp.write_text(_dump(d), encoding="utf-8", newline="\n")
+                    os.replace(tmp, p)
+                    _CACHE.clear()
+        except (OSError, TimeoutError) as e:
+            _log(f"[project] scan not written: {e}")
+    return found
+
+
+# ── operators ─────────────────────────────────────────────────────────────────
+
+class OG_OT_ProjectScan(bpy.types.Operator):
+    """Write this .blend's section, and list in "found" the custom levels / custom actors on the install
+    that no .blend's section (or the user section) claims"""
+    bl_idname = "og.project_scan"
+    bl_label = "Scan Project"
+
+    def execute(self, ctx):
+        if path() is None:
+            self.report({"ERROR"}, "No OpenGOAL data folder set")
+            return {"CANCELLED"}
+        if not project_name(ctx.scene):
+            self.report({"ERROR"}, "Save the .blend (or set Name in project) first")
+            return {"CANCELLED"}
+        record_blend(ctx.scene)
+        f = scan(ctx.scene)
+        n = len(f["levels"]) + len(f["custom_actors"])
+        self.report({"INFO"}, f"Project file updated; {n} unclaimed item(s) in \"found\"" if n
+                    else "Project file updated; nothing unclaimed")
+        return {"FINISHED"}
+
+
+class OG_OT_ProjectOpen(bpy.types.Operator):
+    """Open the project file in the system's text editor"""
+    bl_idname = "og.project_open"
+    bl_label = "Open Project File"
+
+    def execute(self, ctx):
+        p = path()
+        if p is None or not p.exists():
+            self.report({"WARNING"}, "No project file yet (it is made at the first export / Scan Project)")
+            return {"CANCELLED"}
+        return bpy.ops.og.open_file(filepath=str(p))
+
+
+def draw(layout, scene):
+    """Project Settings: the name, the file, the other .blends (summary)."""
+    ps = scene.og_project
+    layout.prop(ps, "project_name")
+    p = path()
+    g = layout.column(); g.enabled = False; g.scale_y = 0.7
+    me = project_name(scene)
+    g.label(text=f"This .blend: '{me or '(unsaved)'}' in {p.name if p else 'og-project.jsonc (no data folder)'}",
+            icon="FILE_TEXT")
+    data = load() if p is not None and p.exists() else empty()
+    oth = others(scene, data)
+    for owner, sec in sorted(oth.items()):
+        lv = sorted((sec.get("levels") or {}))
+        g.label(text=f"{owner}: {', '.join(lv[:4]) or 'no level'}{' ...' if len(lv) > 4 else ''}", icon="BLANK1")
+    if data.get("found", {}).get("levels") or data.get("found", {}).get("custom_actors"):
+        r = layout.row(); r.alert = True
+        r.label(text="Unclaimed levels / actors in \"found\" (open the file)", icon="ERROR")
+    r = layout.row(align=True)
+    r.operator("og.project_scan", icon="VIEWZOOM")
+    r.operator("og.project_open", icon="TEXT")
+
+
+CLASSES = (OG_OT_ProjectScan, OG_OT_ProjectOpen)

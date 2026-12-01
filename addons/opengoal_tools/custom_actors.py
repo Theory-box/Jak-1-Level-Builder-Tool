@@ -1916,6 +1916,9 @@ class OG_OT_CaExport(bpy.types.Operator):
                 if not self.glb_only:
                     a.code_sig = code_signature(sc, a)
                 done += 1
+        if done:
+            from .project_file import record_blend
+            record_blend(sc)                  # (its custom actors in the project file)
         if errs:
             self.report({"ERROR"}, "; ".join(errs[:3]))
             return {"CANCELLED"} if not done else {"FINISHED"}
