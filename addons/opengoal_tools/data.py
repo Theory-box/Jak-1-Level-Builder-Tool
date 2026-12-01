@@ -660,6 +660,9 @@ def _actor_remove_multi_link(obj, lump_key, first_slot, slot_index):
         e.slot_index = first_slot + i
 
 
+NO_LINK = "og-no-link"           # an empty link slot before a set one (no actor is named this)
+
+
 def _build_actor_link_lumps(obj, etype):
     """Build dict of lump_key → ["string", name0, name1, ...] for all set links."""
     slots = _actor_link_slots(etype)
@@ -685,8 +688,9 @@ def _build_actor_link_lumps(obj, etype):
         max_idx = max(slot_map.keys())
         names = []
         for i in range(max_idx + 1):
-            if i in slot_map:
-                names.append(slot_map[i])
+            # the game reads links by index (alt-actor 0 / 1 ...): an empty slot keeps its place with a
+            # name no actor has (its lookup finds nothing, like an unset link)
+            names.append(slot_map.get(i, NO_LINK))
         # "append_self" slots (spike): the actor's own name goes last, once.
         if names and _db.link_slot(etype, lkey, 0).get("append_self"):
             from .collections import actor_lump_name

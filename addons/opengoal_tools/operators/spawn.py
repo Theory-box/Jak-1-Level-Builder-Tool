@@ -129,6 +129,7 @@ class OG_OT_SpawnCheckpoint(Operator):
         if name in used or _cp_object_name(ctx.scene, name) in bpy.data.objects:
             self.report({"ERROR"}, f"This level already has a checkpoint named '{name}'")
             return {"CANCELLED"}
+        _object_mode(ctx)
         bpy.ops.object.empty_add(type="CONE", location=ctx.scene.cursor.location)
         o = ctx.active_object
         o.name = _cp_object_name(ctx.scene, name); o.show_name = True
@@ -202,6 +203,7 @@ class OG_OT_SpawnCamAnchor(Operator):
         # Place camera 6m behind and 3m above spawn in Blender space
         offset = mathutils.Vector((0.0, -6.0, 3.0))
         loc    = sel.matrix_world.translation + sel.matrix_world.to_3x3() @ offset
+        _object_mode(ctx)
         bpy.ops.object.empty_add(type="ARROWS", location=loc)
         o = ctx.active_object
         o.name = cam_name; o.show_name = True
@@ -221,6 +223,13 @@ class OG_OT_SpawnCamAnchor(Operator):
         ctx.view_layer.objects.active = sel
         self.report({"INFO"}, f"Added {cam_name}")
         return {"FINISHED"}
+
+def _object_mode(ctx):
+    """Out of Edit / other modes before an add operator: in Edit Mode a primitive goes into the edited
+    mesh (which the spawner then took for the new object) and empty / camera adds fail."""
+    if ctx.mode != "OBJECT" and ctx.view_layer.objects.active is not None:
+        bpy.ops.object.mode_set(mode="OBJECT")
+
 
 def make_actor(ctx, etype, location, name=None, variant=None, variant_sub=None, preview=True):
     """A new ACTOR_<etype>_<n> empty at location (in its level sub-collection):
@@ -543,6 +552,7 @@ class OG_OT_AddSoundEmitter(Operator):
         idx  = len(existing) + 1
         name = f"AMBIENT_snd{idx:03d}"
 
+        _object_mode(ctx)
         bpy.ops.object.empty_add(type="SPHERE", location=ctx.scene.cursor.location)
         o = ctx.active_object
         o.name = name
@@ -579,6 +589,7 @@ class OG_OT_AddMusicZone(Operator):
         idx  = len(existing) + 1
         name = f"AMBIENT_mus{idx:03d}"
 
+        _object_mode(ctx)
         bpy.ops.object.empty_add(type="SPHERE", location=ctx.scene.cursor.location)
         o = ctx.active_object
         o.name = name
@@ -616,11 +627,14 @@ class OG_OT_SpawnCamera(Operator):
         if at == "VIEWPORT" and rv3d is not None:
             # the camera where the viewport looks from (its view matrix inverted)
             m = rv3d.view_matrix.inverted()
+            _object_mode(ctx)
             bpy.ops.object.camera_add(location=m.translation, rotation=m.to_euler())
         elif at == "CURSOR_DEFAULT":
+            _object_mode(ctx)
             bpy.ops.object.camera_add(location=ctx.scene.cursor.location, rotation=(0.0, 0.0, 0.0), align="WORLD")
         else:   # the 3D cursor, facing the way the view looks
             rot = rv3d.view_rotation.to_euler() if rv3d is not None else (0.0, 0.0, 0.0)
+            _object_mode(ctx)
             bpy.ops.object.camera_add(location=ctx.scene.cursor.location, rotation=rot)
         o = ctx.active_object
         # Set name twice: Blender resolves duplicate data-block names after the
@@ -696,6 +710,7 @@ class OG_OT_SpawnVolume(Operator):
     def execute(self, ctx):
         n = len([o for o in _level_objects(ctx.scene)
                  if o.type == "MESH" and o.name.startswith("VOL_")])
+        _object_mode(ctx)
         bpy.ops.mesh.primitive_cube_add(size=4.0, location=ctx.scene.cursor.location)
         vol = ctx.active_object
         vol.name = f"VOL_{n}"
@@ -763,6 +778,7 @@ class OG_OT_SpawnVolumeAutoLink(Operator):
                 return {"CANCELLED"}
         n = len([o for o in _level_objects(ctx.scene) if o.type == "MESH" and o.name.startswith("VOL_")])
         # Place at target location
+        _object_mode(ctx)
         bpy.ops.mesh.primitive_cube_add(size=4.0, location=target.location)
         vol = ctx.active_object
         vol.name = f"VOL_{n}"   # interim — _rename_vol_for_links replaces this
@@ -809,6 +825,7 @@ class OG_OT_SpawnAggroTrigger(Operator):
             return {"CANCELLED"}
         n = len([o for o in _level_objects(ctx.scene)
                  if o.type == "MESH" and o.name.startswith("VOL_")])
+        _object_mode(ctx)
         bpy.ops.mesh.primitive_cube_add(size=4.0, location=target.location)
         vol = ctx.active_object
         vol.name = f"VOL_{n}"
@@ -845,6 +862,7 @@ class OG_OT_SpawnCamAlign(Operator):
         if ctx.scene.objects.get(align_name):
             self.report({"WARNING"}, f"{align_name} already exists")
             return {"CANCELLED"}
+        _object_mode(ctx)
         bpy.ops.object.empty_add(type="PLAIN_AXES", location=ctx.scene.cursor.location)
         o = ctx.active_object
         o.name = align_name
@@ -871,6 +889,7 @@ class OG_OT_SpawnCamPivot(Operator):
         if ctx.scene.objects.get(pivot_name):
             self.report({"WARNING"}, f"{pivot_name} already exists")
             return {"CANCELLED"}
+        _object_mode(ctx)
         bpy.ops.object.empty_add(type="SPHERE", location=ctx.scene.cursor.location)
         o = ctx.active_object
         o.name = pivot_name
@@ -895,6 +914,7 @@ class OG_OT_SpawnCamLookAt(Operator):
             self.report({"ERROR"}, "Select a CAMERA_N camera first")
             return {"CANCELLED"}
         look_name = sel.name + "_LOOKAT"
+        _object_mode(ctx)
         bpy.ops.object.empty_add(type="ARROWS", location=ctx.scene.cursor.location)
         o = ctx.active_object
         o.name = look_name
@@ -919,6 +939,7 @@ class OG_OT_AddLauncherDest(Operator):
         if not launcher:
             return {"CANCELLED"}
         uid = self.launcher_name.split("_", 2)[-1] if "_" in self.launcher_name else "0"
+        _object_mode(ctx)
         bpy.ops.object.empty_add(type="ARROWS", location=ctx.scene.cursor.location)
         dest = ctx.active_object
         dest.name = f"DEST_{uid}"
@@ -952,6 +973,7 @@ mesh you can reshape. Uses the shared volume system, so any convex mesh works
         from ..collections import free_object_name
         n = len([o for o in _level_objects(scene) if o.name.startswith(f"ACTOR_{etype}_")])
         actor_name = free_object_name(f"ACTOR_{etype}_", n)
+        _object_mode(ctx)
         bpy.ops.object.empty_add(type="PLAIN_AXES", location=cur)
         actor = ctx.active_object
         actor.name = actor_name
@@ -1006,6 +1028,7 @@ class OG_OT_AddActorVolume(Operator):
         actor = bpy.data.objects.get(self.actor_name)
         if actor is None:
             return {"CANCELLED"}
+        _object_mode(ctx)
         bpy.ops.mesh.primitive_cube_add(size=4.0, location=actor.matrix_world.translation)
         vol = make_volume(ctx.scene, ctx.active_object, actor.name)
         vol.color = (0.1, 0.4, 1.0, 0.4)
@@ -1047,6 +1070,7 @@ class OG_OT_SpawnPlatform(Operator):
         n   = len([o for o in _level_objects(ctx.scene) if o.name.startswith(f"ACTOR_{etype}_")])
         uid = f"{n:04d}"
 
+        _object_mode(ctx)
         bpy.ops.object.empty_add(type=einfo.get("shape", "SPHERE"),
                                  location=ctx.scene.cursor.location)
         o = ctx.active_object

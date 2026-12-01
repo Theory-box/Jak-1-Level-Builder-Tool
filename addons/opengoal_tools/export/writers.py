@@ -30,6 +30,13 @@ from .paths import (
 )
 
 
+
+def level_info_re(name):
+    """A level's own level-info.gc entry: its (define <name> ...) up to its (cons! *level-load-list* '<name>),
+    never running into another define (so 'foo' doesn't match 'foo-b' or eat the entries between them)."""
+    n = re.escape(name)
+    return re.compile(rf"\n\(define {n}\s(?:(?!\n\(define ).)*?\n\(cons! \*level-load-list\* '{n}\)\n", re.DOTALL)
+
 def _effective_nick(scene, name):
     """Resolve the active level's vis-nick: explicit override if set, else auto-derived from name.
 
@@ -889,7 +896,7 @@ def patch_level_info(name, spawns, scene=None):
         return
     if not (_keep_settings and _keep_cps):
         # one part filtered: that part comes from the level's current entry
-        _old = re.search(rf"\n\(define {re.escape(name)}\b.*?\(cons!.*?'{re.escape(name)}\)\n", txt, flags=re.DOTALL)
+        _old = level_info_re(name).search(txt)
         if _old:
             _cont = re.compile(r":continues\n.*?\n       :tasks", re.DOTALL)
             _old_c = _cont.search(_old.group(0)).group(0)
@@ -898,8 +905,7 @@ def patch_level_info(name, spawns, scene=None):
             else:                                    # old settings, new checkpoints
                 _new_c = _cont.search(block).group(0)
                 block = _cont.sub(lambda m: _new_c, _old.group(0), count=1)
-    txt = re.sub(rf"\n\(define {re.escape(name)}\b.*?\(cons!.*?'{re.escape(name)}\)\n",
-                 "", txt, flags=re.DOTALL)
+    txt = level_info_re(name).sub("", txt)
     marker = ";;;;; CUSTOM LEVELS"
     new_txt = (txt.replace(marker, marker+block, 1) if marker in txt
                else txt + "\n;;;;; CUSTOM LEVELS\n" + block)

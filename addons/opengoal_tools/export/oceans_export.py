@@ -125,7 +125,8 @@ def ocean_gc(o):
         out[-1] += ")))"
         syms["colors"] = f"*{n}-ocean-colors*"
     else:
-        syms["colors"] = f"*ocean-colors-{o.color_from}*"
+        # (the game's sunken map uses village2's colours: there is no *ocean-colors-sunken*)
+        syms["colors"] = f"*ocean-colors-{'village2' if o.color_from == 'sunken' else o.color_from}*"
     if o.water_from == "own":
         w = water_cells(o)
         pool, mids = mask_tables(w)

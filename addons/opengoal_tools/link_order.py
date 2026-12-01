@@ -15,8 +15,9 @@ def apply_order(scene, names, source_name="", lump_key="", slot=0):
         source = scene.objects.get(source_name)
         if source is None:
             raise ValueError('Source actor no longer exists')
-        for e in list(_actor_multi_links(source, lump_key, slot)):
-            _actor_remove_link(source, lump_key, e.slot_index)
+        # (slot numbers first: each remove shifts the collection, so held items point elsewhere)
+        for si in sorted((e.slot_index for e in _actor_multi_links(source, lump_key, slot)), reverse=True):
+            _actor_remove_link(source, lump_key, si)
         for name in names:
             _actor_add_multi_link(source, lump_key, slot, name)
     else:

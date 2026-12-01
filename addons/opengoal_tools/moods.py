@@ -619,6 +619,9 @@ def problems(scene):
             out.append(("mood", i, "needs a name"))
         elif n in vanilla or n in seen:
             out.append(("mood", i, f"name '{n}' is already used (the game's or this file's)"))
+        elif _engine_clash([f"*{n}*", f"*{n}-fog-table*", f"*{n}-lights-table*", f"*{n}-sun-table*", f"*{n}-hours*"]):
+            out.append(("mood", i, f"name '{n}' makes a name the game already uses "
+                                   f"({_engine_clash([f'*{n}*', f'*{n}-fog-table*', f'*{n}-lights-table*', f'*{n}-sun-table*', f'*{n}-hours*'])})"))
         seen.add(n)
         if not any(t.enabled for t in m.times) and "timeline" in (m.fog_interp, m.palette_interp, m.sky_interp):
             out.append(("mood", i, "the timeline has no slot on"))
@@ -632,8 +635,19 @@ def problems(scene):
             out.append(("func", i, "needs a name"))
         elif n in vfuncs or n in seen:
             out.append(("func", i, f"name '{n}' is already used (the game's or this file's)"))
+        elif _engine_clash([f"update-mood-{n}"] + [f"{n}-fx{j}" for j in range(len(f.effects))]):
+            # (update-mood-fog, -lava, -lightning ... are the game's helpers: a function calling itself)
+            out.append(("func", i, f"name '{n}' makes a name the game already uses "
+                                   f"({_engine_clash([f'update-mood-{n}'] + [f'{n}-fx{j}' for j in range(len(f.effects))])})"))
         seen.add(n)
     return out
+
+
+def _engine_clash(names):
+    """The first of these names the game's code already defines ('' when none)."""
+    from .custom_actors import engine_names
+    eng = engine_names()
+    return next((x for x in names if x in eng), "")
 
 
 # ── operators ───────────────────────────────────────────────────────────────

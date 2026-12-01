@@ -604,6 +604,12 @@ def _set_level_name_live(self, value):
     if not clean:
         return  # Refuse to blank the name
     clean = clean[:10]  # Silent cap; subpanel shows a warning if over
+    import re as _re
+    from .operators.level import _vanilla_level_names
+    if (not _re.fullmatch(r"[a-z][a-z0-9-]*", clean) or clean in _vanilla_level_names()
+            or any(c is not col and level_name(c) == clean for c in _all_level_collections(bpy.context.scene))
+            or (clean in bpy.data.collections and bpy.data.collections[clean] is not col)):
+        return  # Refused: bad characters, a game level's name, or another level's / collection's name
     old = col.name
     col["og_level_name"] = clean
     col.name = clean

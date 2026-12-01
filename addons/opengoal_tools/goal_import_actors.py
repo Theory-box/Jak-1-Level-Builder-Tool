@@ -91,9 +91,13 @@ def _raw_to_typed(key, v, hint, aid_names):
     ("links", [names]) tuple for actor links)."""
     if _is_link_key(key) and isinstance(v, (int, list)):
         ids = v if isinstance(v, list) else [v]
-        return ("links", [aid_names.get(i, str(i)) for i in ids])
+        return ("links", [aid_names.get(i) for i in ids])
     if isinstance(v, str):
         return "'" + v[1:] if v.startswith("'") else ["string", v]
+    if isinstance(v, list) and v and all(isinstance(x, str) for x in v):
+        if all(x.startswith("'") for x in v):
+            return ["symbol"] + [x[1:] for x in v]
+        return ["string"] + list(v)
     if key == "eco-info" and isinstance(v, list) and len(v) == 2 and all(isinstance(x, int) for x in v):
         p = PICKUPS[v[0]] if 0 <= v[0] < len(PICKUPS) else str(v[0])
         if p == "fuel-cell":
@@ -638,6 +642,7 @@ def import_actors(ctx, entries):
             o.rotation_euler = (_R.transposed() @ g @ _R).to_euler()
         by_lump[e["name"]] = o
         LAST_ACTORS[e["name"]] = o.name
+        o["og_import_name"] = e["name"]           # (its name in the game files: links from later imports)
         if task and task != "none" and any(f.get("key") == "og_game_task" for f in db.inherited_fields(etype)):
             _task_into(o, "og_game_task", task)
         took = apply_fields(o, etype, lumps)
@@ -686,13 +691,25 @@ def import_actors(ctx, entries):
     # links, now that every imported actor exists
     from .collections import actor_lump_name
     by_export = {actor_lump_name(o.name): o for o in bpy.context.scene.objects if o.name.startswith("ACTOR_")}
+    # actors imported before (another batch): by their name in the game files
+    by_import = {o["og_import_name"]: o for o in bpy.context.scene.objects
+                 if o.name.startswith("ACTOR_") and isinstance(o.get("og_import_name"), str)}
+    unknown = 0
     for o, etype, links in pending:
         for k, names in links.items():
-            tgts = [by_lump.get(n) or by_export.get(n) for n in names]
+            if any(n is None for n in names):    # an actor id in no loaded file: left out (reported)
+                unknown += sum(1 for n in names if n is None)
+                names = [n for n in names if n is not None]
+                if not names:
+                    continue
+            tgts = [by_lump.get(n) or by_import.get(n) or by_export.get(n) for n in names]
             multi = bool(db.link_slot(etype, k, 0).get("allow-multiple"))
             if all(tgts) and all(db.link_slot(etype, k, i) or (multi and i) for i in range(len(names))):
                 for i, tgt in enumerate(tgts):
                     _actor_set_link(o, k, i, tgt.name)
             else:                                    # no link slot / target not in the scene
                 add_custom_row(o, k, ["string"] + names)
+    if unknown:
+        from .export import log
+        log(f"[import] {unknown} link(s) to actors in no loaded file left out (load that level's file to keep them)")
     return made

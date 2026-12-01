@@ -19,7 +19,8 @@
 
 (defmethod should-display? ((this __TYPE__))
   (case (-> this mode)
-    ((1) (and (task-complete? *game-info* (current-task (-> this tasks))) (not (__TYPE__-played? this))))
+    ;; (his own task: current-task is none once the task is done, so it never showed)
+    ((1) (and (task-complete? *game-info* (-> this entity extra perm task)) (not (__TYPE__-played? this))))
     ((2) (and (-> this triggered) (not (__TYPE__-played? this))))
     (else #t)))
 

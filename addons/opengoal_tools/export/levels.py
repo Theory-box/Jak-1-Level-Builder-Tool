@@ -208,9 +208,8 @@ def _strip_level_registrations(name):
     li_path = _level_info()
     if li_path.exists():
         txt = li_path.read_text(encoding="utf-8")
-        new_txt = re.sub(
-            rf"\n\(define {re.escape(name)}\b.*?\(cons!.*?'{re.escape(name)}\)\n",
-            "", txt, flags=re.DOTALL)
+        from .writers import level_info_re
+        new_txt = level_info_re(name).sub("", txt)
         if new_txt != txt:
             li_path.write_text(new_txt, encoding="utf-8")
             msgs.append(f"Cleaned level-info.gc entry for '{name}'")

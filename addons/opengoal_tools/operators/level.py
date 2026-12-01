@@ -61,6 +61,12 @@ _GOAL_BOILERPLATE = """\
 
 
 
+def _vanilla_level_names():
+    """The game's level names (a custom level with one would replace its level-info entry)."""
+    from .. import db
+    return set(db.DB.get("TextureSlots", {})) | {"title", "intro", "demo", "halfpipe", "default-level"}
+
+
 def _validate_level(op, scene, raw_name, index, nick, exclude=None):
     """Checks a new / edited level's name, index and vis nickname (exclude:
     the level being edited). Returns (name, nick) or None after reporting."""
@@ -70,6 +76,11 @@ def _validate_level(op, scene, raw_name, index, nick, exclude=None):
         err = "Level name cannot be empty"
     elif len(name) > 10:
         err = f"Level name '{name}' is {len(name)} chars — max 10"
+    elif not re.fullmatch(r"[a-z][a-z0-9-]*", name):
+        # (it goes into GOAL code and file paths as is)
+        err = f"Level name '{name}': letters, digits and dashes only, starting with a letter"
+    elif name in _vanilla_level_names():
+        err = f"'{name}' is one of the game's levels: pick another name"
     elif any(c != exclude and c.get("og_level_name", "") == name for c in _all_level_collections(scene)):
         err = f"A level named '{name}' already exists"
     elif _level_index_in_use(scene, index, exclude_col=exclude):
