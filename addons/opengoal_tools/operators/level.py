@@ -81,7 +81,8 @@ def _project_max_base():
 def _vanilla_level_names():
     """The game's level names (a custom level with one would replace its level-info entry)."""
     from .. import db
-    return set(db.DB.get("TextureSlots", {})) | {"title", "intro", "demo", "halfpipe", "default-level"}
+    # (and "lt": the add-on's shared files / types are lt-<name>, a level's types <level>-<name>)
+    return set(db.DB.get("TextureSlots", {})) | {"title", "intro", "demo", "halfpipe", "default-level", "lt"}
 
 
 def _validate_level(op, scene, raw_name, index, nick, exclude=None):

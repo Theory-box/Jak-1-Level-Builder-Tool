@@ -116,6 +116,16 @@
     (dotimes (s3-0 5)
       (set! (-> this arm s3-0) (ppointer->handle (process-spawn energyarm s5-2 (* (the float s3-0) f30-0) :to this)))
       (vector-matrix*! s5-2 s5-2 s4-1)))
+  ;; the vanilla arms give themselves a ball by the vanilla lavatube-balls task: with it done on the save
+  ;; and this hub's task not, they came without one (the hub stopped at once, closing this task): balls here
+  (when (and (not (task-closed? (__TYPE__-task this) (task-status need-resolution)))
+             (task-closed? (game-task lavatube-balls) (task-status need-resolution)))
+    (dotimes (i 5)
+      (let ((a (the-as energyarm (handle->process (-> this arm i)))))
+        (when a
+          (run-now-in-process a (lambda :behavior energyarm ()
+                                  (set! (-> self ball) (ppointer->handle (process-spawn energyball (-> self root trans) :to self)))
+                                  (go energyarm-idle)))))))
   (set! (-> this root pause-adjust-distance) 245760.0)
   (set! (-> this y-rotation) 0.0)
   (set! (-> this x-rotation) 0.0)

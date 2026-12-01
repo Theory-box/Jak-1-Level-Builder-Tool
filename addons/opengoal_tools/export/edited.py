@@ -84,6 +84,13 @@ def files():
         for s, p in paths:
             r = _read(s, p)
             out[r["id"]] = r
+        # a Custom code folder file named like an addon one: its types get "-custom" (both used in one
+        # level / shared, they defined the same type names)
+        addon_stems = {r["stem"] for r in out.values() if r["source"] == "addon"}
+        for r in out.values():
+            r.setdefault("file_stem", r["stem"])
+            if r["source"] != "addon" and r["file_stem"] in addon_stems:
+                r["stem"] = f"{r['file_stem']}-custom"
         _CACHE.update(key=key, files=out)
     return _CACHE["files"]
 
@@ -199,7 +206,7 @@ def ensure_shared(scene, objects):
             continue
         text = r["path"].read_text(encoding="utf-8").replace("__TYPE__", f"lt-{r['stem']}")
         write_if_changed(_goal_src() / SHARED_DIR / f"lt-{r['stem']}.gc", text)
-        etypes = r["edits"] or [r["stem"]]
+        etypes = r["edits"] or [r.get("file_stem", r["stem"])]
         deps = ["process-drawable"] + [Path(o).stem for e in etypes for o in ETYPE_CODE.get(e, [])]
         deps = list(dict.fromkeys(deps))
         lines.append(f'(goal-src "{SHARED_DIR}/lt-{r["stem"]}.gc" {" ".join(chr(34) + d + chr(34) for d in deps)}) {_TAG}')
