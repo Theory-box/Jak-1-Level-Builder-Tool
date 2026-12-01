@@ -112,6 +112,11 @@ def mood_value(col):
 
 def mood_func_value(s, mood_default):
     if s is None or s.mood_func == "AUTO":
+        # "Same as mood" with a custom mood: the game has no update-mood-<custom> (a crash at level load):
+        # the game's default function
+        from .data import MOOD_LEVELS
+        if mood_default not in {x[0] for x in MOOD_LEVELS} | {"village1"}:
+            return "'update-mood-default"
         return f"'update-mood-{mood_default}"
     if s.mood_func == "CUSTOM":
         v = s.mood_func_custom.strip().lstrip("'")

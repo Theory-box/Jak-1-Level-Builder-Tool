@@ -579,14 +579,17 @@ def collect_actors(scene, depsgraph=None):
         from .. import distribute as _dist
         if _dist.enabled(o, etype):   # copies spread along the path (sync phase)
             _copies = _dist.entities(o, out[-1])
-            out.extend(_copies)
+            # (after all the actors: an actor's id is its place in the list, and nav meshes / links are
+            # given by those ids)
+            _extra_actors.extend(_copies)
             if _copies:
                 log(f"  [distribute] {o.name}  +{len(_copies)} platforms")
         if _rings:   # race-ring with a path: one ring per point instead
             from .. import race_rings as _rr
             _chain = _rr.entities(o, out[-1])
             if _chain:
-                out[-1:] = _chain
+                out[-1:] = _chain[:1]                # (the first ring in its place, the others after all actors)
+                _extra_actors.extend(_chain[1:])
                 log(f"  [race-ring] {o.name}  {len(_chain)} rings")
         if _bc_campos is not None and not any(x["lump"]["name"] == _bc_campos["lump"]["name"] for x in _extra_actors):
             _extra_actors.append(_bc_campos)   # after all actors (AIDs follow the canonical order); one per name

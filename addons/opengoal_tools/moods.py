@@ -635,6 +635,14 @@ def problems(scene):
             out.append(("func", i, "needs a name"))
         elif n in vfuncs or n in seen:
             out.append(("func", i, f"name '{n}' is already used (the game's or this file's)"))
+        for e in f.effects:
+            # the mood context has 8 palette / sky slots: past them the code writes over other data
+            sky = list(range(e.sky_slot, e.sky_slot + e.count)) if e.kind == "lightning" else []
+            if e.enabled and (any(s > 7 for s in effect_slots(e)) or any(s > 7 for s in sky)):
+                out.append(("func", i, f"effect {e.kind}: its slots go past slot 7 (slot "
+                                       f"{max(effect_slots(e) + sky)}): use a lower first slot or fewer slots"))
+        if not n or n in vfuncs or n in seen:
+            pass
         elif _engine_clash([f"update-mood-{n}"] + [f"{n}-fx{j}" for j in range(len(f.effects))]):
             # (update-mood-fog, -lava, -lightning ... are the game's helpers: a function calling itself)
             out.append(("func", i, f"name '{n}' makes a name the game already uses "
