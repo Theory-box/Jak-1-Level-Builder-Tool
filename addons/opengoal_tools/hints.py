@@ -102,7 +102,7 @@ def ambient_entry(o, text_ids):
         t = task_value(c.task)
         if t:
             cmds += [_CMD_NUM[c.cmd], t]
-    l = o.location
+    l = o.matrix_world.translation   # (world: a parented one too)
     gx, gy, gz = round(l.x, 4), round(l.z, 4), round(-l.y, 4)
     lump = {
         "name": o.name[8:].lower() or "hint",
@@ -115,7 +115,8 @@ def ambient_entry(o, text_ids):
         lump["play-mode"] = "'notice"
     if cmds:
         lump["cmds"] = ["int32"] + cmds
-    return {"trans": [gx, gy, gz, h.radius], "bsphere": [gx, gy, gz, h.radius], "lump": lump}
+    r = h.radius * max(abs(v) for v in o.matrix_world.to_scale())     # (its scale too, like it is drawn)
+    return {"trans": [gx, gy, gz, r], "bsphere": [gx, gy, gz, r], "lump": lump}
 
 
 class OG_OT_SpawnHint(bpy.types.Operator):

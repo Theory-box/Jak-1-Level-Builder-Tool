@@ -111,14 +111,14 @@ def _load_group(group_id: str):
     png_paths = _png_paths_for_group(group_id)
 
     for i, path in enumerate(png_paths):
-        key = path.stem  # filename without extension
+        key = f"{path.parent.name}/{path.stem}"  # (tpage + name: same names live in several tpages)
         if key not in pcoll:
             try:
                 pcoll.load(key, str(path), "IMAGE")
             except Exception:
                 continue
         icon_id = pcoll[key].icon_id
-        _loaded_items.append((key, key, path.parent.name, icon_id, i))
+        _loaded_items.append((key, path.stem, path.parent.name, icon_id, i))
 
     _loaded_group = group_id
 
@@ -166,6 +166,9 @@ class OG_OT_TexPagePrev(Operator):
 
     def execute(self, ctx):
         props = ctx.scene.og_props
+        search = props.tex_search.lower().strip()   # (from the page the panel shows, not past the end)
+        n = sum(1 for it in _loaded_items if search in it[1].lower()) if search else len(_loaded_items)
+        props.tex_page = min(props.tex_page, max(0, (n + TEXTURES_PER_PAGE - 1) // TEXTURES_PER_PAGE - 1))
         if props.tex_page > 0:
             props.tex_page -= 1
             props.tex_selected = ""
@@ -180,7 +183,12 @@ class OG_OT_TexPageNext(Operator):
 
     def execute(self, ctx):
         props = ctx.scene.og_props
-        if props.tex_page < _total_pages() - 1:
+        search = props.tex_search.lower().strip()   # (count the pages the panel shows)
+        n = sum(1 for it in _loaded_items if search in it[1].lower()) if search else len(_loaded_items)
+        n_pages = (n + TEXTURES_PER_PAGE - 1) // TEXTURES_PER_PAGE
+        if props.tex_page > max(0, n_pages - 1):
+            props.tex_page = max(0, n_pages - 1)
+        if props.tex_page < n_pages - 1:
             props.tex_page += 1
             props.tex_selected = ""
         return {"FINISHED"}
@@ -199,6 +207,27 @@ class OG_OT_SelectTexture(Operator):
         return {"FINISHED"}
 
 
+def _norm(p):
+    import os
+    return os.path.normcase(os.path.abspath(str(p)))
+
+
+def _norm_img(img):
+    try:
+        return _norm(bpy.path.abspath(img.filepath)) if img.filepath else None
+    except Exception:
+        return None
+
+
+def _mat_png(mat):
+    """The file of the material's image node (None: no image node / can't tell)."""
+    nt = mat.node_tree if mat.use_nodes else None
+    for n in (nt.nodes if nt else ()):
+        if n.type == "TEX_IMAGE" and n.image is not None:
+            return _norm_img(n.image)
+    return None
+
+
 class OG_OT_ApplyTexture(Operator):
     """Apply the selected texture as a material.
     Object mode: replaces material on all selected mesh objects.
@@ -212,7 +241,12 @@ class OG_OT_ApplyTexture(Operator):
         mat_name = f"og_{tex_name}"
         mat = bpy.data.materials.get(mat_name)
         if mat is not None:
-            return mat
+            if _mat_png(mat) in (None, _norm(png_path)):
+                return mat
+            mat_name = f"og_{tex_name}_{png_path.parent.name}"   # (same name, another tpage's file)
+            mat = bpy.data.materials.get(mat_name)
+            if mat is not None:
+                return mat
 
         mat = bpy.data.materials.new(name=mat_name)
         mat.use_nodes = True
@@ -227,8 +261,8 @@ class OG_OT_ApplyTexture(Operator):
         bsdf.location  = (0, 0)
         tex_n.location = (-350, 0)
 
-        img = bpy.data.images.get(png_path.name)
-        if img is None:
+        img = next((i for i in bpy.data.images if _norm_img(i) == _norm(png_path)), None)
+        if img is None:                         # (by file, not name: same names in other tpages)
             img = bpy.data.images.load(str(png_path))
         img.colorspace_settings.name = "sRGB"
         tex_n.image = img
@@ -247,16 +281,19 @@ class OG_OT_ApplyTexture(Operator):
 
     def execute(self, ctx):
         props    = ctx.scene.og_props
-        tex_name = props.tex_selected
+        sel      = props.tex_selected
 
-        if not tex_name:
+        if not sel:
             self.report({"WARNING"}, "No texture selected.")
             return {"CANCELLED"}
+        tpage, _s, tex_name = sel.rpartition("/")
 
-        # Locate the PNG on disk
+        # Locate the PNG on disk (the exact tpage shown; a bare name searches every folder)
         png_path = None
         tex_root = _tex_root()
-        if tex_root.exists():
+        if tpage and (tex_root / tpage / f"{tex_name}.png").exists():
+            png_path = tex_root / tpage / f"{tex_name}.png"
+        elif not tpage and tex_root.exists():
             for folder in tex_root.iterdir():
                 if not folder.is_dir():
                     continue
@@ -355,7 +392,7 @@ class OG_PT_Texturing(Panel):
         # ── Filter by search ─────────────────────────────────────────────
         search = props.tex_search.lower().strip()
         if search:
-            filtered = [item for item in _loaded_items if search in item[0].lower()]
+            filtered = [item for item in _loaded_items if search in item[1].lower()]
         else:
             filtered = _loaded_items
 
@@ -388,10 +425,10 @@ class OG_PT_Texturing(Panel):
                 box = cell.box()
                 box.scale_y = 0.85
                 box.template_icon(icon_value=icon_id, scale=4.5)
-                op = box.operator("og.select_texture", text=key[:12], emboss=True, depress=True)
+                op = box.operator("og.select_texture", text=name[:12], emboss=True, depress=True)
             else:
                 cell.template_icon(icon_value=icon_id, scale=4.5)
-                op = cell.operator("og.select_texture", text=key[:12], emboss=False)
+                op = cell.operator("og.select_texture", text=name[:12], emboss=False)
             op.tex_name = key
 
         layout.separator(factor=0.5)
@@ -399,7 +436,7 @@ class OG_PT_Texturing(Panel):
         # ── Selected texture info + Apply button ──────────────────────────
         if props.tex_selected:
             box = layout.box()
-            box.label(text=props.tex_selected, icon="IMAGE_DATA")
+            box.label(text=props.tex_selected.rpartition("/")[2], icon="IMAGE_DATA")
 
             # Find which tpage it came from
             for (key, name, tpage, icon_id, _idx) in _loaded_items:

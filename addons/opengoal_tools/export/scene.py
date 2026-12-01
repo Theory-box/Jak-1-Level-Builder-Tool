@@ -640,7 +640,7 @@ def collect_spawns(scene):
         from ..collections import spawn_uid
         uid = spawn_uid(o)
 
-        l = o.location
+        l = o.matrix_world.translation   # (world: a parented one too)
         gx = round(l.x,  4)
         gy = round(l.z,  4)
         gz = round(-l.y, 4)
@@ -675,7 +675,7 @@ def collect_spawns(scene):
         cam_obj    = scene.objects.get(cam_name)
 
         if cam_obj and cam_obj.type == "EMPTY":
-            cl = cam_obj.location
+            cl = cam_obj.matrix_world.translation   # (world: a parented one too)
             cam_x = round(cl.x,  4)
             cam_y = round(cl.z,  4)
             cam_z = round(-cl.y, 4)
@@ -747,6 +747,11 @@ def _lb_edge_chain(me):
         chain.append(nxt); seen.add(nxt); cur = nxt
     if len(chain) != len(me.vertices):
         return list(range(len(me.vertices)))
+    # the direction (forward / backward commands) follows the vertex order, not the edges' order (which
+    # endpoint came first): extruding from either end keeps it
+    up = sum(1 for a, b in zip(chain, chain[1:]) if b > a)
+    if up * 2 < len(chain) - 1:
+        chain.reverse()
     return chain
 
 
@@ -813,7 +818,7 @@ def collect_ambients(scene):
     for o in _level_objects(scene):
         if not (o.name.startswith("AMBIENT_") and o.type == "EMPTY"):
             continue
-        l = o.location
+        l = o.matrix_world.translation   # (world: a parented one too)
         gx, gy, gz = round(l.x, 4), round(l.z, 4), round(-l.y, 4)
 
         if o.get("og_sound_name"):

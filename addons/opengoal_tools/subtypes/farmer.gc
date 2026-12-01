@@ -40,3 +40,13 @@
     (set! (-> this tasks) (get-task-control (if (= task (game-task none)) (game-task village1-yakow) task))))
   (process-taskable-method-42 this)
   (none))
+
+;; a task with no reward speech goes from the reminders straight to need-resolution once the herd is
+;; penned: the game's idle only offers to talk up to need-reward-speech (the cell only came after a
+;; reload): the cell now
+(defstate idle (__TYPE__)
+  :virtual #t
+  :trans
+    (behavior ()
+      (if (= (current-status (-> self tasks)) (task-status need-resolution)) (go-virtual give-cell))
+      ((-> (method-of-type process-taskable idle) trans))))

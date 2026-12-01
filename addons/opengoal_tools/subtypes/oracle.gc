@@ -153,7 +153,7 @@
                 0
                 (none))))
     (ja-post)
-    (when (not (task-closed? (the-as game-task (-> this first-task)) (task-status need-resolution)))
+    (when (not (__TYPE__-done? (the-as int (-> this first-task))))      ; (as its talk choices: a cell for each task not done)
       (vector<-cspace! s4-0 (-> this node-list data 5))
       (set! (-> this right-eye-cell)
             (ppointer->handle (manipy-spawn s4-0 (-> this entity) *fuel-cell-sg* (new 'static 'vector :w 4915.2) :to this)))
@@ -164,7 +164,7 @@
                       (set! (-> self part) v0-0)
                       (the-as sparticle-launch-group v0-0))))
       (send-event (handle->process (-> this right-eye-cell)) 'trans-hook s5-1))
-    (when (not (task-closed? (the-as game-task (-> this second-task)) (task-status need-resolution)))
+    (when (not (__TYPE__-done? (the-as int (-> this second-task))))
       (vector<-cspace! s4-0 (-> this node-list data 6))
       (set! (-> this left-eye-cell)
             (ppointer->handle (manipy-spawn s4-0 (-> this entity) *fuel-cell-sg* (new 'static 'vector :w 4915.2) :to this)))

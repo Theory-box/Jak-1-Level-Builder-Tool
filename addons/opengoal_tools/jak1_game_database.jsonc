@@ -15403,6 +15403,7 @@
         {
           "panel": "custom-fields",
           "fields": [
+            {"key": "og_button_id", "export": false, "note": "Its camera / order (extra-id) is the Camera / order setting: the button id would overwrite it."},
             {
               "key": "og_sq_button_cam",
               "label": "Camera / order",
@@ -21103,6 +21104,7 @@
                 "type": "uint32",
                 "bit_value": 1
               },
+              "write_if": "if_true",
               "group": "helix-speed",
               "group_label": "Speed by Jak's height (vanilla)",
               "group_note": "Jak at most Close distance above the surface: Slow speed; Far distance or more: Catch-up speed; a blend in between. Off: Rise speed there."
@@ -21117,6 +21119,7 @@
                 "type": "uint32",
                 "bit_value": 2
               },
+              "write_if": "if_true",
               "group": "helix-speed"
             },
             {

@@ -12,8 +12,11 @@
 (defstate __TYPE__-silostep-idle (__TYPE__)
   :event
     (behavior ((proc process) (argc int) (message symbol) (block event-message-block))
+      ;; (trigger-rise: a linked step raised by the first one rises quietly, like vanilla;
+      ;; through activate each step replayed the sound / camera and sent to the ones after it again)
       (case message
-        (('trigger 'trigger-rise) (go __TYPE__-activate))))
+        (('trigger) (go __TYPE__-activate))
+        (('trigger-rise) (go silostep-rise #f))))
   :code
     (behavior ()
       (ja :group! silostep-idle-ja :num! min)

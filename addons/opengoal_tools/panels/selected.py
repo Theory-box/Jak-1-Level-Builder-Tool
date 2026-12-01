@@ -27,6 +27,21 @@ from ..utils import _is_linkable, _draw_platform_settings, _prop_row
 from .. import model_preview as _mp
 
 
+_SCANS: dict = {}
+
+
+def _scan_cached(key, fn):
+    """fn() (a scan of the scene's objects) worked out again only after the
+    scene changed (custom_actors._GEN), not on every panel redraw."""
+    from ..custom_actors import _GEN
+    if _SCANS.get("__gen__") != _GEN[0]:
+        _SCANS.clear()
+        _SCANS["__gen__"] = _GEN[0]
+    if key not in _SCANS:
+        _SCANS[key] = fn()
+    return _SCANS[key]
+
+
 def _entity_passes_filter(etype, props):
     """Return True if this entity should be visible given the current tpage filter.
 
@@ -145,8 +160,7 @@ def _draw_selected_actor(layout, sel, scene):
             from ..operators.links import bin_button
             bin_button(row, [nm_obj], "og.unlink_navmesh", "nav-mesh", actor_name=sel.name)
             try:
-                nm_obj.data.calc_loop_triangles()
-                tc = len(nm_obj.data.loop_triangles)
+                tc = sum(len(p.vertices) - 2 for p in nm_obj.data.polygons)   # (no triangulating per redraw)
                 box.label(text=f"{tc} triangles", icon="MESH_DATA")
             except Exception:
                 pass
@@ -465,7 +479,7 @@ def _draw_selected_volume(layout, sel, scene):
     _draw_link_search(box, "Search target…", "og.vol_link_search", vol_name=sel.name, search_for="target")
 
     if n > 0:
-        layout.operator("og.unlink_volume", text="Clear All Links", icon="X")
+        layout.operator("og.unlink_volume", text="Clear All Links", icon="X").vol_name = sel.name
 
     from ..tasks import draw_vol_task_actions
     draw_vol_task_actions(layout, sel)
@@ -637,10 +651,8 @@ def _draw_selected_navmesh(layout, sel):
     layout.label(text=sel.name, icon="MOD_MESHDEFORM")
 
     # Find which actors reference this mesh
-    linked_actors = []
-    for o in bpy.data.objects:
-        if o.get("og_navmesh_link") == sel.name:
-            linked_actors.append(o.name)
+    linked_actors = _scan_cached(("nav_users", sel.name), lambda: [
+        o.name for o in bpy.data.objects if o.get("og_navmesh_link") == sel.name])
 
     if linked_actors:
         box = layout.box()
@@ -656,17 +668,17 @@ def _draw_selected_navmesh(layout, sel):
         layout.label(text="Not linked to any actor", icon="INFO")
 
     try:
-        sel.data.calc_loop_triangles()
-        tc = len(sel.data.loop_triangles)
+        tc = sum(len(p.vertices) - 2 for p in sel.data.polygons)          # (no triangulating per redraw)
         r = layout.row(); r.alert = tc > 255
         r.label(text=f"{tc} triangles" + (" (the game allows 255)" if tc > 255 else ""), icon="MESH_DATA")
     except Exception:
         pass
     from ..export.navmesh import nav_issues, nav_soft_issues
-    for issue in nav_issues(sel):
+    hard, soft = _scan_cached(("nav_issues", sel.name), lambda: (nav_issues(sel), nav_soft_issues(sel)))
+    for issue in hard:
         w = layout.row(); w.alert = True
         w.label(text=issue, icon="ERROR")
-    for issue in nav_soft_issues(sel):        # soft: works, enemies can't use all of it
+    for issue in soft:        # soft: works, enemies can't use all of it
         layout.label(text=issue, icon="INFO")
     from ..nav_ui import draw_nav_extras
     draw_nav_extras(layout, sel)

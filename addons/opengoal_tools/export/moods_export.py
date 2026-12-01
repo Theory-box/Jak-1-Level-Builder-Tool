@@ -134,7 +134,9 @@ def mood_gc(m, scene=None):
         out += [f"      {entry(e, got)}" for e, got in zip(getattr(m, kind), ov)]
         out[-1] += ")))"
         if kind == "lights":                     # shadows from the directions (the game's 65 degree clamp)
-            out.append(f"(dotimes (i 8) (update-mood-shadow-direction (-> *{n}-lights-table* data i)))")
+            # (lit entries only: an unused entry's zero direction gave NaN shadows)
+            on = [i for i, e in enumerate(getattr(m, kind)) if e.enabled]
+            out += [f"(update-mood-shadow-direction (-> *{n}-lights-table* data {i}))" for i in on]
     interps = {}
     for prop in ("fog_interp", "palette_interp", "sky_interp"):
         v = getattr(m, prop)
@@ -272,8 +274,10 @@ def _slot_fx_lines(e, p, state):
                "  (let ((l (-> arg0 light-group 0 dir2)))",
                "    (set-vector! (-> l direction) 0.0 -1.0 0.0 0.0)",
                f"    (set-vector! (-> l color) {_f(c[0])} {_f(c[1])} {_f(c[2])} 1.0)",
-               f"    (set! (-> l levels x) (* {_f(e.strength)} (+ 0.875 (* 0.075 (sin (* 65536.0 {_f(3.1 * e.speed)} now)))"
-               f" (* 0.05 (sin (* 65536.0 {_f(7.3 * e.speed)} now)))))))"]
+               # (waves by the fraction of their turn: 65536 x 7.3 x the seconds since boot ran out of float
+               # precision after about an hour, freezing the glow)
+               f"    (set! (-> l levels x) (* {_f(e.strength)} (+ 0.875 (* 0.075 (sin (* 65536.0 (lt-mood-frac (* {_f(3.1 * e.speed)} now)))))"
+               f" (* 0.05 (sin (* 65536.0 (lt-mood-frac (* {_f(7.3 * e.speed)} now)))))))))"]
         if e.drive_slots:
             out += [f"  (let* ((u (* now {_f(3.75 * e.speed)})) (k (logand (the int u) 3)) (p (logand (+ k 3) 3))",
                     "         (fr (- u (the float (the int u)))))",
@@ -302,12 +306,13 @@ CLOCK_LIB = [
     "(define *lt-mood-clock-owner* (the-as symbol #f))",
     "(define *lt-mood-clock-ratio* 0.0)",
     "(define *lt-mood-clock-stamp* (the-as time-frame 0))",
+    "(define *lt-mood-clock-level* -1)        ; (the level slot of the owner: one function on two levels)",
     "(defun lt-mood-clock-release ()",
     "  (when *lt-mood-clock-owner*",
     "    (set! (-> *time-of-day-proc* 0 time-ratio) *lt-mood-clock-ratio*)",
     "    (set! *lt-mood-clock-owner* #f))",
     "  (none))",
-    "(defun lt-mood-clock-take ((who symbol) (speed float))",
+    "(defun lt-mood-clock-take ((who symbol) (speed float) (lvl-idx int))",
     "  (when (not *lt-mood-clock-owner*)",
     "    (set! *lt-mood-clock-ratio* (-> *time-of-day-proc* 0 time-ratio))",
     "    (process-spawn-function process",
@@ -316,6 +321,7 @@ CLOCK_LIB = [
     "          (suspend))",
     "        (lt-mood-clock-release))))",
     "  (set! *lt-mood-clock-owner* who)",
+    "  (set! *lt-mood-clock-level* lvl-idx)",
     "  (set! *lt-mood-clock-stamp* (current-time))",
     "  (set! (-> *time-of-day-proc* 0 time-ratio) (* speed *lt-mood-clock-ratio*))",
     "  (none))",
@@ -330,15 +336,17 @@ def _time_fx(f, n):
     me = f"'update-mood-{n}"
     if f.time_mode == "lock":
         h = _f(f.lock_hour)
-        take = [f"     (lt-mood-clock-take {me} 0.0)", f"     (set-time-of-day {h})", f"     (set! arg1 {h}))"]
+        take = [f"     (lt-mood-clock-take {me} 0.0 arg2)", f"     (set-time-of-day {h})", f"     (set! arg1 {h}))"]
         what = "lock time"
     else:
-        take = [f"     (lt-mood-clock-take {me} {_f(f.time_speed)}))"]
+        take = [f"     (lt-mood-clock-take {me} {_f(f.time_speed)} arg2))"]
         what = "time speed"
     return [f"  ;; {what}: the game's clock, while Jak is in this level",
             "  (cond",
             "    ((lt-mood-clock-here? arg2)"] + take + [
-            f"    ((= *lt-mood-clock-owner* {me}) (lt-mood-clock-release)))"]
+            # (only the level that took it gives it back: the same function on a second loaded level
+            # gave it back every frame, and the first took it again, spawning a watchdog each time)
+            f"    ((and (= *lt-mood-clock-owner* {me}) (= *lt-mood-clock-level* arg2)) (lt-mood-clock-release)))"]
 
 
 def func_gc(f):
@@ -402,6 +410,26 @@ def _unregister(name):
             log(f"Patched {p.name}: removed {name}")
 
 
+def _table_order(moods):
+    """Moods whose tables others borrow first (a table is defined before a mood uses it)."""
+    from ..moods import table_source
+    names = {m.name for m in moods}
+    out, done = [], set()
+
+    def add(m, path=()):
+        if m.name in done or m.name in path:
+            return
+        for kind in ("fog", "lights", "sun"):
+            src = table_source(m, kind)
+            if src.startswith("mood:") and src[5:] in names:
+                add(next(x for x in moods if x.name == src[5:]), path + (m.name,))
+        done.add(m.name)
+        out.append(m)
+    for m in moods:
+        add(m)
+    return out
+
+
 def export_moods(scene):
     """Write this .blend's mood files (only what changed). Returns problems (nothing
     written when there are any) or []."""
@@ -412,7 +440,7 @@ def export_moods(scene):
             log(f"[moods] {e}")
         return errs
     g = M.group_name(scene)
-    moods = [m for m in scene.og_moods if m.export]
+    moods = _table_order([m for m in scene.og_moods if m.export])
     funcs = [f for f in scene.og_mood_funcs if f.export]
     for name, items, gen, what in ((f"lt-moods-{g}", moods, mood_gc, "moods"),
                                    (f"lt-mood-funcs-{g}", funcs, func_gc, "mood functions")):
@@ -425,6 +453,9 @@ def export_moods(scene):
             lines += CLOCK_LIB
         if gen is func_gc and any(e.enabled and e.active_hours for x in items for e in x.effects):
             lines += GATE_LIB
+        if gen is func_gc and any(e.enabled and e.kind == "lava" for x in items for e in x.effects):
+            lines += ["", "(defun lt-mood-frac ((x float))", "  \"x's fraction (a wave's place in its turn).\"",
+                      "  (- x (the float (the int x))))"]
         for x in items:
             lines += gen(x, scene) if gen is mood_gc else gen(x)
         write_if_changed(_goal_src() / LT_DIR / f"{name}.gc", "\n".join(lines) + "\n")

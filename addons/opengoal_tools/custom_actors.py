@@ -153,7 +153,9 @@ def _on_depsgraph(scene, depsgraph):
     ids = set()
     for u in depsgraph.updates:
         idd = u.id.original if u.id is not None else None
-        if isinstance(idd, (bpy.types.Object, bpy.types.Action)):
+        # (mesh / armature / curve data too: an edit-mode vertex or bone edit can update only the data)
+        if isinstance(idd, (bpy.types.Object, bpy.types.Action, bpy.types.Mesh, bpy.types.Armature,
+                            bpy.types.Curve)):
             ids.add(idd)
     if not ids:
         return
@@ -162,10 +164,12 @@ def _on_depsgraph(scene, depsgraph):
         if key in _DIRTY or a.needs_export or a.collection is None:
             continue
         objs = set(a.collection.all_objects)
+        datas = {o.data for o in objs if o.data is not None}
         acts = set()
         if a.armature is not None and a.armature.animation_data:
             acts = {s.action for t in a.armature.animation_data.nla_tracks for s in t.strips if s.action}
-        if any((i in objs) if isinstance(i, bpy.types.Object) else (i in acts) for i in ids):
+        if any((i in objs) if isinstance(i, bpy.types.Object) else
+               (i in acts) if isinstance(i, bpy.types.Action) else (i in datas) for i in ids):
             # (only noted here: writing a property inside this handler can recurse and overflow
             # Blender's stack; saved into needs_export on save, cleared by an export)
             _DIRTY.add(key)
@@ -809,13 +813,25 @@ def _set_bone(self, value):
         self.matrix_basis = mw
 
 
-def fcurves(act):
-    """An action's F-curves (Blender 4.4+ layered actions too: Blender 5 has no Action.fcurves)."""
-    out = list(getattr(act, "fcurves", None) or ())
+def fcurves(act, slot=None):
+    """An action's F-curves (Blender 4.4+ layered actions too: Blender 5 has no Action.fcurves). slot: only
+    that slot's (the one an object uses; a layered action can hold other IDs' slots)."""
+    # (Blender 4.4's legacy Action.fcurves is the first slot's: left out when a slot is asked for)
+    layered = bool(getattr(act, "layers", None))
+    out = [] if slot is not None and layered else list(getattr(act, "fcurves", None) or ())
+    seen = {fc.as_pointer() for fc in out}          # (a set: the list test was quadratic)
     for layer in getattr(act, "layers", ()):
         for strip in layer.strips:
-            for cb in getattr(strip, "channelbags", ()):
-                out += [fc for fc in cb.fcurves if fc not in out]
+            if slot is not None and hasattr(strip, "channelbag"):
+                cbs = [cb for cb in [strip.channelbag(slot)] if cb is not None]
+            else:
+                cbs = getattr(strip, "channelbags", ())
+            for cb in cbs:
+                for fc in cb.fcurves:
+                    k = fc.as_pointer()
+                    if k not in seen:
+                        seen.add(k)
+                        out.append(fc)
     return out
 
 
@@ -939,7 +955,14 @@ def measure_anim_reach(scene, a, step=3):
     solo = {t.name: t.is_solo for t in ad.nla_tracks}
     frame = scene.frame_current
     reach = 0.0
+    # (the active action / a tweaked strip would mix into the soloed track: off while measuring)
+    tweak = ad.use_tweak_mode
+    act, slot = ad.action, getattr(ad, "action_slot", None)
     try:
+        if tweak:
+            ad.use_tweak_mode = False
+        if ad.action is not None:
+            ad.action = None
         for t in tr:
             t.is_solo = True
             f0, f1 = track_range(t)
@@ -952,6 +975,16 @@ def measure_anim_reach(scene, a, step=3):
     finally:
         for t in ad.nla_tracks:
             t.is_solo = solo.get(t.name, False)
+        try:
+            if tweak:
+                ad.use_tweak_mode = True            # (sets the tweaked strip's action back itself)
+            elif act is not None and ad.action is None:
+                ad.action = act
+                if slot is not None and getattr(ad, "action_slot", slot) != slot:
+                    ad.action_slot = slot
+        except Exception as e:                      # (keep the frame restore below)
+            from .export.paths import log
+            log(f"[custom actor] couldn't restore the active action: {e}")
         scene.frame_set(frame)
     return round(reach, 3)
 
@@ -1028,6 +1061,15 @@ def engine_clash(n):
     return next((x for x in mine if x in eng), "")
 
 
+def _project_actors():
+    """{name: owner} of the other .blends' custom actors (og-project.jsonc)."""
+    try:
+        from .project_file import _others_safe
+        return _others_safe(None)["custom_actors"]
+    except Exception:
+        return {}
+
+
 def checks(scene, a):
     """[(text, red)] for the actor."""
     return _checks(scene, a)
@@ -1061,6 +1103,9 @@ def _checks(scene, a):
         out.append((f"another custom actor is also named '{n}' once cleaned (they'd overwrite each other)", True))
     elif engine_clash(n):
         out.append((f"'{n}' makes names the game already uses ({engine_clash(n)}): pick another name", True))
+    elif n in _project_actors():
+        out.append((f"another .blend of the project ('{_project_actors()[n]}') has a custom actor '{n}': their "
+                    "files would overwrite each other (rename one)", True))
     meshes = [o for o in model_objects(a) if o.type == "MESH"]
     arm = a.armature
     if a.template == "camera":
@@ -1099,9 +1144,11 @@ def _checks(scene, a):
             out.append((f"{many} vertex(es) with more than 3 bone weights (the game keeps 3)", False))
         for o in [arm] + meshes:
             ad = o.animation_data
-            acts = ([ad.action] if ad and ad.action else []) + [s.action for t in (ad.nla_tracks if ad else ())
-                                                               for s in t.strips if s.action]
-            if any(not fc.data_path.startswith("pose.") for act in acts for fc in fcurves(act)):
+            # (with the slot each uses: a slotted action's other slots animate other IDs)
+            acts = ([(ad.action, getattr(ad, "action_slot", None))] if ad and ad.action else []) + [
+                (s.action, getattr(s, "action_slot", None)) for t in (ad.nla_tracks if ad else ())
+                for s in t.strips if s.action]
+            if any(not fc.data_path.startswith("pose.") for act, slot in acts for fc in fcurves(act, slot)):
                 out.append((f"'{o.name}' itself is animated: only bones may be (the build crashes)", True))
                 break
         if not [x for x in a.anims if x.include] and a.template != "camera":
@@ -1147,6 +1194,9 @@ def _checks(scene, a):
             out.append(("a crate needs collision (Collision panel): what Jak hits and stands on", True))
         if any(o.og_ca_touch != "NONE" or o.og_ca_attack != "NONE" for o in used_meshes(a) + used_spheres(a)):
             out.append(("touch / attack reactions only work on a Basic actor (a crate breaks by its type)", False))
+        if a.crate_pickup in ("fuel-cell", "buzzer"):
+            out.append(("power cell / fly crates: the game's crate-buzzer setup isn't copied (use a vanilla crate "
+                        "for those)", False))
     if a.template == "bridge":
         bones = set(arm.data.bones.keys()) if arm is not None else set()
         missing = [b for b in bridge_bones(a) if b not in bones]
@@ -1200,6 +1250,15 @@ def _checks(scene, a):
                 out.append(("Exploder joints: export it again (its _explode bones aren't in the last export)", False))
             if len(eb) > 40:
                 out.append((f"Exploder joints: {len(eb)} bones fly apart (the game's use about 10-20)", False))
+    if a.template in CODED and a.code_place != "ALWAYS" and clean(a.name):
+        try:
+            from .project_file import levels_placing
+            lv = levels_placing(scene, clean(a.name)) if scene is not None else []
+        except Exception:
+            lv = []
+        if len(lv) > 1:
+            out.append((f"placed in {len(lv)} levels ({', '.join(lv[:3])}): each defines it, and when one unloads "
+                        "next to the other its actors can crash: Code: Own file, always loaded", False))
     if a.template == "crate" and a.crate_custom:
         c = actor_by_name(scene, clean(a.crate_custom)) if scene is not None else None
         if c is None or c.template != "collectable":
@@ -1225,7 +1284,11 @@ def _checks(scene, a):
         prims = used_meshes(a) + used_spheres(a)
         if any("TRIGGER" in (o.og_ca_touch, o.og_ca_attack) for o in prims) and a.trigger_anim in ("", "NONE"):
             out.append(("a collision plays the 'trigger animation, but none is picked (Basic Actor)", False))
-        if prims and _stored_sig(a) != collision_signature(a):
+        stored = _stored_sig(a)
+        if prims and stored is None:
+            # (no coll_data: the code gets an empty prim group, its sphere the bounds)
+            out.append(("export it first: its collision isn't exported yet", False))
+        elif prims and stored != collision_signature(a):
             out.append(("collision changed since the last export: Export it again", False))
     for o in used_meshes(a):
         if _inward(o):
@@ -1245,14 +1308,22 @@ def _stored_sig(a):
 
 
 def _inward(o):
-    """Most faces point toward the mesh's centre (collision is one-sided)."""
+    """The faces point inward (collision is one-sided): the closed mesh's signed volume is negative (the
+    old test against the centre was wrong for L-shapes and rings). Open meshes (no volume) aren't judged."""
     me = o.data
     if not me.polygons:
         return False
-    from mathutils import Vector
-    c = sum((v.co for v in me.vertices), Vector()) / len(me.vertices)
-    inward = sum(1 for f in me.polygons if f.normal.dot(f.center - c) < 0)
-    return inward > len(me.polygons) / 2
+    vol = 0.0
+    co = [v.co for v in me.vertices]
+    for f in me.polygons:
+        vs = f.vertices
+        a = co[vs[0]]
+        for i in range(1, len(vs) - 1):
+            vol += a.dot(co[vs[i]].cross(co[vs[i + 1]]))
+    from collections import Counter
+    use = Counter(k for f in me.polygons for k in f.edge_keys)
+    closed = use and all(n == 2 for n in use.values())
+    return bool(closed) and vol < -1e-9
 
 
 def _has_textures(meshes):
@@ -1470,13 +1541,18 @@ class OG_OT_CaTrackRemove(bpy.types.Operator):
     bl_label = "Delete Animation"
     bl_options = {"REGISTER", "UNDO"}
 
+    @classmethod
+    def poll(cls, ctx):
+        a = active(ctx.scene)                   # (F3: no actor / armature)
+        return a is not None and a.armature is not None and 0 <= a.anim_index < len(a.anims)
+
     def execute(self, ctx):
         a = active(ctx.scene)
-        if a is None or not (0 <= a.anim_index < len(a.anims)):
+        if a is None or a.armature is None or not (0 <= a.anim_index < len(a.anims)):
             return {"CANCELLED"}
         t = track_of(a, a.anims[a.anim_index])
         ad = a.armature.animation_data
-        if t is not None:
+        if t is not None and ad is not None:
             if ad.use_tweak_mode:
                 ad.use_tweak_mode = False
             ad.nla_tracks.remove(t)
@@ -1916,6 +1992,11 @@ class OG_OT_CaExport(bpy.types.Operator):
                 if not self.glb_only:
                     a.code_sig = code_signature(sc, a)
                 done += 1
+        if done:
+            from .project_file import record_blend
+            from .export.actors_export import unregister_missing
+            unregister_missing(sc)            # (its former actors' build lines; before the section changes)
+            record_blend(sc)                  # (its custom actors in the project file)
         if errs:
             self.report({"ERROR"}, "; ".join(errs[:3]))
             return {"CANCELLED"} if not done else {"FINISHED"}
@@ -1954,9 +2035,17 @@ class OG_OT_CaCameraRig(bpy.types.Operator):
     bl_label = "Make Camera Rig"
     bl_options = {"REGISTER", "UNDO"}
 
+    @classmethod
+    def poll(cls, ctx):
+        a = active(ctx.scene)                   # (F3: no actor)
+        return a is not None and a.collection is not None
+
     def execute(self, ctx):
         a = active(ctx.scene)
         if a is None or a.collection is None:
+            return {"CANCELLED"}
+        if a.armature is not None and a.armature.type != "ARMATURE":
+            self.report({"ERROR"}, f"'{a.armature.name}' isn't an armature")
             return {"CANCELLED"}
         n = clean(a.name) or "camera"
         model = sub(a, "Model", create=True)
@@ -1969,25 +2058,47 @@ class OG_OT_CaCameraRig(bpy.types.Operator):
         cb = arm.data.bones.get(CAM_BONE)
         if cb is None or cb.parent is None:
             vl = ctx.view_layer
+            vl.update()                          # (a rig just made isn't in vl.objects until then)
+            if vl.objects.get(arm.name) is None:
+                # (Edit Mode needs it in the view layer: an excluded collection can't be entered)
+                self.report({"ERROR"}, f"'{arm.name}' isn't in this view layer (its collection is excluded): "
+                                       "include it, then Make Camera Rig again")
+                return {"CANCELLED"}
             prev = vl.objects.active
             if prev is not None and prev.mode != "OBJECT":
                 bpy.ops.object.mode_set(mode="OBJECT")
+            # (a hidden armature can't enter Edit Mode: shown for it, hidden again after)
+            hid = (arm.hide_get(view_layer=vl), arm.hide_viewport)
+            arm.hide_set(False, view_layer=vl)
+            arm.hide_viewport = False
             vl.objects.active = arm
-            bpy.ops.object.mode_set(mode="EDIT")
-            eb = arm.data.edit_bones
-            b = eb.get(CAM_BONE)
-            if b is None:
-                b = eb.new(CAM_BONE)
-                b.head = (0, 0, 0)
-                b.tail = (0, 0, 0.5)     # pointing up: the view (the bone's -Z) looks along +Y, up +Z
-            if b.parent is None:
-                # the game's first bone is a matrix joint, whose scale (the FOV) it never reads:
-                # the camera goes under a still root bone (rest = no turn, so the shots don't move)
-                r = eb.get("root") or eb.new("root")
-                r.head, r.tail, r.roll = (0, 0, 0), (0, 0.25, 0), 0.0
-                b.parent = r
-            bpy.ops.object.mode_set(mode="OBJECT")
-            vl.objects.active = prev if prev is not None else arm
+            try:
+                bpy.ops.object.mode_set(mode="EDIT")
+                eb = arm.data.edit_bones
+                b = eb.get(CAM_BONE)
+                if b is None:
+                    b = eb.new(CAM_BONE)
+                    b.head = (0, 0, 0)
+                    b.tail = (0, 0, 0.5)     # pointing up: the view (the bone's -Z) looks along +Y, up +Z
+                if b.parent is None:
+                    # the game's first bone is a matrix joint, whose scale (the FOV) it never reads:
+                    # the camera goes under a still root bone (rest = no turn, so the shots don't move)
+                    r = eb.get("root") or eb.new("root")
+                    r.head, r.tail, r.roll = (0, 0, 0), (0, 0.25, 0), 0.0
+                    b.parent = r
+                bpy.ops.object.mode_set(mode="OBJECT")
+            except RuntimeError as e:
+                self.report({"ERROR"}, f"couldn't edit '{arm.name}'s bones: {e}")
+                return {"CANCELLED"}
+            finally:
+                if arm.mode != "OBJECT":
+                    try:
+                        bpy.ops.object.mode_set(mode="OBJECT")
+                    except RuntimeError:
+                        pass
+                arm.hide_viewport = hid[1]
+                arm.hide_set(hid[0], view_layer=vl)
+                vl.objects.active = prev if prev is not None else arm
         cam = view_camera(a)
         if cam is None:
             cc = sub(a, "Camera", create=True)
@@ -2986,6 +3097,8 @@ def _on_load_or_undo(*_args):
     """Template-dependent database lookups and the spawn list follow the file / undo state."""
     from . import db
     db.invalidate()
+    from . import pov
+    pov._POV_ETYPES.clear()               # (camera choices per etype: a custom type's template may differ)
     _GEN[0] += 1
 
 

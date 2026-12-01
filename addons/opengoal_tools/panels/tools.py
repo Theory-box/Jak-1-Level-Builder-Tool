@@ -23,6 +23,8 @@ from ..build import _EXE, _data, _goalc, _gk, _user_dir
 from .. import model_preview as _mp
 
 
+_VCOUNT: dict = {}
+
 class OG_PT_VertexExport(Panel):
     bl_label       = "Export As"
     bl_idname      = "OG_PT_vertex_export"
@@ -56,14 +58,21 @@ class OG_PT_VertexExport(Panel):
             row  = box.row(align=True)
             row.label(text=f"{info['label']}  [{info.get('cat','')}]", icon="CHECKMARK")
             row.operator("og.clear_vertex_export", text="", icon="X")
-            # Use evaluated mesh so the preview count reflects modifiers
-            try:
-                depsgraph = ctx.evaluated_depsgraph_get()
-                o_eval    = o.evaluated_get(depsgraph)
-                vcount    = len(o_eval.to_mesh().vertices)
-                o_eval.to_mesh_clear()
-            except Exception:
-                vcount = len(o.data.vertices)
+            # Use evaluated mesh so the preview count reflects modifiers (counted again only after the scene
+            # changed: copying the evaluated mesh on every redraw was slow on big meshes)
+            from ..custom_actors import _GEN
+            key = (o.name, _GEN[0])
+            vcount = _VCOUNT.get(key)
+            if vcount is None:
+                try:
+                    depsgraph = ctx.evaluated_depsgraph_get()
+                    o_eval    = o.evaluated_get(depsgraph)
+                    vcount    = len(o_eval.to_mesh().vertices)
+                    o_eval.to_mesh_clear()
+                except Exception:
+                    vcount = len(o.data.vertices)
+                _VCOUNT.clear()
+                _VCOUNT[key] = vcount
             box.label(text=f"{vcount} vert{'ex' if vcount == 1 else 'ices'} → {vcount} actor{'s' if vcount != 1 else ''} (post-modifiers)", icon="INFO")
         else:
             layout.label(text="No entity assigned", icon="INFO")
@@ -110,6 +119,18 @@ class OG_PT_VertexExport(Panel):
 
 
 
+_STRAY: dict = {}
+_PATHS: dict = {}
+
+
+def _paths_ok():
+    """(gk, goalc, game.gp) exist: looked at once every 2 s, not on every redraw (the panel is always open)."""
+    import time
+    if time.monotonic() - _PATHS.get("t", -10) > 2.0:
+        _PATHS.update(t=time.monotonic(), v=(_gk().exists(), _goalc().exists(), _game_gp().exists()))
+    return _PATHS["v"]
+
+
 class OG_PT_BuildPlay(Panel):
     bl_label       = "▶  Build & Play"
     bl_idname      = "OG_PT_build_play"
@@ -120,9 +141,7 @@ class OG_PT_BuildPlay(Panel):
 
     def draw(self, ctx):
         layout = self.layout
-        gk_ok  = _gk().exists()
-        gc_ok  = _goalc().exists()
-        gp_ok  = _game_gp().exists()
+        gk_ok, gc_ok, gp_ok = _paths_ok()
 
         if not (gk_ok and gc_ok and gp_ok):
             box = layout.box()
@@ -171,7 +190,11 @@ class OG_PT_BuildPlay(Panel):
             from ..export.glb import stray_meshes
             layout.separator(factor=0.3)
             layout.operator("og.glb_export_settings", text="GLB Export Settings", icon="SETTINGS")
-            stray = stray_meshes(level_col)
+            from ..custom_actors import _GEN
+            key = (level_col.name, _GEN[0])          # (walked again only after the scene changed)
+            if _STRAY.get("key") != key:
+                _STRAY.update(key=key, v=stray_meshes(level_col))
+            stray = _STRAY["v"]
             if stray:
                 box = layout.box()
                 box.alert = True
@@ -244,36 +267,60 @@ class OG_OT_ReloadAddon(Operator):
     bl_description = "Reload the OpenGOAL addon from disk without restarting Blender"
 
     def execute(self, ctx):
-        import importlib, sys
-        # Find our module name in sys.modules
-        mod_name = None
-        for name, mod in list(sys.modules.items()):
-            if hasattr(mod, "__file__") and mod.__file__ and "opengoal_tools" in mod.__file__:
-                mod_name = name
-                break
-        if mod_name is None:
-            self.report({"ERROR"}, "Could not find opengoal_tools in sys.modules")
-            return {"CANCELLED"}
-        try:
-            # Unregister current version
-            mod.unregister()
-            # Force reload from disk — bypasses all caches
-            mod = sys.modules[mod_name]
-            importlib.reload(mod)
-            # Re-register the freshly loaded version
-            mod.register()
-            self.report({"INFO"}, f"Reloaded {mod_name} from disk ✓")
-        except Exception as e:
-            self.report({"ERROR"}, f"Reload failed: {e}")
-            return {"CANCELLED"}
+        mod = _addon_module()
+        # (after this operator returns: every opengoal_tools.* module is dropped and imported again,
+        # not only the package; a failing new version is reported and the previous one put back)
+        bpy.app.timers.register(lambda: (_reload_addon_checked(mod), None)[1], first_interval=0.05)
+        self.report({"INFO"}, f"Reloading {mod} from disk…")
         return {"FINISHED"}
 
 
+def _reload_addon_checked(mod: str) -> None:
+    """reload_addon_full; if the new version fails to enable, the error is shown
+    and the modules that were loaded before are enabled again."""
+    import os, sys, traceback, addon_utils
+    old = {n: m for n, m in sys.modules.items() if n == mod or n.startswith(mod + ".")}
+    errors = []
+    ok = reload_addon_full(mod, handle_error=lambda ex: errors.append(
+        "".join(traceback.format_exception(type(ex), ex, ex.__traceback__))))
+    if ok is not None:
+        print(f"[OpenGOAL] Reloaded {mod} from disk")
+        return
+    msg = (errors[-1].strip().splitlines() or ["unknown error"])[-1] if errors else "unknown error"
+    for e in errors:
+        print(f"[OpenGOAL] Reload failed:\n{e}")
+    restored = False
+    try:
+        for n in [n for n in sys.modules if n == mod or n.startswith(mod + ".")]:
+            del sys.modules[n]
+        sys.modules.update(old)
+        pkg = old.get(mod)
+        if pkg is not None and getattr(pkg, "__file__", None):
+            pkg.__time__ = os.path.getmtime(pkg.__file__)    # (else enable() reloads the failing file again)
+        restored = addon_utils.enable(mod, default_set=False) is not None
+    except Exception as ex:
+        print(f"[OpenGOAL] Putting the previous version back failed: {ex}")
+    state = "the previous version is enabled again" if restored else \
+        "the add-on is off: fix the error, then enable it in Preferences > Add-ons"
+    print(f"[OpenGOAL] Reload failed ({msg}); {state}")
 
-def reload_addon_full(mod: str) -> None:
+    def _popup(menu, _ctx):
+        menu.layout.label(text=msg[:200], icon="ERROR")
+        menu.layout.label(text=state)
+        menu.layout.label(text="Full error: Window > Toggle System Console")
+    try:
+        wm = bpy.context.window_manager
+        with bpy.context.temp_override(window=wm.windows[0]):     # (a timer has no window)
+            wm.popup_menu(_popup, title="Reload Addon failed", icon="ERROR")
+    except Exception:
+        pass
+
+
+def reload_addon_full(mod: str, handle_error=None):
     """Disable the addon, drop every one of its modules, enable it again — so
     db.py re-reads the database and every table built from it is rebuilt.
-    Preference values are carried over."""
+    Preference values are carried over. Returns the enabled module (None if
+    enabling failed; handle_error(exception) gets the error)."""
     import sys, addon_utils
     a = bpy.context.preferences.addons.get(mod)
     keep = {}
@@ -287,15 +334,16 @@ def reload_addon_full(mod: str) -> None:
     addon_utils.disable(mod, default_set=False)
     for name in [n for n in sys.modules if n == mod or n.startswith(mod + ".")]:
         del sys.modules[name]
-    addon_utils.enable(mod, default_set=False)
+    new = addon_utils.enable(mod, default_set=False, handle_error=handle_error)
     a2 = bpy.context.preferences.addons.get(mod)
-    if a2:
+    if a2 and new is not None:
         for k, v in keep.items():
             try:
                 if getattr(a2.preferences, k) != v:
                     setattr(a2.preferences, k, v)
             except Exception:
                 pass
+    return new
 
 
 def _addon_module() -> str:

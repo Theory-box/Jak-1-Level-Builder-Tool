@@ -74,8 +74,9 @@ class OG_OT_ConnectNeighbours(bpy.types.Operator):
         objs = selected_of(ctx, self.etype)
         links, lonely = plan(objs, props.og_connect_max_dist, min(props.og_connect_max, cap))
         for o in objs:
-            for e in list(_actor_multi_links(o, self.lump_key, self.slot_index)):
-                _actor_remove_link(o, self.lump_key, e.slot_index)
+            # (slot numbers first: each remove shifts the collection, so held items point elsewhere)
+            for si in sorted((e.slot_index for e in _actor_multi_links(o, self.lump_key, self.slot_index)), reverse=True):
+                _actor_remove_link(o, self.lump_key, si)
             for n in links[o.name]:
                 _actor_add_multi_link(o, self.lump_key, self.slot_index, n)
         # the active actor's game task goes to all of them

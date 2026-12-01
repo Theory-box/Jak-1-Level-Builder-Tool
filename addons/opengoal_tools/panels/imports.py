@@ -21,7 +21,7 @@
 # filter is essentially free.
 #
 # GLB list caching lives in operators/imports.py — module-level dict
-# populated on first access and on explicit Rescan.
+# populated by Scan / Rescan / Find Models (never by draw()).
 # ───────────────────────────────────────────────────────────────────────
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ import bpy
 from bpy.types import Panel
 from pathlib import PurePosixPath
 
-from ..operators.imports import get_glb_cache, is_find_attempted
+from ..operators.imports import get_glb_cache, is_find_attempted, is_scan_done
 
 # How many matching rows to draw at most. The panel is in the sidebar,
 # anything bigger than this makes the UI unusable.
@@ -98,6 +98,13 @@ class OG_PT_ImportSearch(Panel):
     def draw(self, ctx):
         layout = self.layout
         props  = ctx.scene.og_props
+        if not is_scan_done():          # (no scan in draw: walking the decompiler output froze the panel)
+            box = layout.box()
+            box.label(text="Press Scan to list the game's models", icon="INFO")
+            row = box.row(align=True)
+            row.operator("og.rescan_glbs", text="Scan", icon="FILE_REFRESH")
+            row.operator("og.find_models", text="Find Models", icon="FILEBROWSER")
+            return
         if not get_glb_cache():
             _draw_setup(layout, ctx)
             return

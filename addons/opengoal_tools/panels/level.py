@@ -29,6 +29,8 @@ from ..audit import run_audit
 
 
 # ─── Module constants (rescued from the original panels.py) ────────────────
+_INC_PARSED = {}                         # the include text's last parse (key: name + text hash)
+
 _AUDIT_ICONS = {
     "ERROR":   "ERROR",
     "WARNING": "ERROR",
@@ -230,6 +232,8 @@ class OG_PT_LevelSettings(Panel):
             body.prop(ps, "discord_status")
             hint = body.column(); hint.enabled = False; hint.scale_y = 0.7
             hint.label(text="For every level of this .blend. Blank: the game's own", icon="INFO")
+            from ..project_file import draw as _draw_project
+            _draw_project(body.box(), scene)
 
         # ── Others ─────────────────────────────────────────────────────
         head, body = layout.panel("og_lvl_others", default_closed=True)
@@ -237,6 +241,8 @@ class OG_PT_LevelSettings(Panel):
         if body is not None:
             others = body
             body.prop(s, "bsphere")
+            r = body.row(align=True)
+            r.prop(s, "part_start"); r.prop(s, "group_start")
             if s.bsphere is None:
                 hint = body.row(); hint.enabled = False; hint.scale_y = 0.7
                 hint.label(text="No sphere: computed from the checkpoints", icon="INFO")
@@ -266,7 +272,11 @@ class OG_PT_LevelSettings(Panel):
                     box.operator("og.include_template", text="Insert Template", icon="FILE_TEXT")
                     box.label(text="Empty — Insert Template shows every key", icon="INFO")
                 else:
-                    data, errs = _inc.parse(txt.as_string())
+                    s = txt.as_string()             # (parsed again only when the text changed)
+                    key = (txt.name, hash(s))
+                    if _INC_PARSED.get("key") != key:
+                        _INC_PARSED.update(key=key, val=_inc.parse(s))
+                    data, errs = _INC_PARSED["val"]
                     st = box.column(); st.scale_y = 0.8
                     st.label(text=_inc.summary(data), icon="CHECKMARK" if not errs else "INFO")
                     for e in errs[:4]:
@@ -390,6 +400,7 @@ class OG_OT_SortLevelObjects(Operator):
 
         moved   = []
         skipped = []
+        level_tree = [level_col] + list(level_col.children_recursive)
 
         for obj in all_objs:
             target_path = _classify_object(obj)
@@ -412,12 +423,15 @@ class OG_OT_SortLevelObjects(Operator):
             if obj.name in scene.collection.objects:
                 scene.collection.objects.unlink(obj)
 
-            # Unlink from every other collection except the target
-            for col in bpy.data.collections:
-                if col == target_col:
+            # Unlink from the level's other collections (other levels', scenes' and the user's own
+            # collections keep it; a linked library one can't be changed: skipped, the rest go on)
+            for col in level_tree:
+                if col == target_col or col.library is not None or obj.name not in col.objects:
                     continue
-                if obj.name in col.objects:
+                try:
                     col.objects.unlink(obj)
+                except RuntimeError as e:
+                    log(f"[sort] {obj.name}: not unlinked from {col.name} ({e})")
 
             moved.append(f"{obj.name} → {'/'.join(target_path)}")
             log(f"[sort] {obj.name} → {target_path}")
@@ -537,7 +551,7 @@ class OG_OT_RunAudit(Operator):
     """Scan the active level for configuration errors, warnings, and info"""
     bl_idname  = "og.run_audit"
     bl_label   = "Run Audit"
-    bl_options = {"REGISTER"}
+    bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, ctx):
         scene   = ctx.scene
@@ -695,12 +709,18 @@ class OG_OT_CleanLevelFiles(Operator):
 
         deleted = []
         skipped = []
+        locked = []
         for p in self.targets(name):
             if p.exists():
-                p.unlink()
-                deleted.append(p.name)
+                try:
+                    p.unlink()
+                    deleted.append(p.name)
+                except OSError:              # (open elsewhere, e.g. the .glb in a viewer: the rest still go)
+                    locked.append(p.name)
             else:
                 skipped.append(p.name)
+        if locked:
+            self.report({"WARNING"}, f"In use, not deleted: {', '.join(locked)}")
 
         if deleted:
             self.report({"INFO"}, f"Deleted: {', '.join(deleted)}" +

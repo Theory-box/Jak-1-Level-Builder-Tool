@@ -6,6 +6,8 @@
 
 from __future__ import annotations
 
+from .fileio import atomic_write, write_text_keep
+
 import bpy, os, re, json, math, mathutils
 from pathlib import Path
 from .fileio import rewrite
@@ -208,11 +210,10 @@ def _strip_level_registrations(name):
     li_path = _level_info()
     if li_path.exists():
         txt = li_path.read_text(encoding="utf-8")
-        new_txt = re.sub(
-            rf"\n\(define {re.escape(name)}\b.*?\(cons!.*?'{re.escape(name)}\)\n",
-            "", txt, flags=re.DOTALL)
+        from .writers import level_info_re
+        new_txt = level_info_re(name).sub("", txt)
         if new_txt != txt:
-            li_path.write_text(new_txt, encoding="utf-8")
+            write_text_keep(li_path, new_txt)
             msgs.append(f"Cleaned level-info.gc entry for '{name}'")
         else:
             msgs.append(f"level-info.gc had no entry for '{name}'")
@@ -225,6 +226,8 @@ def _strip_level_registrations(name):
         def strip_level(txt):
             txt = re.sub(r'\(build-custom-level "' + re.escape(name) + r'"\)\n', '', txt)
             txt = re.sub(r'\(custom-level-cgo "[^"]*" "' + re.escape(name) + r'/[^"]+\"\)\n', '', txt)
+            # (Always Include goal-src lines can name any path: they go by their "; og-include <level>" tag)
+            txt = re.sub(r'(?m)^[^\n]*; og-include ' + re.escape(name) + r'\n', '', txt)
             return re.sub(r'\(goal-src "levels/' + re.escape(name) + r'/[^"]+\"[^)]*\)\n', '', txt)
         if rewrite(gp_path, strip_level):
             msgs.append(f"Cleaned game.gp entries for '{name}'")
@@ -241,7 +244,7 @@ def _strip_level_registrations(name):
         end   = f";; ===== END OG CUSTOM BOUNDARIES: {name} ====="
         new_txt = re.sub(rf"\n{re.escape(begin)}.*?{re.escape(end)}\n", "\n", txt, flags=re.DOTALL)
         if new_txt != txt:
-            lb_path.write_text(new_txt, encoding="utf-8")
+            write_text_keep(lb_path, new_txt)
             msgs.append(f"Cleaned load-boundary-data.gc block for '{name}'")
         else:
             msgs.append(f"load-boundary-data.gc had no boundaries for '{name}'")

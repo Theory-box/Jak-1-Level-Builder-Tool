@@ -198,19 +198,23 @@ def _drop_import_leftovers(before) -> None:
 def clean_level(scene, level_col) -> dict:
     """Sort & Clean: remove what the addon leaves behind. Returns counts:
     previews  - preview meshes / ghosts whose actor is gone
-    collections - empty sub-collections of the level, empty unlinked
+    collections - the level's empty sub-collections the addon made, empty unlinked
                   collections, the importer's empty glTF_not_exported
     data      - meshes / armatures / materials / images nobody uses"""
     out = {"previews": 0, "collections": 0, "data": 0}
     for o in [o for o in bpy.data.objects if _is_any_preview(o)]:
-        if o.parent is None or o.parent.name not in scene.objects:
+        # (gone = no actor in any scene; another scene's actors keep theirs)
+        if o.parent is None or not o.parent.users_scene:
             bpy.data.objects.remove(o, do_unlink=True)
             out["previews"] += 1
+    prefix = f"{level_col.get('og_level_name', level_col.name)}." if level_col is not None else ""
 
     def empty_subs(col):
         for ch in list(col.children):
             empty_subs(ch)
-            if not ch.objects and not ch.children:
+            # (only the add-on's own: "<level>.<Segment>" with skip_export; user collections stay)
+            if not ch.objects and not ch.children and "skip_export" in ch.keys() \
+                    and ch.name.startswith(prefix):
                 bpy.data.collections.remove(ch)
                 out["collections"] += 1
     if level_col is not None:
@@ -674,9 +678,14 @@ def _snap_skip_own_previews(vl):
             if c.get(_PREVIEW_PROP) and c.hide_select != hide:
                 c.hide_select = hide
     if sel and bpy.context.scene is not None:
-        ts = bpy.context.scene.tool_settings
-        if not ts.use_snap_selectable:
-            ts.use_snap_selectable = True        # "Exclude Non-Selectable"
+        sc = bpy.context.scene
+        ts = sc.tool_settings
+        # "Exclude Non-Selectable": turned on once per file (turned off later = the user's choice)
+        if not ts.use_snap_selectable and not sc.get("og_snap_selectable_set"):
+            ts.use_snap_selectable = True
+            sc["og_snap_selectable_set"] = True
+            from .export.paths import log
+            log("snapping: 'Exclude Non-Selectable' turned on (selected actors' previews skipped)")
     _SNAP_SEL = sel
 
 

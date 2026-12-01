@@ -106,6 +106,12 @@ def get_glb_path(basename: str) -> Path | None:
     return _GLB_PATHS.get(basename)
 
 
+def is_scan_done() -> bool:
+    """True once the GLBs were scanned this session (the panel doesn't scan
+    by itself: rglob over the whole decompiler output froze its first draw)."""
+    return _SCAN_DONE
+
+
 def is_find_attempted() -> bool:
     """True once the user has clicked Find Models at least once in this
     Blender session. Used by the Import panel to choose between the

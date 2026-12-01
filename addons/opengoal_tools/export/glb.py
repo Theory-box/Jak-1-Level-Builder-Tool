@@ -92,19 +92,20 @@ def stray_meshes(level_col):
     return out
 
 
-def exported_meshes(level_col):
+def exported_meshes(level_col, render_off=False):
     """The meshes the level GLB is made of: Geometry and its folders, without
-    skip_export folders, without meshes whose rendering is off."""
+    skip_export folders, without meshes whose rendering is off (render_off: with them: the exporter
+    exports them too, as invisible walls / floors)."""
     geo = geometry_collection(level_col, create=False)
     if geo is None:
         return []
     out, seen = [], set()
 
     def walk(c):
-        if _col_is_no_export(c) or c.hide_render:
+        if _col_is_no_export(c) or (c.hide_render and not render_off):
             return
         for o in c.objects:
-            if o.type == "MESH" and not o.hide_render and o.name not in seen:
+            if o.type == "MESH" and (render_off or not o.hide_render) and o.name not in seen:
                 seen.add(o.name)
                 out.append(o)
         for ch in c.children:
@@ -161,11 +162,11 @@ def export_level_glb(level_col, filepath):
                 c.children.unlink(ch); unlinked.append((c, ch))
             else:
                 _walk(ch)
-    _walk(geo)
     plain = []
     if bpy.app.version[:2] == (5, 0):
         ids = set()
-        for o in exported_meshes(level_col):
+        # (render-off meshes are exported too: invisible walls lost their collision settings)
+        for o in exported_meshes(level_col, render_off=True):
             ids.add(o)
             ids.update(s.material for s in o.material_slots if s.material)
         plain = _plain_collision_props(ids)
@@ -173,6 +174,7 @@ def export_level_glb(level_col, filepath):
     glb_colors.ACTIVE.update({"on": True, "stats": {},       # 8-bit colours (glb_colors.py)
                               "bits": int(level_col.og_bake.color_depth)})
     try:
+        _walk(geo)                          # (in the try: put back by the finally whatever happens)
         idx = list(geo.exporters).index(ex)
         with bpy.context.temp_override(collection=geo):
             r = bpy.ops.collection.exporter_export(index=idx)

@@ -68,7 +68,7 @@ def _cam_rot(rows):
     r = mathutils.Vector(rows[0:3]); l = mathutils.Vector(rows[6:9])
     bl = lambda v: mathutils.Vector((v[0], -v[2], v[1]))
     z = -bl(l).normalized()
-    x = bl(r).normalized()
+    x = -bl(r).normalized()                 # (the game's "right" is look x down: the camera's -X)
     y = z.cross(x)
     return mathutils.Matrix((x, y, z)).transposed()
 
@@ -332,11 +332,13 @@ def import_navmeshes(ctx, entries):
     from .operators.links import _link_navmesh
     from .export.navmesh import NAV_MATERIALS
     from .goal_import import all_entries
-    from .goal_import_actors import LAST_ACTORS
+    from .goal_import_actors import LAST_ACTORS, level_actor_objects
     from .collections import actor_lump_name
     made, skipped = [], []
-    by_lump = {actor_lump_name(o.name): o for o in ctx.scene.objects if o.name.startswith("ACTOR_")}
-    by_lump.update({k: bpy.data.objects[v] for k, v in LAST_ACTORS.items() if v in bpy.data.objects})
+    # (the active level's actors only: never another level's same-named actor / custom-nav rows)
+    by_lump = {actor_lump_name(o.name): o for o in level_actor_objects(ctx.scene)}
+    in_level = {o.name for o in by_lump.values()}
+    by_lump.update({k: bpy.data.objects[v] for k, v in LAST_ACTORS.items() if v in in_level})
     aid_lump = {}
     for x in all_entries():
         a = x.get("aid", x["data"].get("aid") if isinstance(x.get("data"), dict) else None)

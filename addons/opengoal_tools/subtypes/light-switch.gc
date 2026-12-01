@@ -82,9 +82,13 @@
                            #t
                            (logtest? (-> this flags) __TYPE__-start-on))))
   (set! (-> this fade) (if (-> this switch) 1.0 0.0))
-  (set! (-> this dead-done) #f)
   (set! (-> this was-in) #f)
   (set! (-> this trigger) (entity-actor-lookup arg0 'trigger-actor 0))
+  ;; saved: the switch was loaded as it was left, its trigger's death already counted in it (toggling again
+  ;; on every load flipped it)
+  (set! (-> this dead-done)
+        (the-as symbol (and (logtest? (-> this flags) __TYPE__-saved) (-> this trigger)
+                            (logtest? (-> this trigger extra perm status) (entity-perm-status dead complete)))))
   (set! (-> this vol) (new 'process 'vol-control this))
   (set! (-> this has-vol) (< 0 (-> this vol pos-vol-count)))
   (go __TYPE__-idle)

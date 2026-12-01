@@ -167,7 +167,8 @@ def group_name(scene=None):
     s = settings(scene)
     g = clean_name(s.group) if s.group.strip() else ""
     if not g:
-        g = clean_name(bpy.path.display_name_from_filepath(bpy.data.filepath)) if bpy.data.filepath else ""
+        from .project_file import project_name
+        g = clean_name(project_name(scene))
     return g or "tasks"
 
 
