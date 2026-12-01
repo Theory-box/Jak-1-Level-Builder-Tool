@@ -51,6 +51,14 @@ GUIDE = {
     "OG_PT_vertex_colors": ("lighting", "vertex-colors-tools"),
     "OG_PT_uv_tools": ("object-controls", "uv-tools"),
     "OG_PT_texturing": ("geometry", "textures"),
+    # the OpenGOAL Actors tab
+    "OG_PT_ca_list": ("custom-actors", ""),
+    "OG_PT_ca_settings": ("custom-actors", "templates"),
+    "OG_PT_ca_anims": ("custom-actors", "animations"),
+    "OG_PT_ca_collision": ("custom-actors", "collision"),
+    "OG_PT_ca_life": ("custom-actors", "idle--death"),
+    "OG_PT_ca_exploder": ("custom-actors", "exploder-joints"),
+    "OG_PT_ca_build": ("custom-actors", "build-settings"),
 }
 
 

@@ -120,7 +120,7 @@ Some enemies also show **Can jump (usable as a battlecontroller lurker)**, and a
 
 | Choice | How it works |
 |---|---|
-| **Current (entity.gc)** (default) | Each linked actor gets its mesh by actor id in the game's `entity.gc`, rebuilt every export |
+| **Current (entity.gc)** (default) | Each linked actor gets its mesh by actor id in the game's `entity.gc`. An export replaces only its own level's entries (other levels', also other .blends', stay) |
 | **custom-nav (TFL)** | The Forgotten Lands' way: each level's meshes go in `goal_src/levels/<level>/<level>-nav.gc`, loaded with the level; actors pick one with a `custom-nav` lump, and `entity.gc` gets a fixed hook once |
 
 You don't need to change it. custom-nav keeps each level's meshes in its own file and writes each mesh once.

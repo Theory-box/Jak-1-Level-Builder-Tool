@@ -27,7 +27,7 @@ The message bar says what the actor still needs. For example: "needs a path", "l
 
 Each row shows the actor's name, its texture group in brackets, and its category on the right.
 
-The tiles are: Enemies, Platforms, Interactive Objects, Obstacles, Buttons and Doors, Visuals, NPCs, Pickups, Effects, Volumes, Triggers, Level Flow, Cameras, Custom Types, Favorites. Volumes, triggers, checkpoints and cameras are not actors. They have their own pages: [Volumes & triggers](volumes-and-triggers.md) and [Level flow](level-flow.md) and [Cameras](cameras.md). The Cameras tile also has one actor, **Camera animation**, which plays a camera shot ([Cameras](cameras.md#camera-animation-actor)).
+The tiles are: Enemies, Platforms, Interactive Objects, Obstacles, Buttons and Doors, Visuals, NPCs, Pickups, Effects, Volumes, Triggers, Level Flow, Cameras, Custom Types, Favorites. Volumes, triggers, checkpoints and cameras are not actors. They have their own pages: [Volumes & triggers](volumes-and-triggers.md) and [Level flow](level-flow.md) and [Cameras](cameras.md). The Cameras tile also has one actor, **Camera animation**, which plays a camera shot ([Cameras](cameras.md#camera-animation-actor)). The **Custom Types** tile has **Custom type** (your own GOAL type, below) and, after it, this .blend's custom actors from the **OpenGOAL Actors** tab, by name ([Custom actors](custom-actors.md#placing-them-in-a-level)).
 
 ### Choices before spawning
 
@@ -57,7 +57,7 @@ The message bar lists what was connected. Turn the preference off in **Edit › 
 
 ## The actor empty
 
-Each actor is drawn as an empty with a shape and colour from the add-on's database (cube for platforms, sphere for most others, and so on). The colour shows the category. Custom types are small and yellow-green. Some actors whose rotation matters also show their axes. Some actors can only be turned around certain axes, and Blender locks the others for you.
+Each actor is drawn as an empty with a shape and colour from the add-on's database (cube for platforms, sphere for most others, and so on). The colour shows the category. Custom types are small and yellow-green. A placed custom actor (OpenGOAL Actors tab) shows its own model as its preview, and its settings are those of its template ([Custom actors](custom-actors.md#templates)). Some actors whose rotation matters also show their axes. Some actors can only be turned around certain axes, and Blender locks the others for you.
 
 You can move, rotate and scale the empty like any object. The empty's scale is exported for actors that read it, and whenever it isn't 1.
 

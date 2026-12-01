@@ -45,12 +45,16 @@ block with **Export**, **Duplicate** (copies its grid mesh too) and **Delete**:
 | **Name** | The map's name. |
 | **Template from a game ocean…** | Fills the grid mesh from village1, village2 or sunken: its water / no water cells, colours and far colour. The grid stays where it is. |
 | **Far colour** | The ocean beyond the grid. Default #1F3242, the game's most used ocean colour. |
-| **Loaded** | **Always loaded**: in the game's code (like moods), one copy for every level; a change means a full build. **With its levels**: in the code of each level that uses it; level-only builds. |
+| **Loaded** | **Always loaded**: in the game's code (like moods), one copy for every level; a change means a full build. **With its levels**: in the code of each level that uses it; level-only builds. A map used by several levels must be **Always loaded** (the build stops otherwise). |
 
 **Grid** (sub-menu):
 - **Make Grid Mesh** makes the grid: 48 × 48 faces of 96 m at Z = 0, centred on the 3D cursor, in the level's
   Ocean collection (not exported as geometry). Move it to move the ocean (oceans far from the origin are fine).
-  It can't be scaled or rotated. The 768 m squares are outlined in light blue in the viewport.
+  It can't be scaled or rotated, not even through a parent (the build stops), and it should stay at Z = 0 (a grey
+  note says so). The 768 m squares are outlined in light blue in the viewport. Making it again replaces the old grid
+  mesh (deleted when no other map uses it).
+- A map whose water and colour both come from a game map needs no grid mesh: without one it is centred on the origin
+  (a grey note says so); a grid mesh places it.
 
 **Water** (sub-menu): **Own** (from the grid mesh) or one of the game's maps.
 - Faces with the **OG Ocean Water** material have ocean; faces with **OG Ocean No Water** (black, see-through)
@@ -58,7 +62,8 @@ block with **Export**, **Duplicate** (copies its grid mesh too) and **Delete**:
 - **All Water** / **Clear**: every cell. In Edit Mode on the grid, **Selected: Water** / **Selected: No Water** set
   the selected faces.
 - **Cut Out Under Selected Objects** (Object Mode): cells under the selected objects (their bounding boxes, seen
-  from above) get no water: islands, the level's ground.
+  from above) get no water: islands, the level's ground. Only meshes and curves cut: lights, empties, volumes, load
+  boundaries and nav-meshes are skipped.
 
 **Colour** (sub-menu): **Own** or one of the game's maps.
 - Own: the grid mesh's **OceanColor** colour attribute, one colour per grid point (paint it in Vertex Paint;

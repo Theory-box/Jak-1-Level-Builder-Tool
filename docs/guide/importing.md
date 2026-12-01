@@ -25,9 +25,12 @@ paths: **Preferences › Decompiler output (override)**, or this .blend's **Deco
 `levels/village1/village1-background.glb` or `levels/beach/babak-lod0.glb`). A model the decompiler wrote in
 several levels' folders (like `babak-lod0`) is listed once.
 
+The folder is only scanned when you ask: after starting Blender the panel says **Press Scan to list the game's
+models**. Click **Scan** (or **Find Models** to pick the folder).
+
 ### First time: Find Models
 
-If the add-on hasn't found any GLB yet, the panel shows **Setup needed**:
+If the scan didn't find any GLB, the panel shows **Setup needed**:
 
 1. Click **Find Models** and pick your `decompiler_out/jak1/` folder. It is usually
    `<opengoal>/active/jak1/data/decompiler_out/jak1/`.
@@ -86,7 +89,8 @@ in its config, then extract again.
    **Apply to Selected Faces** instead.
 
 The texture becomes a material named `og_<texture name>` (an Image Texture into a Principled BSDF). The same material
-is reused every time you apply that texture.
+is reused every time you apply that texture. Some names are used by several tpages for different pictures: each is
+listed on its own, and a second one gets its own material, `og_<texture name>_<tpage>`.
 
 - **Apply to Selected** (Object Mode) puts the material in the **first** material slot of every selected mesh
   (replacing what was there).
@@ -154,7 +158,10 @@ In a release install these are under the `data` folder (for example `data/goal_s
 | Tick box on a row | Import this one or not. The grey text after the name is its type or source. |
 | **Import N picked** | Imports the picked entries into the active level. |
 
-The list only lives while Blender is open (it isn't saved in the .blend).
+The list only lives while Blender is open (it isn't saved in the .blend), and opening a .blend (**File › Open**)
+empties it: load the files again. An entry that can't be read (a broken actor or camera) is skipped and named in
+the system console; the rest still import. Links to actor ids that are in no loaded file are left out (the console
+says how many: load that level's file too to keep them).
 
 ### What happens to each kind
 

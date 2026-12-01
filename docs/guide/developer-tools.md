@@ -21,8 +21,9 @@ and **Quick Open**.
 - `custom_assets/jak1/levels/<level>/<level>.jsonc` and `<level>.glb`
 - every `.gd` file in that folder
 
-A dialog lists the files first; click **Delete** to go ahead. Use it when a build keeps failing on old, stale files.
-Your .blend isn't touched.
+A dialog lists the files first; click **Delete** to go ahead. A file open in another program (a `.glb` in a viewer)
+is left and named in **In use, not deleted: …**; the others are still deleted. Use it when a build keeps failing on
+old, stale files. Your .blend isn't touched.
 
 ---
 
@@ -135,8 +136,10 @@ Shows your Blender version, the OpenGOAL the add-on detected and the features th
 ? and the reason when it isn't available.
 
 How OpenGOAL is detected:
-- **Release** (launcher or zip): the version that `gk --version` prints.
-- **jak-project dev**: a git clone of the OpenGOAL repository; the add-on checks its commit.
+- **Release** (launcher or zip): the version in the name of `gk`'s folder (the launcher keeps each release in a
+  folder like `versions/official/v0.3.8`), else the version that `gk --version` prints.
+- **jak-project dev**: a git clone of the OpenGOAL repository (the data folder is the clone or right inside it; a
+  git folder further up doesn't count); the add-on checks its commit.
 - **mod-base dev**: a clone of the modding fork (it has `engine/mods/mod-settings.gc`).
 
 | Feature | Needs |
@@ -149,7 +152,7 @@ How OpenGOAL is detected:
 | Control | What it does |
 |---|---|
 | **Re-check Versions** | Detects the version again (after updating OpenGOAL or changing paths). |
-| **Overwrite** | Ignores the detection: **Detected** (normal), **Release**, **jak-project dev**, **mod-base dev**. Use it when the detection is wrong for your setup, e.g. a dev build without git. A dev build set by hand without git is taken as up to date. |
+| **Overwrite** | Ignores the detection: **Detected** (normal), **Release**, **jak-project dev**, **mod-base dev**. Use it when the detection is wrong for your setup, e.g. a dev build without git. A dev build set by hand without git is taken as up to date. The OpenGOAL line then ends in **(set by hand)**. |
 | **v** | With **Overwrite: Release**, the release version (default 0.3.8). |
 
 ### Import Settings from .blend

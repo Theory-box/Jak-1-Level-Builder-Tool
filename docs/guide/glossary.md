@@ -22,7 +22,8 @@ nav-mesh system finds each actor's nav-mesh by its id.
 **Ambient** — A non-actor entity: sound emitters, music zones, hints (`AMBIENT_` empties). See [Audio](audio.md).
 
 **Art group** — An actor's model, skeleton and animations, in a file named `<name>-ag.go`. A level must load the art
-group of every actor it uses; the add-on adds them to the level's .gd for you.
+group of every actor it uses; the add-on adds them to the level's .gd for you. You can make your own on the
+OpenGOAL Actors tab (see [Custom actors](custom-actors.md)).
 
 **Base Actor ID** — See *Actor id*.
 
@@ -78,6 +79,9 @@ the decompiler exports.
 prompt you can type GOAL into. `(mi)` ("make ISO") builds everything that changed; **Export & Compile** sends it for
 you over GOALC's network REPL (nREPL). The first `(mi)` after GOALC starts compiles all the game code.
 
+**Joint** — The game's word for a bone of an actor's skeleton. Each bone of a custom actor's armature becomes a joint;
+animations move the joints, and collision can follow one. See [Custom actors](custom-actors.md).
+
 **Jsonc** — JSON with comments. A level's `<level>.jsonc` lists its actors, ambients, cameras and art groups.
 
 **Level index** — A unique number for each level in `level-info.gc` (**Level › Settings › Level Index**, 100 and up).
@@ -118,6 +122,11 @@ level has one; a custom level picks one, or uses one of its own. See [Moods](moo
 that uses one to chase and patrol (babak, lurker crab ...). Without a nav-mesh a nav-enemy only idles. See
 [Enemies & nav-meshes](enemies-and-navmesh.md).
 
+**Nav sphere** — A radius around an actor that nav-enemies on the same nav-mesh steer around (the actor's
+`nav-radius`). A custom actor's is set in its **Collision** panel (Auto, Manual or None). The nav-mesh's own
+**Nav-spheres** (`NAVSPHERE_` empties) do the same for fixed spots. See [Custom actors](custom-actors.md#collision)
+and [Enemies & nav-meshes](enemies-and-navmesh.md#nav-spheres).
+
 **nREPL** — See *GOALC*.
 
 **PAT** — Surface attributes: what a collision face is (material such as stone or grass, mode such as ground or wall,
@@ -129,6 +138,10 @@ in the `path` lump (`pathb` ... for more). See [Paths & platforms](paths-and-pla
 
 **Process** — A running piece of game code, such as an actor's behaviour. Most actors are a *process-drawable*: a
 process with a model.
+
+**Project / project file** — The project is everything built into one OpenGOAL install, from any number of .blend
+files. `og-project.jsonc` in its data folder records each .blend's levels, ids and names so they don't clash. See
+[Levels › The project file](levels.md#the-project-file).
 
 **Retail / Debug mode** — How the game starts. Debug mode has the debug menus and the listener; retail mode runs like
 the released game. See [Build & Play](build-and-play.md).

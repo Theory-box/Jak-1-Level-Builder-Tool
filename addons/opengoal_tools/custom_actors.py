@@ -2460,7 +2460,8 @@ class OG_PT_CaLife(_Tab, bpy.types.Panel):
             g = box.column(); g.enabled = False; g.scale_y = 0.7
             g.label(text={"basic": "When a collision 'Breaks the actor' (or 'explode)",
                            "crate": "When it breaks (before the game's break particles / sound)",
-                           "collectable": "When collected (then hidden)"}[a.template], icon="INFO")
+                           "rigid": "When a collision 'Breaks the actor' (or 'explode)",
+                           "collectable": "When collected (then hidden)"}.get(a.template, ""), icon="INFO")
         g = l.column(); g.enabled = False; g.scale_y = 0.7
         if a.template == "door":
             g.label(text="Its open animation: the Door panel", icon="INFO")

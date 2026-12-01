@@ -110,7 +110,7 @@ Commands that run when the level itself loads go in **Level › Settings › Oth
 A hint is a sphere empty `AMBIENT_hint001` ... that shows a text at the top of the screen when the camera gets close, once per save.
 
 1. **Spawn Objects › Level Flow › Hint › Spawn** (at the 3D cursor).
-2. In **Object Settings › Hint**, type the **Text** and set the **Radius** (default 10 m; the sphere's size follows it).
+2. In **Object Settings › Hint**, type the **Text** and set the **Radius** (default 10 m; the sphere's size follows it). Scaling the empty scales the radius too, as drawn.
 
 | Option | What it does |
 |---|---|

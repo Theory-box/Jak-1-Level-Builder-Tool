@@ -107,6 +107,11 @@ Wherever you pick one, the picker is the same: next to **Camera:** click the sea
 art group or an animation by hand. The panel shows what the animation is and which file it loads
 (**Loads ...-ag.go**): the export adds that art group to the level for you.
 
+Your own camera animations (the **Camera animation** template on the OpenGOAL Actors tab, see
+[Custom actors](custom-actors.md#camera-animation)) are in the same list, as `<name> (custom actor)`, with their
+exported shots. A level that plays one loads it for you. The Battle Controller's **Other camera animation** only lists
+the game's; for one of yours, use a **Camera animation actor** there.
+
 ## Camera animation actor
 
 **Spawn Objects › Cameras › Camera animation** places an actor that plays a camera shot. It sits in the level's
