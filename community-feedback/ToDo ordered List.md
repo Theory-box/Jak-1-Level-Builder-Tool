@@ -6,31 +6,6 @@ Once a feature is part of a release, it'll get removed from here.
 
 # Custom Tools and actors
 
-## Custom art group/actor/camera implementation
-(this section is under construction)
-It is possible to create your own actor fully from scratch for opengoal even with custom art group and animation. The process can be a bit cumbersome both on the blender side and opengoal side.
-Let's first starth with researching the topic to see what's needed from the blender side as well as the opengoal code side of things.
-### Ideas for implementation
-#### Templates
-Since advanced actors will need some coding on the user's part. I'm thinking of having a few basic templates that could be used. Such as:
-- Art-group (would only export the art-group to be generated in game.gp as well as the skeleton description)
-- Basic Process-drawable (would create a child of process-drawable with the basic code and one idle state)
-- Platform (would be a child of plat with the custom model, maybe a few extra could be added too for more controllable platforms)
-- Camera animation (This would just create the art-group for a camera animation to be used by pov-camera)
-- Nav enemy (a child of nav-enemy with all its settings available in blender directly)
-- Collectable (Basic collectable item, can be collected but doesn't directly have something that's setup to do when it's collected. But the template is there for those events)
-- Crate (child of crate, settings for what can destroy it)
-- Button (child of base-button)
-- Door (with all the different doors feature available)
-#### Collection and menu setup
-These actors wouldn't be directly part of levels so a fully new side panel could be added for this under the "OpenGOAL" one called "Custom Actors". So all the tools related to this would be separated.
-
-This menu would be setup in a similar way to the "opengoal" panel, with a menu at the top to create and switch between different custom actors, a menu to export current/all custom actors, a setting menu for that specific actor where you choose the template type and all its other settings and other setting as needed, art-group for each art-group that'll be part of that new actor and its specific settings.
-
-When a new actor is created it'd create a new main collection for all custom actors and then a sub collection for that specific actor. As well as needed other collections inside.
-
----
-
 ## Creating custom Particles tool
 (this section is under construction)
 While the game already has a lot of particles to choose from, making your own allows for a lot more diversity, however, making you your own means writting particle code that's very unintuitive. The goal would be to make a particle builder directly within blender which is more intuitive and allow you to visualise how each particle would look like before even starting the game.
@@ -83,30 +58,98 @@ The goal is to be able to directly use any of those existing particles as a temp
 A second use for this, would be to able to set it so your level doesn't need to include all of the -part files in case you just use one particle group from many files. Then it'd be able to just create your own -part files for your level which would include every particles used in the level and not having to include multiple other level part files. 
 This would need to be able to automatically assign part and partgroup ids.
 
-If possible, instead of creating a database for this, we could maybe include parser for the -part files directly in the addon so it's able to read them directly for those two features above. Then we'd only need to point toward each of those part files in the database instead of writting them all down.
+If possible, instead of creating a database for this, we could maybe include parser for the -part files directly in the addon so it's able to read them directly for those two features above. Then we'd only need to point toward each of those part files in the database (could maybe even add other files with particles in this since it wouldn't make the database that much bigger) instead of writting them all down.
 ### Implementation
+Same as for the the custom actors, this should be its own complete new side panel menu called "OpenGOAL Particles". 
 #### Menu
-#### Particle Group
+Top menu Will have two lists "Part files" and "Part groups". Then depending on which one you select, you'll get different options.
+#### Particle Files
+This would just be ways to group a lot of particles together, to create a <name>-part.gc file the same way base games have a bunch of -part files. Selecting one would highlight all the part group that are part of it, but not hide the other ones. Because some part group might not always be part of a part file.
+As well as highlighting part groups part of this file, selecting a part file would have another panel under showing info about that file such as "This part file contain X particle groups and Y particles". Option to rename it, options to make it so it's either always loaded or only loaded when one of its groups is added in a level.
+#### Particle Groups
+In this list, you'd have the actual part groups. Button to add a new one, delete. If a group is part of a file, that name would also be there on right of it. When searching through group, you should be able to put the name of the files they're part of too to filter them. Since you could be creating a lot of part groups.
+
+The button to add a new one would give an option to start from a template (selecting any existing particle in the game which then would generate all the particle group info as well as all the used particle)
+
+When selecting a part group it's options will show up:
+- Name
+- File it's part of (list of the existing particle files made above)
+  - Also would have an option to select "none" if you want a particle to be used in a custom actor for example, then the particle code would be copied over in that actor file.
+- Option to export the text definition for that particle group. With selection for the part group id and the start particle id
+
+Then the options for the particle groupd directly:
+- id (leave blank for automatic)
+- flags (collapsible with checkboxes for all the existing flags)
+- bounds (automatic or manual, manual give you the 3 position and size values to note down)
+- duration (leave blank to not include)
+- linger-duration (leave blank to not include)
+- any other options I might have missed
+
+Then the parts list that this part group spawn:
+- buttons to add/remove parts here, adding one would be from the list of particles under. With an option to "create a new particle"
+- Selecting particle in this list would give options under for:
+  - flags
+  - binding
+  - fade-after
+  - falloff-to
+  - any other options I might have missed
+It would also automatically select that starting particle in the next menu
 #### Particle
-#### Commands and flags
+Top of this menu would have all existing particle inside the file, button to add/remove some. As well as a button to import all particles in that list from a file or from all files (from the list in the database, using the parser)
+
+When selecting a particle here, or from the particle group parts.
+All of its init-specs would appear under it, as well as its id (left blank for automatic) and a name, the name isn't used in the export but would be used to be able to link particles together with the "next-launcher" option. 
+
+For particles imported from the base game, we can put their imported ID as the name while leaving their id blank so it's still automatic. That way they all link up correctly but you can export them with their own id so they don't conflict with existing ones, expectially if you edi them/
+
+As there's a lot of init-specs particles can use, they should only display the ones that it's actually using and in a collapsible menu. Then each have their value + a button to delete it. Then a button at the top to add specs. It'd give you a searchable menu of all the specs. For each value that have multiple (such as rgba, all things with xyz, etc) there should also be an option that add all 3/4 of those values at once.
+
+The texture selection should spawn a popup menu similar to the texture import. With a checkbox "limit to particle textures" on by default.
+
+If a particle has a "next-launcher" set. This particle definition should also be visible right under, with all the same options and such
+#### Commands
+Commands will need to be looked through all particle codes to find all existing ones to make them available. Some are commands for the group, some for the particle birth or that works on the particle as all time. A small description of what each ones do should also be added.
+
+We might also think of non existing ones that could be useful to add.
+
+When a command is added, it should be included in the particle file or the other actor using it. Unless it's a command that's already in an always loaded file. So those should be marked as such.
+#### Preview Particle
+This will probably be the hardest part of implementing this. Since editing particles is very complexe and a lot of dials to edit. We need to have a preview visualisation of what they'll look like directly within blender. So the whole particle spawner and behaviour needs to be rebuilt to work in blender. Including all of the flags and commands.
+
+This panel would have a couple of buttons:
+- Preview current particle group
+  - Play button
+  - Pause button
+  - Stop preview
+Then different ways to select what particle to preview:
+- If you've last clicked on a particle group in the particle edit, it'd preview that one
+- If you've selected a particle actor in the 3D scene, it'd preview that one
+- And a double drop down to select any already existing particle file and particles to preview those instead of
+With an info text on which particle group/actor is being selected to get previewed.
+The preview would then center around the 3d cursor, unless it's of a placed particle group, then it would display where it's placed. So users can visualise how that exact particle will display.
+Each particle actor should get a new "preview particle" in its settings as well so you can directly preview them without having to switch to the particle panel.
 
 ---
 
 # Others
-## Audit
-Audit has already ran for most categories so we can continue from there. Leftover categories to still check are: import tools, versions / update system, texture source, sky, vertex export, light baking and the remaining panels.
-### Generated main project file
-A lot of issues can come from working with different blend files on the same project, because each of them is unaware of what was done by the others. One way to fix this would be to have one single text file that all of the blend files read from and write into.
-The file would be a list of everything that each blend files need to keep track of. Such as, which levels they made, what's the id of the levels, the base aid for each levels, which load boundaries it has made, which nav-mesh, etc. So that one blend file wouldn't overwrite those part of the files that were generated by another blend file.
-It can also help to fill in custom actors/mood/ocean/particles group and id/etc made from one blend file onto another blend file of the same project.
+## Custom Actor additions
+### Buttons
+- More ways to select what activate the button:
+  - Punch (for a button on a wall)
+  - Uppercut (for a button on a ceilling)
+  - Yellow eco shot (for activating a button through a distance)
+  - Red eco (This + specific attacks determine which attack with red eco works. For ex: Red eco + flop means only a flop while having red eco activate the button)
+  - Nav enemy (walking on the button)
+- Particles/sounds/animations for "idle", "pressing" and "pressed"
+  - if no animation for "pressed" is selected it just stays at the last frame of the "pressing" animation
 
-Each blend file would have their own separated part in that file so when they generate or modify it, they don't change anything from other levels in there.
+---
 
-If it's well organised and easy to read for human too, it'd allow for users to note down custom information too. For example, levels that weren't made with the addon too so the new levels can work around them without the addon telling you there's levels it doesn't know about in the project folder. Also could let you add your custom actors not made on the addon. (not as important since those can be added via a custom database but would still be a nice bonus).
+## Scale mod-base options
 
-Maybe we can even have a function somewhere that generate all of that data from existing level and files in the addon somewhere to generate it once.
+---
 
-In the blender's addon "Level > Settings > Project Settings" we can add a new setting that indicate what name does this blend file uses in that main project file so it's editable in case users change the name of the blend file. This name could also be used for other files that are generated and using the blender name. If left out blank, it just use the file name as before for both.
+## Visual overlay for 1 to 1 rendering
 
 ---
 
