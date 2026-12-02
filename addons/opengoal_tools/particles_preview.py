@@ -384,7 +384,9 @@ def record_from_scene(sc, g, lib=None):
         parts[pid] = lib.parts[pid]["specs"]
         todo += [L.atom_number(s[1]) for s in parts[pid] if s[0] == "next-launcher" and len(s) > 1]
     flags = [n for n, prop in P.GROUP_FLAGS if getattr(g, prop)]
-    return {"name": g.name, "flags": flags, "items": rec["items"], "parts": parts}
+    # (keys / meta: not simulated, in the signature: an edit of any group setting restarts the preview too)
+    return {"name": g.name, "flags": flags, "items": rec["items"], "parts": parts, "keys": rec["keys"],
+            "meta": (g.id, g.file)}
 
 
 def signature(rec):
@@ -530,6 +532,10 @@ class Sim:
             self._restore(self.ckpt[best])
         while self.frame < n:
             self.step()
+
+    def continuous(self):
+        """It launches all the time (an item launching every frame / period): it is never over."""
+        return any(not it.start_dead and (not it.asap or it.bit6) for it in self.items)
 
     def idle(self):
         """Nothing alive and nothing left to launch (a one-shot group is over)."""
@@ -862,16 +868,17 @@ def blend_of(flags, aux):
     return np.where(aux, DISTORT, np.where(flags & ADD, ADDITIVE, np.where(flags & SUB, SUBTRACT, ALPHA)))
 
 
-def quads(sim, forward=None):
+def quads(sim, forward=None, distortion=True):
     """The particles as quads, one entry per (texture, blend): [(texture key, blend, {"pos", "ofs", "col", "uv"})]
     (6 vertices a quad; positions in Blender meters; ofs = the camera-facing offset the shader adds along the
-    view's right / up). forward: the view direction (alpha-blended ones drawn back to front)."""
+    view's right / up). forward: the view direction (alpha-blended ones drawn back to front). distortion: draw
+    distortion particles (a ring) or leave them out (Options > Show distortion)."""
     S = sim.S
     if not S.shape[1]:
         return []
     fl = S[FLAGS].astype(np.int64)
     aux = (fl & AUX) != 0
-    vis = aux | (S[A] > 0)
+    vis = (aux if distortion else False) | (~aux & (S[A] > 0))
     if not vis.all():
         S, fl, aux = S[:, vis], fl[vis], aux[vis]
     if not S.shape[1]:
@@ -1042,7 +1049,8 @@ def texture_pixels(key):
 # ══ Blender side ═════════════════════════════════════════════════════════════
 
 import bpy                                          # noqa: E402  (the simulation above doesn't need it)
-from bpy.props import BoolProperty, EnumProperty, IntProperty, PointerProperty, StringProperty   # noqa: E402
+from bpy.props import (BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty,   # noqa: E402
+                       StringProperty)
 
 from . import custom_actors as CA                   # noqa: E402
 
@@ -1052,7 +1060,8 @@ _PV = {"sim": None, "playing": False, "sig": None, "key": None, "label": "", "sr
 _GPU = {"shader": None, "tex": {}, "failed": False}
 
 SOURCES = [("EDITOR", "Editor group", "The part group last picked in the editor (Part Files & Groups)"),
-           ("ACTOR", "Particle actor", "The selected particle actor's group (part-spawner), where it is placed"),
+           ("ACTOR", "Particle actor", "The selected particle actor's group (part-spawner), where it is placed (no "
+                                       "particle actor selected: the one previewed last)"),
            ("GAME", "Game group", "A group of one of the game's particle files")]
 SRC_TEXT = {"EDITOR": "editor group", "ACTOR": "particle actor", "GAME": "game group"}
 
@@ -1065,46 +1074,70 @@ def _lib():
 # ── which group: the editor's, an actor's, a game file's ───────────────────────
 
 _ACT: dict = {}
+# art-name fields naming a group by text (not a vanilla file's group-... list): where the group comes from
+TEXT_GROUP_FIELDS = {"og_part_custom_group": "custom", "og_part_blend_group": "blend"}
 
 
-def actor_group(o):
-    """The particle group an actor launches (its art-name: part-spawner's group of the picked file, or the custom
-    group name); None if it has none."""
-    if o is None:
-        return None
-    key = (o.name, CA._GEN[0])
-    if key in _ACT:
-        return _ACT[key]
-    from .collections import actor_etype
+def _art_fields(et):
+    """[(key, default, visible_if, kind)] of an etype's art-name fields (kind "game" / "custom" / "blend"), and the
+    defaults of the fields they depend on; cached per etype / database (the values are read every time: an
+    actor's group is never a stale copy)."""
     from . import db as _db
-    val = None
-    et = actor_etype(o)
-    if et:
+    key = (et, id(_db.DB))
+    hit = _ACT.get(key)
+    if hit is None:
         try:
             fields = _db.inherited_fields(et)
         except Exception:
             fields = []
-        get = _db.prop_getter(o)
         defaults = {f.get("key"): f.get("default") for f in fields}
-        for f in fields:
-            if (f.get("lump") or {}).get("key") != "art-name":
-                continue
-            vis = f.get("visible_if") or {}
-            if any(not isinstance(v, str) or str(get(k, defaults.get(k))) != v for k, v in vis.items()):
-                continue
-            v = str(get(f.get("key"), f.get("default", "")) or "")
-            if v.startswith("group-") or (v and f.get("key") == "og_part_custom_group"):
-                val = v
-                break
-    if len(_ACT) > 256:
-        _ACT.clear()
-    _ACT[key] = val
-    return val
+        arts = [(f.get("key"), f.get("default", ""), f.get("visible_if") or {},
+                 TEXT_GROUP_FIELDS.get(f.get("key"), "game"))
+                for f in fields if (f.get("lump") or {}).get("key") == "art-name" and f.get("key")]
+        hit = _ACT[key] = (arts, defaults)
+    return hit
+
+
+def actor_source(o):
+    """(group, kind) an actor launches: its art-name — part-spawner's group of the picked file ("game"), the
+    custom group name ("custom") or the group of this .blend ("blend"); None if it has none. Read from the
+    object's current values (follows every change)."""
+    from .collections import actor_etype
+    et = actor_etype(o) if o is not None else None
+    if not et:
+        return None
+    from . import db as _db
+    arts, defaults = _art_fields(et)
+    if not arts:
+        return None
+    get = _db.prop_getter(o)
+    for k, d, vis, kind in arts:
+        if any(not isinstance(v, str) or str(get(vk, defaults.get(vk))) != v for vk, v in vis.items()):
+            continue
+        v = str(get(k, d) or "").strip()
+        if v.startswith("group-") or (v and v != "NONE" and kind != "game"):    # (NONE: the empty list's entry)
+            return v, kind
+    return None
+
+
+def actor_group(o):
+    """The particle group an actor launches (see actor_source); None if it has none."""
+    s = actor_source(o)
+    return s[0] if s else None
+
+
+def is_particle_actor(o):
+    """An actor with an art-name group field (part-spawner), whether one is picked or not."""
+    from .collections import actor_etype
+    et = actor_etype(o) if o is not None else None
+    return bool(et and _art_fields(et)[0])
 
 
 def _actor(ctx, pv):
+    """The previewed actor: the active object when it is a particle actor (even with no group: its own
+    message), else the one previewed last."""
     o = getattr(ctx, "active_object", None)
-    if o is not None and actor_group(o):
+    if o is not None and is_particle_actor(o):
         return o
     return bpy.data.objects.get(pv.actor) if pv.actor else None
 
@@ -1125,13 +1158,16 @@ def resolve(ctx, lib=None):
         o = _actor(ctx, pv)
         if o is None:
             return {"error": "Select a particle actor (part-spawner) in the 3D view"}
-        grp = actor_group(o)
-        if not grp:
+        s = actor_source(o)
+        if not s:
             return {"error": f"{o.name}: no particle group picked"}
-        g = sc.og_part_groups.get(grp)
+        grp, kind = s
+        g = sc.og_part_groups.get(grp) if kind != "game" else None     # (a vanilla file's group: the game's)
         if g is not None:
             return {"label": grp, "src": f"{SRC_TEXT['ACTOR']} {o.name}", "where": o.name,
                     "rec": lambda: record_from_scene(sc, g, lib)}
+        if kind == "blend":
+            return {"error": f"{o.name}: no part group '{grp}' in this .blend"}
         if lib is None:
             return {"error": f"{o.name} launches the game's {grp}: Play reads the game's particles", "need_lib": True}
         if grp not in lib.groups:
@@ -1166,9 +1202,11 @@ def sync(ctx, allow_lib=False, force=False):
     if lib is None and allow_lib:
         from .particles_ui import get_lib
         lib = get_lib()
-    act = getattr(ctx, "active_object", None)
-    key = (CA._GEN[0], pv.source, pv.game_group, pv.actor, pv.seed, id(lib),
-           act.name if act is not None and pv.source == "ACTOR" else "",
+    who = ""
+    if pv.source == "ACTOR":                    # (the actor and its group as they are now: follows every change)
+        o = _actor(ctx, pv)
+        who = (o.name, actor_source(o)) if o is not None else ""
+    key = (CA._GEN[0], pv.source, pv.game_group, pv.actor, pv.seed, id(lib), who,
            ctx.scene.og_part_group_index if pv.source == "EDITOR" else -1)
     if key == _PV["key"] and not force:
         return
@@ -1244,6 +1282,33 @@ def advance(n):
     _PV["step_ms"] = ms if not _PV["step_ms"] else 0.8 * _PV["step_ms"] + 0.2 * ms
 
 
+AUTO_LOOP_S = 10.0                              # (Random on, Every 0, a continuous group: its loop)
+
+
+def loop_frames(pv, sim):
+    """Frames of a loop (0: when a one-shot group is over). Every (s) set: that long, for any group. A continuous
+    group is never over: with Random on (and Every 0) it loops every AUTO_LOOP_S seconds."""
+    if pv.loop_s > 0.0:
+        return max(2, int(round(pv.loop_s * 60.0)))
+    if pv.seed_random and sim.continuous():
+        return int(AUTO_LOOP_S * 60)
+    return 0
+
+
+def restart(pv, sim, now=None):
+    """The preview loops: from frame 0 again; Random: with a new seed (the sim is rebuilt by the next sync)."""
+    if pv.seed_random:
+        import random
+        s = pv.seed
+        while s == pv.seed:
+            s = random.randrange(1, 100000)
+        pv.seed = s                              # (-> _changed: sync rebuilds it, playing: from frame 0)
+        sync(bpy.context)
+        return
+    sim.reset()
+    _PV["f0"], _PV["t0"] = 0, time.perf_counter() if now is None else now
+
+
 def _tick():
     if not _PV["playing"]:
         _PV["timer"] = False
@@ -1262,9 +1327,11 @@ def _tick():
             n = min(max(n, 0), 3)
             _PV["f0"], _PV["t0"] = sim.frame + n, now
         advance(n)
-        if ctx.window_manager.og_part_preview.loop and sim.frame > 1 and sim.idle():
-            sim.reset()
-            _PV["f0"], _PV["t0"] = 0, now
+        pv = ctx.window_manager.og_part_preview
+        if pv.loop and sim.frame > 1:
+            k = loop_frames(pv, sim)
+            if (sim.frame >= k) if k else sim.idle():
+                restart(pv, sim, now)
         _redraw(ui=sim.frame % 12 == 0)
     except Exception:
         import traceback
@@ -1291,6 +1358,20 @@ def _redraw(ui=False):
 @bpy.app.handlers.persistent
 def _on_load(*_a):
     stop()
+
+
+def _on_edit():
+    """particles.edited (any edit of the particle data): a paused preview's view is drawn again (its draw syncs:
+    restarted only if the previewed group's data changed); a playing one syncs on its next frame. One redraw per
+    batch of edits (an import sets thousands of properties: each calls this)."""
+    if _PV["sim"] is None or _PV["playing"] or _PV.get("edit_due") or bpy.app.background:
+        return
+    _PV["edit_due"] = True
+
+    def later():
+        _PV["edit_due"] = False
+        _redraw()
+    bpy.app.timers.register(later, first_interval=0.0)
 
 
 @bpy.app.handlers.persistent
@@ -1374,17 +1455,28 @@ _BLEND = {ALPHA: "ALPHA", SUBTRACT: "SUBTRACT", ADDITIVE: "ADDITIVE", DISTORT: "
 _MODE = {ALPHA: 0, SUBTRACT: 2, ADDITIVE: 1, DISTORT: 0}
 
 
-def _batches(sim, forward):
+def show_distortion(ctx=None):
+    o = getattr((ctx or bpy.context).scene, "og_part_options", None)
+    return bool(o is not None and o.show_distortion)
+
+
+def options_changed():
+    """Options panel: the batches are built again."""
+    _PV["bkey"] = None
+    _redraw()
+
+
+def _batches(sim, forward, distortion=False):
     """The GPU batches of the current frame (rebuilt only when the frame / the sim / the view direction (alpha
-    sorting) changed)."""
-    key = (_PV["gen"], sim.frame, sim.count, tuple(round(f, 1) for f in forward))
+    sorting) / the options changed)."""
+    key = (_PV["gen"], sim.frame, sim.count, tuple(round(f, 1) for f in forward), distortion)
     if _PV["bkey"] == key:
         return _PV["batches"]
     from gpu_extras.batch import batch_for_shader
     t = time.perf_counter()
     sh = _shader()
     out = []
-    for tk, blend, d in sorted(quads(sim, forward), key=lambda e: _ORDER[e[1]]):
+    for tk, blend, d in sorted(quads(sim, forward, distortion), key=lambda e: _ORDER[e[1]]):
         out.append((tk, blend, batch_for_shader(sh, "TRIS", d)))
     _PV["batches"], _PV["bkey"] = out, key
     _PV["draw_ms"] = (time.perf_counter() - t) * 1000.0
@@ -1399,8 +1491,8 @@ def _draw():
     if rv3d is None:
         return
     try:
-        if _PV["key"] is None or _PV["key"][0] != CA._GEN[0]:
-            sync(ctx)                          # (an edit while paused restarts it)
+        if not _PV["playing"]:
+            sync(ctx)                          # (an edit / another actor while paused; cheap when nothing changed)
         sim = _PV["sim"]
         if sim is None or not sim.count:
             return
@@ -1410,7 +1502,7 @@ def _draw():
         import gpu
         vm = rv3d.view_matrix
         right, up, fwd = vm[0][:3], vm[1][:3], (-vm[2][0], -vm[2][1], -vm[2][2])
-        batches = _batches(sim, fwd)
+        batches = _batches(sim, fwd, show_distortion(ctx))
         off = _origin_now(ctx, _PV["where"]) - _PV["origin"]
         blend0 = gpu.state.blend_get()
         depth0 = gpu.state.depth_test_get()
@@ -1527,9 +1619,15 @@ class OGPartPreview(bpy.types.PropertyGroup):
     actor: StringProperty(name="Actor", description="The particle actor previewed last")
     frame: IntProperty(name="Frame", get=_get_frame, set=_set_frame, min=0, soft_max=1800,
                        description="The preview's frame (60 a second; drag to scrub)")
-    loop: BoolProperty(name="Loop", default=True, description="Start again when a one-shot group is over")
+    loop: BoolProperty(name="Loop", default=True, description="Start again when a one-shot group is over (or "
+                                                              "every Loop length)")
+    loop_s: FloatProperty(name="Loop length (s)", default=0.0, min=0.0, soft_max=60.0, precision=1, step=100,
+                          description="Start again every this many seconds, any group. 0: when a one-shot group is "
+                                      f"over (a continuous group with Random: every {AUTO_LOOP_S:g} s)")
     seed: IntProperty(name="Seed", default=1, min=0, update=_changed,
                       description="The preview's random numbers (the same seed plays the same way)")
+    seed_random: BoolProperty(name="Random", default=False,
+                              description="A new random seed each time the preview loops")
 
 
 class OG_OT_PartPreviewPlay(bpy.types.Operator):
@@ -1620,7 +1718,20 @@ def draw_preview(l, ctx):
             _grey(b, f"At {r['where']}, where it is placed" if r["where"] else "At the 3D cursor", "BLANK1")
     r = l.row(align=True)
     r.prop(pv, "loop")
-    r.prop(pv, "seed")
+    s = r.row(align=True)
+    s.scale_x = 0.8
+    s.prop(pv, "seed")
+    r.prop(pv, "seed_random", toggle=True, icon="FILE_REFRESH")
+    if pv.loop:
+        r = l.row(align=True)
+        r.prop(pv, "loop_s")
+        if pv.loop_s <= 0.0:
+            cont = sim.continuous() if sim is not None else None
+            _grey(l, (f"Continuous group: loops every {AUTO_LOOP_S:g} s with Random" if pv.seed_random
+                      else "Continuous group: never over (set a loop length to loop it)") if cont
+                  else "0: loops when the group is over", "BLANK1")
+    elif pv.seed_random:
+        _grey(l, "Random: a new seed each time it loops (Loop on)", "BLANK1")
     if sim is not None and sim.notes:
         c = l.column(align=True)
         for n in sorted(sim.notes)[:8]:
@@ -1629,11 +1740,17 @@ def draw_preview(l, ctx):
 
 def draw_actor(layout, ctx, o):
     """'Preview particle' in a particle actor's settings."""
-    grp = actor_group(o)
-    if not grp:
+    s = actor_source(o)                        # (its current group, read now: follows every change)
+    if not s:
         return
+    grp, kind = s
     b = layout.box()
     b.label(text=f"Preview particle: {grp}", icon="PARTICLES")
+    if kind == "blend" and grp not in ctx.scene.og_part_groups:
+        r = b.row()
+        r.alert = True
+        r.label(text=f"No part group '{grp}' in this .blend", icon="ERROR")
+        return
     draw_controls(b, o.name)
     sim = _PV["sim"]
     if sim is not None and _PV["where"] == o.name:
@@ -1657,6 +1774,9 @@ CLASSES = (OGPartPreview, OG_OT_PartPreviewPlay, OG_OT_PartPreviewPause, OG_OT_P
 
 def register_props():
     bpy.types.WindowManager.og_part_preview = PointerProperty(type=OGPartPreview)
+    from . import particles as P
+    if _on_edit not in P.EDIT_HOOKS:
+        P.EDIT_HOOKS.append(_on_edit)
     if _on_load not in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.append(_on_load)
     for h in (bpy.app.handlers.undo_post, bpy.app.handlers.redo_post):
@@ -1684,3 +1804,6 @@ def unregister_props():
     _GPU.update(shader=None, tex={}, failed=False)
     _ENUMS.clear()
     _ACT.clear()
+    from . import particles as P
+    if _on_edit in P.EDIT_HOOKS:
+        P.EDIT_HOOKS.remove(_on_edit)

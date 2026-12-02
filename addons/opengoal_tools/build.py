@@ -763,6 +763,17 @@ def _compile(state, scope):
     return True
 
 
+def _check_blend_particles(scene):
+    """Part-spawners using this .blend's particle groups: their code isn't exported yet (particle builder step 5):
+    the build stops (their art-name would name a group the level doesn't have)."""
+    from .particles import blend_spawners, BLEND_NOT_EXPORTED
+    bps = sorted(blend_spawners(_level_objects(scene)))
+    if bps:
+        raise RuntimeError(f"{BLEND_NOT_EXPORTED}: {', '.join(bps[:5])}" + (f" (+{len(bps) - 5})" if len(bps) > 5
+                                                                            else "")
+                           + " use one (Particle file: pick a game file for now)")
+
+
 def write_level_files(name, scene, depsgraph=None, state=None, navmesh=True):
     """Write every file a level build needs (the GLB is exported first, on
     the main thread): .jsonc, .gd, level code, and its entries in the shared
@@ -781,6 +792,7 @@ def write_level_files(name, scene, depsgraph=None, state=None, navmesh=True):
     from . import project_file as _pf0
     _pf0.adopt_renamed(scene)          # (this .blend's sections under a former name: their files go first)             # Level > Project Settings (game-info / save / pckernel lines)
     _clean_orphaned_vol_links(scene)
+    _check_blend_particles(scene)
     actors    = collect_actors(scene, depsgraph)
     ambients  = collect_ambients(scene)
     spawns    = collect_spawns(scene)
@@ -992,6 +1004,7 @@ def write_quick_files(name, scene, depsgraph=None, state=None):
     state = state if state is not None else {}
     state["status"] = "Collecting scene..."
     _clean_orphaned_vol_links(scene)
+    _check_blend_particles(scene)
     actors   = collect_actors(scene, depsgraph)
     ambients = collect_ambients(scene)
     spawns   = collect_spawns(scene)

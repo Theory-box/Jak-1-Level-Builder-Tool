@@ -430,16 +430,20 @@ def check_particle_files(scene):
     """Each vanilla particle file used here is also loaded by its vanilla
     level; if both levels are in memory together, unloading one clears the
     shared particle definitions and can break the other's particles."""
-    seen = {}
+    seen, blend = {}, []
     for o in _actor_objs(scene):
         if actor_etype(o) != "part-spawner":
             continue
         var = _db.actor_variant("part-spawner", lambda k, d=None: o.get(k, d))
-        if var and var.get("value") != "custom":
+        if var and var.get("value") == "blend":
+            blend.append(o.name)
+        elif var and var.get("value") != "custom":
             seen.setdefault(var.get("value"), var.get("label", "").split(" (")[0])
-    return [_issue("INFO", f"Particle file {f} is also used by vanilla {lvl}: if both levels are loaded at the same "
-                           f"time, unloading one can break the other's particles.", None)
-            for f, lvl in sorted(seen.items())]
+    from .particles import BLEND_NOT_EXPORTED
+    return [_issue("ERROR", f"{n}: {BLEND_NOT_EXPORTED}: the level doesn't build with it.", n) for n in blend] + \
+        [_issue("INFO", f"Particle file {f} is also used by vanilla {lvl}: if both levels are loaded at the same "
+                        f"time, unloading one can break the other's particles.", None)
+         for f, lvl in sorted(seen.items())]
 
 
 def check_stray_geometry(scene):

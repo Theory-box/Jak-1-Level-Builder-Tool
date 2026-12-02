@@ -8323,6 +8323,11 @@
                   "label": "Custom (your own particle file)",
                   "etype_from": "og_part_custom_etype",
                   "code_from": "og_part_custom_file"
+                },
+                {
+                  "value": "blend",
+                  "id": "blend",
+                  "label": "This .blend's particles (OpenGOAL Particles tab)"
                 }
               ]
             },
@@ -10077,6 +10082,25 @@
                 "key": "art-name",
                 "type": "string"
               }
+            },
+            {
+              "key": "og_part_blend_group",
+              "label": "Particle group",
+              "type": "enum",
+              "default": "",
+              "choices": "BlendPartGroups",
+              "dropdown": true,
+              "spawn_pick": true,
+              "visible_if": {
+                "og_part_file": "blend"
+              },
+              "export_if_visible": true,
+              "write_if": "if_non_empty",
+              "lump": {
+                "key": "art-name",
+                "type": "string"
+              },
+              "note": "A part group of this .blend (OpenGOAL Particles tab). Not exported yet (particle builder step 5): a level using it doesn't build."
             },
             {
               "key": "og_part_sound",

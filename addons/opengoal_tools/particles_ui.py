@@ -268,8 +268,8 @@ def _gen():
 
 
 def touch():
-    """Something changed (operators): drop the draw caches."""
-    CA._GEN[0] += 1
+    """Something changed (operators): drop the draw caches (the preview checks again)."""
+    P.edited()
 
 
 def scene_index(sc):
@@ -474,8 +474,26 @@ class OGPartUI(bpy.types.PropertyGroup):
                             description="Draw the next-launcher's particle under it")
 
 
+def _options_changed(self, ctx):
+    from .particles_preview import options_changed
+    options_changed()
+
+
+class OGPartOptions(bpy.types.PropertyGroup):
+    """The tab's options (Options panel)."""
+    show_distortion: BoolProperty(name="Show distortion", default=False, update=_options_changed,
+                                  description="Draw distortion (heat wave) particles in the preview as a ring "
+                                              "(their outer radius). Off: they aren't drawn")
+
+
 class OGPartTexRow(bpy.types.PropertyGroup):
     tpage: StringProperty()
+
+
+class OGPartPickRow(bpy.types.PropertyGroup):
+    """A row of the wide picker (name: the label shown and searched)."""
+    ident: StringProperty()
+    icon: StringProperty()
 
 
 def _tex_limit_changed(self, ctx):
@@ -613,6 +631,86 @@ class OG_UL_PartTextures(bpy.types.UIList):
         return [bit if _match(pat, t.name, t.tpage) else 0 for t in items], []
 
 
+# ── the wide picker (invoke_search_popup can't be widened: long group / particle names) ─────────────────────
+
+PICK_WIDTH = 720
+
+
+def short_group(name):
+    """A group's name as shown / searched: without the "group-" every group starts with."""
+    return name[6:] if name.startswith("group-") else name
+
+
+def _pick_terms(pat):
+    return [t for t in pat.lower().replace("*", " ").split() if t]
+
+
+def pick_matches(wm):
+    """Indices of the picker's rows matching its search (every word, in any order)."""
+    terms = _pick_terms(wm.og_part_pick_search)
+    return [i for i, r in enumerate(wm.og_part_pick) if all(t in r.name.lower() for t in terms)]
+
+
+class OG_UL_PartPick(bpy.types.UIList):
+    def draw_item(self, ctx, layout, data, item, icon, active_data, active_propname, index=0, flt_flag=0):
+        layout.label(text=item.name, icon=item.icon or "NONE")
+
+    def filter_items(self, ctx, data, propname):
+        items = getattr(data, propname)
+        terms = _pick_terms(ctx.window_manager.og_part_pick_search)
+        if not terms:
+            return [], []
+        bit = self.bitflag_filter_item
+        return [bit if all(t in r.name.lower() for t in terms) else 0 for r in items], []
+
+
+class _WidePick:
+    """A search popup as a wide dialog (search field + list; OK / Enter takes the selected row, or the first match
+    of the search). The operator's enum (pick_prop) keeps working for scripts; _rows -> [(ident, label, icon)].
+    The operators declare picked: BoolProperty(options={"HIDDEN", "SKIP_SAVE"}) (opened as a dialog)."""
+    pick_prop = ""
+
+    def _rows(self, ctx):
+        return []
+
+    def _pick_open(self, ctx):
+        wm = ctx.window_manager
+        wm.og_part_pick.clear()
+        wm.og_part_pick_search = ""
+        for ident, label, icon in self._rows(ctx):
+            r = wm.og_part_pick.add()
+            r.name, r.ident, r.icon = label, ident, icon
+        wm.og_part_pick_index = 0
+        self.picked = True
+        return wm.invoke_props_dialog(self, width=PICK_WIDTH)
+
+    def draw(self, ctx):
+        wm = ctx.window_manager
+        l = self.layout
+        l.prop(wm, "og_part_pick_search", text="", icon="VIEWZOOM")
+        l.template_list("OG_UL_PartPick", "og_part_pick", wm, "og_part_pick", wm, "og_part_pick_index", rows=16)
+        n = len(pick_matches(wm))
+        _grey(l, f"{n} of {len(wm.og_part_pick)}: pick one and OK (Enter: the selected one, or the first match)",
+              "BLANK1")
+
+    def _take_pick(self, ctx):
+        """The picked row into the enum (False: nothing to take)."""
+        if not self.picked:
+            return True
+        wm = ctx.window_manager
+        hits = pick_matches(wm)
+        i = wm.og_part_pick_index
+        if i not in hits:
+            if not hits:
+                return False
+            i = hits[0]
+        try:
+            setattr(self, self.pick_prop, wm.og_part_pick[i].ident)
+        except TypeError:
+            return False
+        return True
+
+
 # ── operators ────────────────────────────────────────────────────────────────
 
 def _spec(sc, particle, index):
@@ -632,27 +730,33 @@ def _game_group_items(self, ctx):
     lib = lib_cached()
     if lib is None:
         return _keep("gg", [("__none", "(the game's particles aren't read)", "")])
-    return _keep("gg", [(n, f"{n}  ({Path(lib.groups[n]['file']).stem})", lib.groups[n]["file"])
+    return _keep("gg", [(n, f"{short_group(n)}  ({Path(lib.groups[n]['file']).stem})", lib.groups[n]["file"])
                         for n in sorted(lib.groups) if len(n) < 64])
 
 
-class OG_OT_PartGroupPickGame(bpy.types.Operator):
+class OG_OT_PartGroupPickGame(_WidePick, bpy.types.Operator):
     """Add a copy of one of the game's part groups, with all its particles (a template to edit)"""
     bl_idname = "og.part_group_pick_game"
     bl_label = "Group From Game"
     bl_options = {"REGISTER", "UNDO"}
     bl_property = "group"
+    pick_prop = "group"
     group: EnumProperty(name="Game group", items=_game_group_items)
+    picked: BoolProperty(options={"HIDDEN", "SKIP_SAVE"})
+
+    def _rows(self, ctx):
+        lib = lib_cached()
+        return [(n, f"{short_group(n)}    ({Path(lib.groups[n]['file']).stem}, {len(lib.groups[n]['items'])} parts)",
+                 "PARTICLES") for n in sorted(lib.groups, key=short_group) if len(n) < 64]
 
     def invoke(self, ctx, event):
         if get_lib(self) is None:
             return {"CANCELLED"}
-        ctx.window_manager.invoke_search_popup(self)
-        return {"RUNNING_MODAL"}
+        return self._pick_open(ctx)
 
     def execute(self, ctx):
         lib = get_lib(self)
-        if lib is None or self.group not in lib.groups:
+        if lib is None or not self._take_pick(ctx) or self.group not in lib.groups:
             return {"CANCELLED"}
         sc = ctx.scene
         g, added, missing = P.group_from_game(sc, lib, self.group)
@@ -682,24 +786,35 @@ def _game_file_items(self, ctx):
                     for i, f in enumerate(files) if lib.files[f]["parts"]])
 
 
-class OG_OT_PartImportPick(bpy.types.Operator):
+class OG_OT_PartImportPick(_WidePick, bpy.types.Operator):
     """Copy the game's particles of one file (or of every file) into the list, named by their game ids (ones
     already here are kept)"""
     bl_idname = "og.part_import_pick"
     bl_label = "Import Game Particles"
     bl_options = {"REGISTER", "UNDO"}
     bl_property = "file"
+    pick_prop = "file"
     file: EnumProperty(name="Game file", items=_game_file_items)
+    picked: BoolProperty(options={"HIDDEN", "SKIP_SAVE"})
+
+    def _rows(self, ctx):
+        lib = lib_cached()
+        files = _ENUMS.get("gf_files") or sorted(lib.files)
+        _ENUMS["gf_files"] = files
+        rows = [("__all", f"All files  ({len(lib.parts)} particles)", "WORLD")]
+        rows += sorted(((f"F{i}", f"{Path(f).stem}    ({len(lib.files[f]['parts'])} particles, "
+                                  f"{len(lib.files[f]['groups'])} groups; {f})", "FILE_SCRIPT")
+                        for i, f in enumerate(files) if lib.files[f]["parts"]), key=lambda r: r[1])
+        return rows
 
     def invoke(self, ctx, event):
         if get_lib(self) is None:
             return {"CANCELLED"}
-        ctx.window_manager.invoke_search_popup(self)
-        return {"RUNNING_MODAL"}
+        return self._pick_open(ctx)
 
     def execute(self, ctx):
         lib = get_lib(self)
-        if lib is None:
+        if lib is None or not self._take_pick(ctx):
             return {"CANCELLED"}
         if self.file == "__all":
             pids = sorted(lib.parts)
@@ -733,24 +848,35 @@ def _new_particle(sc, base):
     return p
 
 
-class OG_OT_PartPickParticle(bpy.types.Operator):
+class OG_OT_PartPickParticle(_WidePick, bpy.types.Operator):
     """Pick a particle (searchable)"""
     bl_idname = "og.part_pick_particle"
     bl_label = "Pick Particle"
     bl_options = {"REGISTER", "UNDO"}
     bl_property = "choice"
+    pick_prop = "choice"
     target: EnumProperty(items=TARGETS, options={"HIDDEN", "SKIP_SAVE"})
     group: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
     particle: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
     index: IntProperty(default=-1, options={"HIDDEN", "SKIP_SAVE"})
     choice: EnumProperty(name="Particle", items=_particle_items)
+    picked: BoolProperty(options={"HIDDEN", "SKIP_SAVE"})
+
+    def _rows(self, ctx):
+        sc = ctx.scene
+        head = [("__new", "(New particle: a small visible puff to start from)", "FILE_NEW")] \
+            if self.target == "ADD_ITEM" else [("__none", "(none)", "X")]
+        return head + [(f"P{i}", p.name + (f"    ({Path(p.source).stem}, {len(p.specs)} specs)" if p.source
+                                           else f"    ({len(p.specs)} specs)"), "PARTICLE_DATA")
+                       for i, p in enumerate(sc.og_particles)]
 
     def invoke(self, ctx, event):
-        ctx.window_manager.invoke_search_popup(self)
-        return {"RUNNING_MODAL"}
+        return self._pick_open(ctx)
 
     def execute(self, ctx):
         sc = ctx.scene
+        if not self._take_pick(ctx):
+            return {"CANCELLED"}
         c = self.choice
         if c.startswith("P"):
             i = int(c[1:])
@@ -821,24 +947,37 @@ def _command_items(self, ctx):
     return _keep("cmd", out)
 
 
-class OG_OT_PartPickCommand(bpy.types.Operator):
+class OG_OT_PartPickCommand(_WidePick, bpy.types.Operator):
     """Pick a command the game's particles use (func: every frame; birth-func: once at launch)"""
     bl_idname = "og.part_pick_command"
     bl_label = "Pick Command"
     bl_options = {"REGISTER", "UNDO"}
     bl_property = "command"
+    pick_prop = "command"
     particle: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
     index: IntProperty(default=-1, options={"HIDDEN", "SKIP_SAVE"})
     command: EnumProperty(name="Command", items=_command_items)
+    picked: BoolProperty(options={"HIDDEN", "SKIP_SAVE"})
+
+    def _rows(self, ctx):
+        lib = lib_cached()
+        rows = []
+        for n, lab, _d in _command_items(self, ctx):
+            if n == "__none":
+                rows.append((n, lab, "X"))
+                continue
+            st = command_where(n, lib)[1]
+            rows.append((n, lab + ("  [always loaded]" if st == "always" else ""),
+                         "CHECKMARK" if st == "always" else ("ERROR" if st == "missing" else "SCRIPT")))
+        return rows
 
     def invoke(self, ctx, event):
         get_lib()                                     # (the game's list when it can be read; else the known ones)
-        ctx.window_manager.invoke_search_popup(self)
-        return {"RUNNING_MODAL"}
+        return self._pick_open(ctx)
 
     def execute(self, ctx):
         s = _spec(ctx.scene, self.particle, self.index)
-        if s is None:
+        if s is None or not self._take_pick(ctx):
             return {"CANCELLED"}
         s.mode, s.symbol = "SYMBOL", "" if self.command == "__none" else self.command
         touch()
@@ -1324,6 +1463,8 @@ class OG_PT_PartGroup(_Tab, bpy.types.Panel):
             c = l.box().column(align=True)
             for _n, prop in P.GROUP_FLAGS:
                 c.prop(g, prop)
+        l.separator()
+        l.label(text="Bounds (culling sphere)", icon="MESH_UVSPHERE")
         r = l.row(align=True)
         r.prop(g, "bounds_mode", expand=True)
         if g.bounds_mode == "MANUAL":
@@ -1420,6 +1561,7 @@ class OG_PT_PartParticles(_Tab, bpy.types.Panel):
         c.operator("og.part_import_pick", text="", icon="IMPORT")
         c.separator()
         _move(c, "PARTICLES")
+        l.operator("og.particle_remove_unused", text="Remove unused", icon="TRASH")
         if lib_cached() is None:
             r = l.row()
             r.scale_y = 0.8
@@ -1451,17 +1593,36 @@ class OG_PT_PartParticle(_Tab, bpy.types.Panel):
         draw_checks(l, particle_checks(sc, p))
 
 
-CLASSES = (OGPartUI, OGPartTexRow, OG_UL_PartFiles, OG_UL_PartGroups, OG_UL_PartItems, OG_UL_Particles,
-           OG_UL_PartTextures, OG_OT_PartGroupPickGame, OG_OT_PartImportPick, OG_OT_PartPickParticle,
-           OG_OT_PartItemNew, OG_OT_PartPickCommand, OG_OT_PartPickField, OG_OT_PartPickTexture, OG_OT_PartSelect,
-           OG_OT_PartLoadLibrary, OG_OT_PartFieldInfo, OG_OT_PartExportText,
-           OG_PT_PartLists, OG_PT_PartFile, OG_PT_PartGroup, OG_PT_PartItems, OG_PT_PartParticles,
-           OG_PT_PartParticle)
+class OG_PT_PartOptions(_Tab, bpy.types.Panel):
+    bl_label = "Options"
+    bl_idname = "OG_PT_part_options"
+    bl_order = 6
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, ctx):
+        o = ctx.scene.og_part_options
+        l = self.layout
+        l.prop(o, "show_distortion")
+        _grey(l, "Distortion (heat wave) particles: a ring in the preview" if o.show_distortion
+              else "Distortion (heat wave) particles aren't drawn in the preview", "BLANK1")
+
+
+CLASSES = (OGPartUI, OGPartOptions, OGPartTexRow, OGPartPickRow, OG_UL_PartFiles, OG_UL_PartGroups,
+           OG_UL_PartItems, OG_UL_Particles, OG_UL_PartTextures, OG_UL_PartPick, OG_OT_PartGroupPickGame,
+           OG_OT_PartImportPick, OG_OT_PartPickParticle, OG_OT_PartItemNew, OG_OT_PartPickCommand,
+           OG_OT_PartPickField, OG_OT_PartPickTexture, OG_OT_PartSelect, OG_OT_PartLoadLibrary, OG_OT_PartFieldInfo,
+           OG_OT_PartExportText, OG_PT_PartLists, OG_PT_PartFile, OG_PT_PartGroup, OG_PT_PartItems,
+           OG_PT_PartParticles, OG_PT_PartParticle, OG_PT_PartOptions)
 
 
 def register_props():
     bpy.types.Scene.og_part_ui = PointerProperty(type=OGPartUI)
+    bpy.types.Scene.og_part_options = PointerProperty(type=OGPartOptions)
     W = bpy.types.WindowManager
+    W.og_part_pick = CollectionProperty(type=OGPartPickRow)
+    W.og_part_pick_index = IntProperty()
+    W.og_part_pick_search = StringProperty(name="Search", options={"TEXTEDIT_UPDATE"},
+                                           description="Words of the name (any order)")
     W.og_part_tex = CollectionProperty(type=OGPartTexRow)
     W.og_part_tex_index = IntProperty()
     W.og_part_tex_search = StringProperty(name="Search", description="Texture or page name", options={"TEXTEDIT_UPDATE"})
@@ -1470,9 +1631,11 @@ def register_props():
 
 
 def unregister_props():
-    if hasattr(bpy.types.Scene, "og_part_ui"):
-        del bpy.types.Scene.og_part_ui
-    for p in ("og_part_tex", "og_part_tex_index", "og_part_tex_search", "og_part_tex_limit"):
+    for p in ("og_part_ui", "og_part_options"):
+        if hasattr(bpy.types.Scene, p):
+            delattr(bpy.types.Scene, p)
+    for p in ("og_part_tex", "og_part_tex_index", "og_part_tex_search", "og_part_tex_limit", "og_part_pick",
+              "og_part_pick_index", "og_part_pick_search"):
         if hasattr(bpy.types.WindowManager, p):
             delattr(bpy.types.WindowManager, p)
     if _PREVIEWS[0] is not None:

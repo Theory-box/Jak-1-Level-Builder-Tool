@@ -21,6 +21,7 @@ from bpy.props import (BoolProperty, BoolVectorProperty, CollectionProperty, Enu
                        FloatVectorProperty, IntProperty, StringProperty)
 
 from . import particles_lib as L
+from .custom_actors import _GEN
 
 LOADING = [("LEVEL", "With its levels", "Loaded with each level that uses one of its groups"),
            ("ALWAYS", "Always loaded", "In GAME.CGO: every level can use its groups (a change means a full build)")]
@@ -45,6 +46,19 @@ GROUP_FLAGS = (("use-local-clock", "flag_local_clock"), ("always-draw", "flag_al
 ITEM_FLAGS = (("is-3d", "is_3d"), ("bit1", "bit1"), ("start-dead", "start_dead"), ("launch-asap", "launch_asap"),
               ("bit6", "bit6"))
 PART_MAX, GROUP_MAX = 3583, 1023              # the game's tables: 3584 launchers, 1024 groups
+
+
+# ── edits (scene property changes don't send a depsgraph update) ─────────────
+
+EDIT_HOOKS: list = []                         # (called after any edit of the data: the preview checks again)
+
+
+def edited(self=None, ctx=None):
+    """The particle data changed (a property's update, a data operator): the draw caches (custom_actors._GEN) are
+    dropped and the hooks run."""
+    _GEN[0] += 1
+    for h in EDIT_HOOKS:
+        h()
 
 
 # ── names ────────────────────────────────────────────────────────────────────
@@ -85,6 +99,16 @@ def _follow_particle(sc, old, new):
                 s.launcher = new
 
 
+BLEND_GROUP_KEY = "og_part_blend_group"     # (part-spawner, "This .blend's particles": the group's name)
+
+
+def _follow_group(sc, old, new):
+    """Part-spawners naming the group (This .blend's particles) follow its rename."""
+    for o in sc.objects:
+        if o.get(BLEND_GROUP_KEY) == old and o.name.startswith("ACTOR_"):
+            o[BLEND_GROUP_KEY] = new
+
+
 def _renamer(coll_attr, default, lower, follow=None):
     def update(self, ctx):
         sc = self.id_data
@@ -95,6 +119,7 @@ def _renamer(coll_attr, default, lower, follow=None):
         if follow is not None and old and old != n:
             follow(sc, old, n)                        # (links are by name: they follow the rename)
         self["prev"] = n
+        edited()
     return update
 
 
@@ -180,7 +205,7 @@ class OGPartFile(bpy.types.PropertyGroup):
     name: StringProperty(name="Name", update=_renamer("og_part_files", "my-part", True, _follow_file),
                          description="The file is <name>.gc (its groups name it in their File)")
     prev: StringProperty(options={"HIDDEN"})
-    loading: EnumProperty(name="Loaded", items=LOADING, default="LEVEL")
+    loading: EnumProperty(name="Loaded", items=LOADING, default="LEVEL", update=edited)
 
 
 def _seconds_prop(attr):
@@ -189,40 +214,46 @@ def _seconds_prop(attr):
                          set=lambda s, v: setattr(s, attr, int(round(v * 300))), precision=3, step=10)
 
 
+# (every data property: update=edited — an edit restarts the preview of the group it belongs to)
 class OGPartItem(bpy.types.PropertyGroup):
     """One sp-item of a group: a particle it launches."""
-    particle: StringProperty(name="Particle", description="The particle (its name) this item launches")
-    is_3d: BoolProperty(name="3D", description=L.ITEM_FLAGS[0][1])
-    start_dead: BoolProperty(name="Start dead", description=L.ITEM_FLAGS[1][1])
-    launch_asap: BoolProperty(name="Launch ASAP", description=L.ITEM_FLAGS[2][1])
-    bit1: BoolProperty(name="bit1", description=L.ITEM_FLAGS[3][1])
-    bit6: BoolProperty(name="bit6", description=L.ITEM_FLAGS[4][1])
+    particle: StringProperty(name="Particle", description="The particle (its name) this item launches",
+                             update=edited)
+    is_3d: BoolProperty(name="3D", description=L.ITEM_FLAGS[0][1], update=edited)
+    start_dead: BoolProperty(name="Start dead", description=L.ITEM_FLAGS[1][1], update=edited)
+    launch_asap: BoolProperty(name="Launch ASAP", description=L.ITEM_FLAGS[2][1], update=edited)
+    bit1: BoolProperty(name="bit1", description=L.ITEM_FLAGS[3][1], update=edited)
+    bit6: BoolProperty(name="bit6", description=L.ITEM_FLAGS[4][1], update=edited)
     binding: StringProperty(name="Binding", description="Each new particle launches this one's particles from "
-                                                        "itself (a start-dead item of the group)")
-    use_fade_after: BoolProperty(name="Fade after")
+                                                        "itself (a start-dead item of the group)", update=edited)
+    use_fade_after: BoolProperty(name="Fade after", update=edited)
     fade_after: FloatProperty(name="Fade after (m)", description="Camera distance it starts thinning out (off on PC "
-                                                                 "by default)")
+                                                                 "by default)", update=edited)
     fade_after_lit: StringProperty(options={"HIDDEN"})
-    use_falloff_to: BoolProperty(name="Falloff to")
-    falloff_to: FloatProperty(name="Falloff to (m)", description="Camera distance it is gone (off on PC by default)")
+    use_falloff_to: BoolProperty(name="Falloff to", update=edited)
+    falloff_to: FloatProperty(name="Falloff to (m)", description="Camera distance it is gone (off on PC by default)",
+                              update=edited)
     falloff_to_lit: StringProperty(options={"HIDDEN"})
-    use_period: BoolProperty(name="Period")
-    period: IntProperty(name="Period (ticks)", min=0, description="Repeats every period (300 ticks a second)")
-    period_sec: BoolProperty(name="Written in seconds", default=True)
+    use_period: BoolProperty(name="Period", update=edited)
+    period: IntProperty(name="Period (ticks)", min=0, description="Repeats every period (300 ticks a second)",
+                        update=edited)
+    period_sec: BoolProperty(name="Written in seconds", default=True, update=edited)
     period_lit: StringProperty(options={"HIDDEN"})
     period_s: _seconds_prop("period")
-    use_length: BoolProperty(name="Length")
-    length: IntProperty(name="Length (ticks)", min=0, description="Launches during the first length of each period")
-    length_sec: BoolProperty(name="Written in seconds", default=True)
+    use_length: BoolProperty(name="Length", update=edited)
+    length: IntProperty(name="Length (ticks)", min=0, description="Launches during the first length of each period",
+                        update=edited)
+    length_sec: BoolProperty(name="Written in seconds", default=True, update=edited)
     length_lit: StringProperty(options={"HIDDEN"})
     length_s: _seconds_prop("length")
-    use_offset: BoolProperty(name="Offset")
-    offset: IntProperty(name="Offset (ticks)", description="Shifts the period")
-    offset_sec: BoolProperty(name="Written in seconds", default=False)
+    use_offset: BoolProperty(name="Offset", update=edited)
+    offset: IntProperty(name="Offset (ticks)", description="Shifts the period", update=edited)
+    offset_sec: BoolProperty(name="Written in seconds", default=False, update=edited)
     offset_lit: StringProperty(options={"HIDDEN"})
     offset_s: _seconds_prop("offset")
-    use_hour_mask: BoolProperty(name="Hour mask")
-    hour_mask: BoolVectorProperty(name="Off at hour", size=24, description="Not launched at these hours of the day")
+    use_hour_mask: BoolProperty(name="Hour mask", update=edited)
+    hour_mask: BoolVectorProperty(name="Off at hour", size=24, description="Not launched at these hours of the day",
+                                  update=edited)
     hour_mask_lit: StringProperty(options={"HIDDEN"})
 
 
@@ -258,27 +289,30 @@ def _item_picked(self, ctx):
 
 class OGPartGroup(bpy.types.PropertyGroup):
     """A defpartgroup."""
-    name: StringProperty(name="Name", update=_renamer("og_part_groups", "group-new", False),
+    name: StringProperty(name="Name", update=_renamer("og_part_groups", "group-new", False, _follow_group),
                          description="The group's GOAL name (the part-spawner's art-name)")
     prev: StringProperty(options={"HIDDEN"})
-    file: StringProperty(name="Part file", description="Its part file (empty: its code goes with the actor using it)")
+    file: StringProperty(name="Part file", description="Its part file (empty: its code goes with the actor using it)",
+                         update=edited)
     file_pick: EnumProperty(name="File", items=_file_items, get=_get_file_pick, set=_set_file_pick,
                             description="Its part file (None: its code goes with the actor using it)")
-    id: IntProperty(name="Id", min=0, max=GROUP_MAX, description="Its group id (0: automatic)")
+    id: IntProperty(name="Id", min=0, max=GROUP_MAX, description="Its group id (0: automatic)", update=edited)
     source: StringProperty(options={"HIDDEN"}, description="The game file it was copied from")
-    flag_local_clock: BoolProperty(name="Own clock", description=L.GROUP_FLAGS[0][1])
-    flag_always_draw: BoolProperty(name="Always draw", description=L.GROUP_FLAGS[1][1])
-    flag_screen_space: BoolProperty(name="Screen space", description=L.GROUP_FLAGS[2][1])
-    flag_bit01: BoolProperty(name="unknown-bit-01", description="No effect on PC (kept from the game's group)")
-    bounds_mode: EnumProperty(name="Bounds", items=BOUNDS, default="AUTO")
-    bounds: FloatVectorProperty(name="Centre (m)", size=3)
-    bounds_r: FloatProperty(name="Radius (m)", min=0.0)
+    flag_local_clock: BoolProperty(name="Own clock", description=L.GROUP_FLAGS[0][1], update=edited)
+    flag_always_draw: BoolProperty(name="Always draw", description=L.GROUP_FLAGS[1][1], update=edited)
+    flag_screen_space: BoolProperty(name="Screen space", description=L.GROUP_FLAGS[2][1], update=edited)
+    flag_bit01: BoolProperty(name="unknown-bit-01", description="No effect on PC (kept from the game's group)",
+                             update=edited)
+    bounds_mode: EnumProperty(name="Bounds", items=BOUNDS, default="AUTO", update=edited)
+    bounds: FloatVectorProperty(name="Centre (m)", size=3, update=edited)
+    bounds_r: FloatProperty(name="Radius (m)", min=0.0, update=edited)
     bounds_lit: StringProperty(options={"HIDDEN"})
-    use_duration: BoolProperty(name="Duration")
-    duration: FloatProperty(name="Duration (s)", default=10.0, description="part-tracker only: how long it launches")
+    use_duration: BoolProperty(name="Duration", update=edited)
+    duration: FloatProperty(name="Duration (s)", default=10.0, description="part-tracker only: how long it launches",
+                            update=edited)
     duration_lit: StringProperty(options={"HIDDEN"})
-    use_linger: BoolProperty(name="Linger duration")
-    linger: FloatProperty(name="Linger (s)", default=5.0,
+    use_linger: BoolProperty(name="Linger duration", update=edited)
+    linger: FloatProperty(name="Linger (s)", default=5.0, update=edited,
                           description="part-tracker only: how long it stays after (its particles finishing)")
     linger_lit: StringProperty(options={"HIDDEN"})
     items: CollectionProperty(type=OGPartItem)
@@ -341,27 +375,27 @@ def _set_num_mode(self, v):
 
 class OGParticleSpec(bpy.types.PropertyGroup):
     """One :init-specs entry."""
-    field: EnumProperty(name="Field", items=FIELD_ITEMS, default="num")
-    mode: EnumProperty(name="Mode", items=MODES, default="FIXED")
+    field: EnumProperty(name="Field", items=FIELD_ITEMS, default="num", update=edited)
+    mode: EnumProperty(name="Mode", items=MODES, default="FIXED", update=edited)
     num_mode: EnumProperty(name="Form", items=NUM_MODES, get=_get_num_mode, set=_set_num_mode,
                            description="How the value is picked for each particle")
-    count: IntProperty(name="Values", min=1, max=3, default=1)
-    vals: FloatVectorProperty(name="Values", size=3, precision=4)
-    unit0: EnumProperty(name="Unit", items=UNITS, default="NONE")
-    unit1: EnumProperty(name="Unit", items=UNITS, default="NONE")
-    unit2: EnumProperty(name="Unit", items=UNITS, default="NONE")
-    is_int: BoolVectorProperty(name="Int", size=3, description="Written as an int (in a float field that is the "
-                                                                "raw bits: ~0)")
+    count: IntProperty(name="Values", min=1, max=3, default=1, update=edited)
+    vals: FloatVectorProperty(name="Values", size=3, precision=4, update=edited)
+    unit0: EnumProperty(name="Unit", items=UNITS, default="NONE", update=edited)
+    unit1: EnumProperty(name="Unit", items=UNITS, default="NONE", update=edited)
+    unit2: EnumProperty(name="Unit", items=UNITS, default="NONE", update=edited)
+    is_int: BoolVectorProperty(name="Int", size=3, update=edited,
+                               description="Written as an int (in a float field that is the raw bits: ~0)")
     lit0: StringProperty(options={"HIDDEN"})
     lit1: StringProperty(options={"HIDDEN"})
     lit2: StringProperty(options={"HIDDEN"})
-    copy_from: EnumProperty(name="Copy of", items=FIELD_ITEMS, default="scale-x")
-    texture: StringProperty(name="Texture")
-    tpage: StringProperty(name="Texture page", default="effects")
-    symbol: StringProperty(name="Command")
-    flags: EnumProperty(name="Flags", items=SP_FLAG_ITEMS, options={"ENUM_FLAG"})
-    launcher: StringProperty(name="Particle", description="The particle (its name)")
-    raw: StringProperty(name="GOAL", description="Written as it is after the field")
+    copy_from: EnumProperty(name="Copy of", items=FIELD_ITEMS, default="scale-x", update=edited)
+    texture: StringProperty(name="Texture", update=edited)
+    tpage: StringProperty(name="Texture page", default="effects", update=edited)
+    symbol: StringProperty(name="Command", update=edited)
+    flags: EnumProperty(name="Flags", items=SP_FLAG_ITEMS, options={"ENUM_FLAG"}, update=edited)
+    launcher: StringProperty(name="Particle", description="The particle (its name)", update=edited)
+    raw: StringProperty(name="GOAL", description="Written as it is after the field", update=edited)
 
 
 class OGParticle(bpy.types.PropertyGroup):
@@ -369,7 +403,7 @@ class OGParticle(bpy.types.PropertyGroup):
     name: StringProperty(name="Name", update=_renamer("og_particles", "particle", False, _follow_particle),
                          description="Its name (groups and other particles link to it by name)")
     prev: StringProperty(options={"HIDDEN"})
-    id: IntProperty(name="Id", min=0, max=PART_MAX, description="Its launcher id (0: automatic)")
+    id: IntProperty(name="Id", min=0, max=PART_MAX, description="Its launcher id (0: automatic)", update=edited)
     source: StringProperty(options={"HIDDEN"}, description="The game file it was copied from")
     specs: CollectionProperty(type=OGParticleSpec)
     spec_index: IntProperty()
@@ -748,6 +782,7 @@ class OG_OT_PartFileRemove(bpy.types.Operator):
             g.file = ""
         sc.og_part_files.remove(i)
         sc.og_part_file_index = max(0, min(i, len(sc.og_part_files) - 1))
+        edited()
         if moved:
             self.report({"INFO"}, f"{len(moved)} group(s) now in no part file")
         return {"FINISHED"}
@@ -788,6 +823,7 @@ class OG_OT_PartGroupRemove(bpy.types.Operator):
             return {"CANCELLED"}
         sc.og_part_groups.remove(i)
         sc.og_part_group_index = max(0, min(i, len(sc.og_part_groups) - 1))
+        edited()
         return {"FINISHED"}
 
 
@@ -835,6 +871,7 @@ class OG_OT_ParticleRemove(bpy.types.Operator):
         n = sc.og_particles[i].name
         sc.og_particles.remove(i)
         sc.og_particle_index = max(0, min(i, len(sc.og_particles) - 1))
+        edited()
         refs = sum(it.particle == n or it.binding == n for g in sc.og_part_groups for it in g.items)
         refs += sum(s.mode == "LAUNCHER" and s.launcher == n for p in sc.og_particles for s in p.specs)
         if refs:
@@ -879,6 +916,7 @@ class OG_OT_PartItemRemove(bpy.types.Operator):
             return {"CANCELLED"}
         g.items.remove(i)
         g.item_index = max(0, min(i, len(g.items) - 1))
+        edited()
         return {"FINISHED"}
 
 
@@ -914,6 +952,7 @@ def add_spec(p, field):
     at = sum(L.ORDER.get(s.field, len(L.ORDER)) <= k for s in p.specs) - 1   # (its place in field order)
     p.specs.move(len(p.specs) - 1, at)
     p.spec_index = at
+    edited()
     return p.specs[at]
 
 
@@ -962,6 +1001,7 @@ class OG_OT_PartSpecRemove(bpy.types.Operator):
             return {"CANCELLED"}
         p.specs.remove(i)
         p.spec_index = max(0, min(i, len(p.specs) - 1))
+        edited()
         return {"FINISHED"}
 
 
@@ -1001,6 +1041,7 @@ class OG_OT_PartMove(bpy.types.Operator):
             return {"CANCELLED"}
         coll.move(i, j)
         setattr(owner, prop, j)
+        edited()                                      # (item order: the game's launch order)
         return {"FINISHED"}
 
 
@@ -1056,11 +1097,66 @@ class OG_OT_PartImportParticles(bpy.types.Operator):
         return {"FINISHED"}
 
 
+BLEND_NOT_EXPORTED = "This .blend's particle groups aren't exported yet (particle builder step 5)"
+
+
+def blend_spawners(objs):
+    """Names of the actors launching a group of this .blend (part-spawner > This .blend's particles): their
+    group's code isn't exported yet, a level with them must not build (step 5)."""
+    from .collections import actor_etype
+    return [o.name for o in objs if o.get("og_part_file") == "blend" and actor_etype(o) == "part-spawner"]
+
+
+def unused_particles(sc):
+    """Names of the particles no group launches: not a part's particle or binding of any group, nor reached
+    through a next-launcher of one that is (transitively)."""
+    used = set()
+    for g in sc.og_part_groups:
+        used.update(group_chain(sc, g))
+    return [p.name for p in sc.og_particles if p.name not in used]
+
+
+class OG_OT_ParticleRemoveUnused(bpy.types.Operator):
+    """Remove every particle no group uses (not a part's particle or binding, nor a next-launcher of a used one)"""
+    bl_idname = "og.particle_remove_unused"
+    bl_label = "Remove Unused Particles"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, ctx):
+        return len(ctx.scene.og_particles) > 0
+
+    def invoke(self, ctx, event):
+        n = len(unused_particles(ctx.scene))
+        if not n:
+            self.report({"INFO"}, "Every particle is used by a group")
+            return {"CANCELLED"}
+        return ctx.window_manager.invoke_confirm(
+            self, event, title="Remove Unused Particles",
+            message=f"Remove {n} particle{'s' * (n != 1)} no group uses?", confirm_text=f"Remove {n}",
+            icon="WARNING")
+
+    def execute(self, ctx):
+        sc = ctx.scene
+        gone = set(unused_particles(sc))
+        if not gone:
+            return {"CANCELLED"}
+        cur = sc.og_particles[sc.og_particle_index].name if 0 <= sc.og_particle_index < len(sc.og_particles) else ""
+        for i in range(len(sc.og_particles) - 1, -1, -1):
+            if sc.og_particles[i].name in gone:
+                sc.og_particles.remove(i)
+        i = sc.og_particles.find(cur)
+        sc.og_particle_index = i if i >= 0 else max(0, min(sc.og_particle_index, len(sc.og_particles) - 1))
+        edited()
+        self.report({"INFO"}, f"{len(gone)} unused particle(s) removed")
+        return {"FINISHED"}
+
+
 CLASSES = (OGPartFile, OGPartItem, OGPartGroup, OGParticleSpec, OGParticle,
            OG_OT_PartFileAdd, OG_OT_PartFileRemove, OG_OT_PartGroupAdd, OG_OT_PartGroupRemove,
            OG_OT_ParticleAdd, OG_OT_ParticleRemove, OG_OT_PartItemAdd, OG_OT_PartItemRemove,
            OG_OT_PartSpecAdd, OG_OT_PartSpecRemove, OG_OT_PartMove, OG_OT_PartGroupFromGame,
-           OG_OT_PartImportParticles)
+           OG_OT_PartImportParticles, OG_OT_ParticleRemoveUnused)
 
 _SCENE_PROPS = ("og_part_files", "og_part_file_index", "og_part_groups", "og_part_group_index",
                 "og_particles", "og_particle_index", "og_part_focus")
