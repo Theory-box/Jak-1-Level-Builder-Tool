@@ -565,6 +565,28 @@ def _resolve_vis_nick(col):
     return name.replace("-", "")[:3].lower()
 
 
+def renick_checkpoints(col, old_nick):
+    """The level's nickname changed: its CHECKPOINT_<old>_x objects become CHECKPOINT_<new>_x (else they were no
+    longer seen as its "start" / continue points), links to them follow. Returns how many were renamed."""
+    new = _resolve_vis_nick(col)
+    if not old_nick or new == old_nick:
+        return 0
+    pre_o, pre_n = f"CHECKPOINT_{old_nick}_", f"CHECKPOINT_{new}_"
+    n = 0
+    from .object_tools import _repoint
+    for o in list(col.all_objects):
+        if not o.name.startswith(pre_o):
+            continue
+        want = pre_n + o.name[len(pre_o):]
+        if want in bpy.data.objects:            # (taken: left as it is)
+            continue
+        old = o.name
+        o.name = want
+        _repoint(old, o.name)
+        n += 1
+    return n
+
+
 def _vis_nick_in_use(scene, nick, exclude_col=None):
     """True if another level collection already resolves to the same nickname."""
     nick_clean = str(nick or "").strip().lower()
@@ -632,8 +654,10 @@ def _set_level_name_live(self, value):
             or (clean in bpy.data.collections and bpy.data.collections[clean] is not col)):
         return  # Refused: bad characters, a game level's name, or another level's / collection's name
     old = col.name
+    old_nick = _resolve_vis_nick(col)
     col["og_level_name"] = clean
     col.name = clean
+    renick_checkpoints(col, old_nick)
     rename_sub_collections(col)
     retarget_tasks(bpy.context.scene, old, col.name)
     try:
@@ -676,7 +700,9 @@ def _set_vis_nick_live(self, value):
     col = _active_level_col(bpy.context.scene) if bpy.context else None
     if col is not None:
         clean = str(value).strip().lower()[:3]
+        old = _resolve_vis_nick(col)
         col["og_vis_nick_override"] = clean
+        renick_checkpoints(col, old)
 
 
 def _get_include_enabled_live(self):
