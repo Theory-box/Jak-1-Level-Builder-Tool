@@ -2,7 +2,8 @@
 the 3D view by a GPU handler, played on its own 60 fps clock (Play / Pause / Stop; the scene frame doesn't move).
 
 What it shows: the part group last picked in the editor, a selected particle actor's group (part-spawner, at its
-place), or a game group picked in two drop-downs (file > group); at the 3D cursor unless it is a placed actor.
+place), a game group picked in two drop-downs (file > group; at the 3D cursor), or all in level: every particle actor
+of the active level, each at its place (see Multi: shared simulations, culled like the game's is-visible?).
 
 The simulation follows the game's code (sparticle-launcher.gc / sparticle.gc and their mips2c routines):
 - a group's items (sp-item) launch every frame: num particles a frame (fractions add up in the item's accum), the
@@ -359,7 +360,27 @@ def record_from_lib(lib, name):
     fl = g["keys"].get("flags")
     return {"name": name, "flags": [x for x in fl if isinstance(x, str)] if isinstance(fl, list) else [],
             "items": [{"part": it["part"], "rest": it["rest"]} for it in g["items"]],
-            "parts": {pid: lib.parts[pid]["specs"] for pid in lib.chain(name)}}
+            "parts": {pid: lib.parts[pid]["specs"] for pid in lib.chain(name)},
+            "keys": {"bounds": g["keys"].get("bounds")}}
+
+
+def bounds_of(rec):
+    """The group's :bounds sphere (static-bspherem x y z r: game meters, offset from its origin); r 0 when it has
+    none or it can't be read (the game: radius 0 = always visible)."""
+    b = (rec.get("keys") or {}).get("bounds")
+    if not isinstance(b, list) or len(b) != 5:
+        return 0.0, 0.0, 0.0, 0.0
+    v = [L.atom_number(x) for x in b[1:]]
+    return tuple(float(x) for x in v) if all(isinstance(x, (int, float)) for x in v) else (0.0, 0.0, 0.0, 0.0)
+
+
+HEIGHT_FUNCS = ("check-drop-level-", "check-water-level-")
+
+
+def height_dependent(text):
+    """A group's particles depend on the height of its origin (a func comparing y with an absolute height): two
+    actors at different heights don't run the same (the rest only moves along with the origin)."""
+    return any(h in text for h in HEIGHT_FUNCS)
 
 
 def record_from_scene(sc, g, lib=None):
@@ -455,6 +476,7 @@ class Sim:
     def __init__(self, rec, seed=1, origin=(0.0, 0.0, 0.0), cap=CAP):
         self.name = rec.get("name", "")
         self.seed, self.cap = int(seed), int(cap)
+        self.max_ckpt = MAX_CHECKPOINTS          # (All in level: fewer each, many sims at once)
         self.origin = np.array(origin, np.float64)
         parts = rec.get("parts") or {}
         ids = sorted(parts)
@@ -578,7 +600,7 @@ class Sim:
             self._spawn(k, s4, s5)
         self._flush()
         self._update()
-        if self.frame % CHECKPOINT == 0 and self.frame not in self.ckpt and len(self.ckpt) < MAX_CHECKPOINTS:
+        if self.frame % CHECKPOINT == 0 and self.frame not in self.ckpt and len(self.ckpt) < self.max_ckpt:
             self.ckpt[self.frame] = self._snapshot()
 
     def _spawn(self, k, s4, s5):
@@ -873,6 +895,26 @@ def quads(sim, forward=None, distortion=True):
     (6 vertices a quad; positions in Blender meters; ofs = the camera-facing offset the shader adds along the
     view's right / up). forward: the view direction (alpha-blended ones drawn back to front). distortion: draw
     distortion particles (a ring) or leave them out (Options > Show distortion)."""
+    return [(tk, b, expand(d, b, forward)) for tk, b, d in quad_parts(sim, distortion)]
+
+
+def expand(d, blend, forward=None):
+    """quad_parts' quads -> vertex arrays (alpha-blended ones sorted back to front along forward)."""
+    pos, ofs, col = d["pos"], d["ofs"], d["col"]
+    if blend == ALPHA and forward is not None and len(pos) > 1:
+        c = d["center"]
+        o = np.argsort(-(c[:, 0] * forward[0] + c[:, 1] * forward[1] + c[:, 2] * forward[2]), kind="stable")
+        pos, ofs, col = pos[o], ofs[o], col[o]
+    V = _CORNER
+    return {"pos": pos[:, V, :].reshape(-1, 3).astype(np.float32),
+            "ofs": ofs[:, V, :].reshape(-1, 2).astype(np.float32),
+            "col": np.repeat(col, 6, axis=0).astype(np.float32),
+            "uv": np.tile(_UV[V], (len(pos), 1)).astype(np.float32)}
+
+
+def quad_parts(sim, distortion=True):
+    """The particles as quads, unsorted, 4 corners each: [(texture key, blend, {"pos" (n, 4, 3), "ofs" (n, 4, 2),
+    "col" (n, 4), "center" (n, 3)})] (Blender meters, where the sim runs)."""
     S = sim.S
     if not S.shape[1]:
         return []
@@ -891,9 +933,6 @@ def quads(sim, forward=None, distortion=True):
     for key in sorted(set(zip(tex.tolist(), blend.tolist()))):
         sel = (tex == key[0]) & (blend == key[1])
         idx = np.nonzero(sel)[0]
-        if key[1] == ALPHA and forward is not None and len(idx) > 1:
-            d = forward[0] * center[0, idx] + forward[1] * center[1, idx] + forward[2] * center[2, idx]
-            idx = idx[np.argsort(-d, kind="stable")]
         n = len(idx)
         Ss = S[:, idx]
         pos = np.repeat(center[:, idx].T[:, None, :], 4, axis=1)          # (n, 4, 3)
@@ -923,15 +962,234 @@ def quads(sim, forward=None, distortion=True):
                     loc = np.array([_CU[k] * Ss[SX, t], np.zeros(len(t)), _CV[k] * Ss[SY, t]])
                     pos[t, k, :] = to_blender(Ss[X:Z + 1, t] + qrot(q, loc)).T
             col = (Ss[R:A + 1] * (2.0 / 255.0)).T
-        V = _CORNER
-        uv = np.tile(_UV[V], (n, 1))
-        data = {"pos": pos[:, V, :].reshape(-1, 3).astype(np.float32),
-                "ofs": ofs[:, V, :].reshape(-1, 2).astype(np.float32),
-                "col": np.repeat(col, 6, axis=0).astype(np.float32),
-                "uv": uv.astype(np.float32)}
         tk = sim.textures[key[0]] if 0 < key[0] < len(sim.textures) else ("ring" if key[0] == -1 else None)
-        out.append((tk, int(key[1]), data))
+        out.append((tk, int(key[1]), {"pos": pos, "ofs": ofs, "col": col, "center": center[:, idx].T}))
     return out
+
+
+# ── All in level: every particle actor of the level at once ────────────────────
+# One simulation per (group record, seed): actors launching the same group share it, each drawn moved by (its place -
+# the simulation's origin). Exact: the simulation only uses its origin as a translation (launch positions, track-root)
+# except the funcs comparing y with an absolute height (check-drop-level-* / check-water-level-*): those groups are
+# shared only by actors at the same height. (Same seed: the copies of a group play in step; in the game each copy
+# draws its own random numbers.)
+PC_BOUNDS = 8.0            # the PC port's is-visible?: the group's bounds sphere x 8 (ps2-parts? off, its default)
+TOTAL_CAP = 60000          # particles kept by all the simulations together (each its share, at least SIM_MIN_CAP)
+SIM_MIN_CAP = 1500
+LEVEL_CKPT = 240           # scrubbing checkpoints shared by all the simulations (each at least 4)
+STEP_BUDGET_S = 0.010      # simulation time a tick: past it the other groups wait (next ticks: the most behind first)
+MAX_CATCHUP = 3            # frames a waiting group steps at once (more: dropped, like the clock's)
+SEEN_S = 0.5               # a group out of every view (and range) for this long isn't simulated (frozen)
+LOD = ((100.0, 4), (50.0, 2))   # beyond (m from the view): its vertices rebuilt every k frames (its sim: every one)
+
+
+class Shared:
+    """A simulation and what it needs to be drawn at its actors."""
+    __slots__ = ("sim", "origin", "bc", "br", "always", "label", "lag", "seen", "dist", "qparts", "qframe", "qdist")
+
+    def __init__(self, sim, origin, bounds, always, label=""):
+        self.sim, self.label = sim, label
+        self.origin = np.array(origin, np.float64)            # (Blender meters: where it runs)
+        bx, by, bz, r = bounds
+        self.bc = np.array((bx, -bz, by), np.float64)        # (bounds centre from the actor, Blender meters)
+        self.br = r * PC_BOUNDS
+        self.always = bool(always or r <= 0.0)               # (radius 0 / always-draw / screen-space: never culled)
+        self.lag, self.seen, self.dist = 0, None, 0.0
+        self.qparts, self.qframe, self.qdist = None, -1, None
+
+
+_UV6 = [np.zeros((0, 2), np.float32)]
+
+
+def _uv6(n):
+    """The uvs of n quads (6 vertices each; one array grown as needed, sliced)."""
+    if len(_UV6[0]) < 6 * n:
+        _UV6[0] = np.tile(_UV[_CORNER], (max(n, 2 * len(_UV6[0]) // 6), 1)).astype(np.float32)
+    return _UV6[0][:6 * n]
+
+
+def lod_every(dist):
+    return next((k for d, k in LOD if dist > d), 1)
+
+
+class Multi:
+    """All in level: the shared simulations (sims: key -> Shared) and the actors drawing them (users: [(actor,
+    key)]). Plays like a Sim (frame / count / step / seek / reset): frame is the preview's clock; a group out of
+    view waits (frozen) and goes on from there."""
+    name = "(all in level)"
+
+    def __init__(self, seed=1):
+        self.seed = int(seed)
+        self.frame = 0
+        self.tick = 0                          # (bumped by every change of what is drawn)
+        self.sims, self.users, self.problems, self.who = {}, [], [], None
+        self.waited = 0
+        self.stats = {"shown": 0, "frustum": 0, "range": 0}
+
+    def set_limits(self):
+        n = max(1, len(self.sims))
+        for e in self.sims.values():
+            e.sim.cap = min(CAP, max(SIM_MIN_CAP, TOTAL_CAP // n))
+            e.sim.max_ckpt = max(4, LEVEL_CKPT // n)
+
+    @property
+    def notes(self):
+        out = set(self.problems)
+        for e in self.sims.values():
+            out |= {f"{e.label}: {n}" for n in e.sim.notes}
+        return out
+
+    @property
+    def count(self):
+        return sum(self.sims[k].sim.count for _a, k in self.users)
+
+    @property
+    def capped(self):
+        return any(e.sim.capped for e in self.sims.values())
+
+    def continuous(self):
+        return any(e.sim.continuous() for e in self.sims.values())
+
+    def idle(self):
+        return all(e.sim.idle() for e in self.sims.values())
+
+    def reset(self):
+        for e in self.sims.values():
+            e.sim.reset()
+            e.lag, e.qframe = 0, -1
+        self.frame = 0
+        self.tick += 1
+
+    def seek(self, n):
+        n = max(0, int(n))
+        for e in self.sims.values():
+            e.sim.seek(n)
+            e.lag, e.qframe = 0, -1
+        self.frame = n
+        self.tick += 1
+
+    def step(self):
+        self.advance(1)
+
+    def advance(self, n, budget=None, now=None):
+        """n frames on: every group seen lately (or never culled yet) steps, nearest first; past budget (s) the
+        rest wait (lag), stepped first next time (up to MAX_CATCHUP frames made up; more: dropped)."""
+        if n <= 0:
+            return
+        self.frame += n
+        self.tick += 1
+        now = time.perf_counter() if now is None else now
+        act = [e for e in self.sims.values() if e.seen is None or now - e.seen < SEEN_S]
+        act.sort(key=lambda e: e.dist / (1.0 + e.lag))
+        t0 = time.perf_counter()
+        self.waited = 0
+        for i, e in enumerate(act):
+            if budget is not None and i and time.perf_counter() - t0 > budget:     # (the first always steps)
+                e.lag += n
+                self.waited += 1
+                continue
+            for _ in range(n + min(e.lag, MAX_CATCHUP)):
+                e.sim.step()
+            e.lag = 0
+
+    def cull(self, pos, pm, eye=None, rng=0.0, now=None):
+        """The actors drawn in a view: the game's is-visible? on each group's bounds sphere at its actor (the
+        view's 4 side planes, no near / far; radius x PC_BOUNDS) and, a preview-only cut, within rng meters of
+        the eye (perspective views; 0: no limit). pos: {actor: Blender location}; pm: the view's 4x4 perspective
+        matrix. Marks their groups seen. -> [(Shared, offsets (k, 3): actor - origin)]"""
+        now = time.perf_counter() if now is None else now
+        us = [(a, k) for a, k in self.users if a in pos]
+        if not us:
+            self.stats = {"shown": 0, "frustum": 0, "range": 0}
+            return []
+        E = [self.sims[k] for _a, k in us]
+        P = np.array([pos[a] for a, _k in us], np.float64).reshape(-1, 3)
+        C = P + np.array([e.bc for e in E])
+        rad = np.array([e.br for e in E])
+        always = np.array([e.always for e in E])
+        for e in E:
+            if e.seen is None:                 # (tested once: from now on simulated only while seen)
+                e.seen = -1e9
+        m = np.asarray(pm, np.float64)
+        pl = np.array([m[3] + m[0], m[3] - m[0], m[3] + m[1], m[3] - m[1]])
+        pl /= np.maximum(np.linalg.norm(pl[:, :3], axis=1), 1e-12)[:, None]
+        inview = always | ((C @ pl[:, :3].T + pl[:, 3]) >= -rad[:, None]).all(axis=1)
+        if eye is not None:
+            dist = np.maximum(np.linalg.norm(C - np.asarray(eye, np.float64), axis=1) - rad, 0.0)
+        else:
+            dist = np.zeros(len(us))
+        near = dist <= rng if rng > 0.0 and eye is not None else np.ones(len(us), bool)
+        show = inview & near
+        self.stats = {"shown": int(show.sum()), "frustum": int((~inview).sum()), "range": int((inview & ~near).sum())}
+        out = {}
+        for i in np.nonzero(show)[0]:
+            e = E[i]
+            hit = out.get(id(e))
+            if hit is None:
+                e.seen, e.dist = now, float(dist[i])
+                hit = out[id(e)] = (e, [])
+            else:
+                e.dist = min(e.dist, float(dist[i]))
+            hit[1].append(P[i] - e.origin)
+        return [(e, np.array(o)) for e, o in out.values()]
+
+    def vertices(self, shown, forward=None, distortion=False):
+        """The vertex arrays of the shown actors, one per (texture, blend) for them all: [(texture key, blend,
+        data)] (alpha ones sorted back to front together). A far group's quads are rebuilt every LOD frames."""
+        acc = {}
+        for e, offs in shown:
+            f = e.sim.frame
+            if (e.qparts is None or e.qdist != distortion or f < e.qframe
+                    or f - e.qframe >= lod_every(e.dist)):
+                e.qparts = [(tk, b, {k: v.astype(np.float32) for k, v in d.items()})
+                            for tk, b, d in quad_parts(e.sim, distortion)]
+                e.qframe, e.qdist = f, distortion
+            for tk, b, d in e.qparts:
+                acc.setdefault((tk, b), []).append((d, offs))
+        out = []
+        V = _CORNER
+        sort = forward is not None
+        for (tk, b), lst in acc.items():
+            if b != ALPHA or not sort:
+                # order-free blends: each copy = its group's vertices (expanded once a frame) + its offset
+                pos, ofs, col = [], [], []
+                for d, offs in lst:
+                    if "pos6" not in d:
+                        d["pos6"] = d["pos"][:, V, :].reshape(-1, 3)
+                        d["ofs6"] = d["ofs"][:, V, :].reshape(-1, 2)
+                        d["col6"] = np.repeat(d["col"], 6, axis=0)
+                    k = len(offs)
+                    pos.append((d["pos6"][None] + offs.astype(np.float32)[:, None, :]).reshape(-1, 3))
+                    ofs.append(np.tile(d["ofs6"], (k, 1)) if k > 1 else d["ofs6"])
+                    col.append(np.tile(d["col6"], (k, 1)) if k > 1 else d["col6"])
+                cat = (lambda a: np.concatenate(a) if len(a) > 1 else a[0])
+                pos, ofs, col = cat(pos), cat(ofs), cat(col)
+                out.append((tk, b, {"pos": pos, "ofs": ofs, "col": col, "uv": _uv6(len(pos) // 6)}))
+                continue
+            # alpha: every copy's quads as (base quad, offset), sorted back to front together, one gather each
+            base, qs, offs_q, start = [], [], [], 0
+            for d, offs in lst:
+                n = len(d["pos"])
+                base.append(d)
+                qs.append(np.tile(np.arange(start, start + n), len(offs)))
+                offs_q.append(np.repeat(offs.astype(np.float32), n, axis=0))
+                start += n
+            bd = {k: np.concatenate([d[k] for d in base]) if len(base) > 1 else base[0][k]
+                  for k in ("pos", "ofs", "col", "center")}
+            q = np.concatenate(qs) if len(qs) > 1 else qs[0]
+            off = np.concatenate(offs_q) if len(offs_q) > 1 else offs_q[0]
+            if len(q) > 1:
+                fw = np.asarray(forward, np.float32)
+                o = np.argsort(-(np.take(bd["center"] @ fw, q) + off @ fw), kind="stable")
+                q, off = q[o], off[o]
+            n = len(q)
+            g = (q[:, None] * 4 + V[None, :]).ravel()          # (the base corner of each vertex)
+            pos = np.take(bd["pos"].reshape(-1, 3), g, axis=0)
+            pos.reshape(n, 6, 3)[...] += off[:, None, :]
+            out.append((tk, b, {"pos": pos, "ofs": np.take(bd["ofs"].reshape(-1, 2), g, axis=0),
+                                "col": np.repeat(np.take(bd["col"], q, axis=0), 6, axis=0), "uv": _uv6(n)}))
+        out.sort(key=lambda x: (_ORDER[x[1]], str(x[0])))
+        return out
 
 
 # ── textures (the game's PNG when the decompiler wrote them, else a soft dot) ──
@@ -1056,14 +1314,19 @@ from . import custom_actors as CA                   # noqa: E402
 
 _PV = {"sim": None, "playing": False, "sig": None, "key": None, "label": "", "src": "", "where": None,
        "error": "", "origin": None, "t0": 0.0, "f0": 0, "step_ms": 0.0, "build_ms": 0.0, "draw_ms": 0.0, "gen": 0,
-       "bkey": None, "batches": [], "timer": False, "handle": None}
+       "bkey": None, "batches": [], "timer": False, "handle": None, "scan_t": 0.0}
 _GPU = {"shader": None, "tex": {}, "failed": False}
 
 SOURCES = [("EDITOR", "Editor group", "The part group last picked in the editor (Part Files & Groups)"),
-           ("ACTOR", "Particle actor", "The selected particle actor's group (part-spawner), where it is placed (no "
+           ("ACTOR", "Selected actor", "The selected particle actor's group (part-spawner), where it is placed (no "
                                        "particle actor selected: the one previewed last)"),
-           ("GAME", "Game group", "A group of one of the game's particle files")]
-SRC_TEXT = {"EDITOR": "editor group", "ACTOR": "particle actor", "GAME": "game group"}
+           ("GAME", "Game group", "A group of one of the game's particle files"),
+           ("LEVEL", "All in level", "Every particle actor of the active level (part-spawners and other actors with a "
+                                     "particle group), each at its place")]
+SRC_TEXT = {"EDITOR": "editor group", "ACTOR": "particle actor", "GAME": "game group", "LEVEL": "all in level"}
+SOURCE_ROWS = (("EDITOR", "GAME"), ("ACTOR", "LEVEL"))      # (the panel: 2 a row)
+RESCAN_S = 0.5                                  # All in level: the level's actors read again this often (and on
+                                                # every scene change; a group picked by a custom prop sends none)
 
 
 def _lib():
@@ -1142,6 +1405,36 @@ def _actor(ctx, pv):
     return bpy.data.objects.get(pv.actor) if pv.actor else None
 
 
+NEED_LIB = ": Play reads the game's particles"
+NO_LEVEL_ACTORS = "No particle actors (part-spawner ...) in the active level"
+
+
+def _group_source(sc, lib, who, grp, kind):
+    """An actor's group -> (function giving its record, "") or (None, what's wrong). A vanilla file's group is the
+    game's (even with a .blend copy of the same name)."""
+    g = sc.og_part_groups.get(grp) if kind != "game" else None
+    if g is not None:
+        return (lambda: record_from_scene(sc, g, lib)), ""
+    if kind == "blend":
+        return None, f"{who}: no part group '{grp}' in this .blend"
+    if lib is None:
+        return None, f"{who} launches the game's {grp}{NEED_LIB}"
+    if grp not in lib.groups:
+        return None, f"{who}: no group '{grp}' in the game or in the .blend"
+    return (lambda: record_from_lib(lib, grp)), ""
+
+
+def level_actors(sc):
+    """[(actor name, group, kind)] of the active level's particle actors with a group (see actor_source)."""
+    from .collections import _level_objects
+    out = []
+    for o in _level_objects(sc):
+        s = actor_source(o)
+        if s:
+            out.append((o.name, s[0], s[1]))
+    return out
+
+
 def resolve(ctx, lib=None):
     """What the preview shows: {"label", "src", "where" (actor name or None: the 3D cursor), "rec" (a function
     giving the record)} or {"error"}."""
@@ -1161,19 +1454,15 @@ def resolve(ctx, lib=None):
         s = actor_source(o)
         if not s:
             return {"error": f"{o.name}: no particle group picked"}
-        grp, kind = s
-        g = sc.og_part_groups.get(grp) if kind != "game" else None     # (a vanilla file's group: the game's)
-        if g is not None:
-            return {"label": grp, "src": f"{SRC_TEXT['ACTOR']} {o.name}", "where": o.name,
-                    "rec": lambda: record_from_scene(sc, g, lib)}
-        if kind == "blend":
-            return {"error": f"{o.name}: no part group '{grp}' in this .blend"}
-        if lib is None:
-            return {"error": f"{o.name} launches the game's {grp}: Play reads the game's particles", "need_lib": True}
-        if grp not in lib.groups:
-            return {"error": f"{o.name}: no group '{grp}' in the game or in the .blend"}
-        return {"label": grp, "src": f"{SRC_TEXT['ACTOR']} {o.name}", "where": o.name,
-                "rec": lambda: record_from_lib(lib, grp)}
+        fn, err = _group_source(sc, lib, o.name, *s)
+        if fn is None:
+            return {"error": err, "need_lib": True} if lib is None and err.endswith(NEED_LIB) else {"error": err}
+        return {"label": s[0], "src": f"{SRC_TEXT['ACTOR']} {o.name}", "where": o.name, "rec": fn}
+    if pv.source == "LEVEL":
+        n = len(level_actors(sc))
+        if not n:
+            return {"error": NO_LEVEL_ACTORS}
+        return {"label": "All in level", "src": f"{n} particle actor{'s' * (n != 1)}", "where": None, "rec": None}
     if lib is None:
         return {"error": "Read the game's particles to pick one of its groups", "need_lib": True}
     grp = pv.game_group
@@ -1202,6 +1491,8 @@ def sync(ctx, allow_lib=False, force=False):
     if lib is None and allow_lib:
         from .particles_ui import get_lib
         lib = get_lib()
+    if pv.source == "LEVEL":
+        return _sync_level(ctx, pv, lib, force)
     who = ""
     if pv.source == "ACTOR":                    # (the actor and its group as they are now: follows every change)
         o = _actor(ctx, pv)
@@ -1242,6 +1533,87 @@ def sync(ctx, allow_lib=False, force=False):
             sim.seek(old.frame)
 
 
+_RECS: dict = {}                                # (id(lib), group) -> (record, signature, height-dependent)
+
+
+def _rec_entry(rec):
+    t = repr(rec)
+    return rec, hash(t), height_dependent(t)
+
+
+def _sync_level(ctx, pv, lib, force=False):
+    """All in level: the level's particle actors read again on a scene change / every RESCAN_S; a simulation kept
+    while its group's record, the seed (and its height when it matters) are the same, else built again."""
+    m = _PV["sim"] if isinstance(_PV["sim"], Multi) else None
+    now = time.perf_counter()
+    key = ("LEVEL", CA._GEN[0], pv.seed, id(lib))
+    if not force and m is not None and key == _PV["key"] and now - _PV["scan_t"] < RESCAN_S:
+        return
+    sc = ctx.scene
+    found = tuple(level_actors(sc))
+    _PV["scan_t"] = now
+    if not force and m is not None and key == _PV["key"] and found == m.who:
+        return                                   # (same actors, same groups; their places: read when drawn)
+    _PV["key"] = key
+    if not found:
+        _PV.update(error=NO_LEVEL_ACTORS, sim=None, sig=None, bkey=None, batches=[])
+        return
+    t = time.perf_counter()
+    recs, sims, users, problems = {}, {}, [], []
+    for name, grp, kind in found:
+        r = recs.get((grp, kind))
+        if r is None:
+            fn, err = _group_source(sc, lib, name, grp, kind)
+            if fn is None:                       # (not kept: each actor its own message)
+                problems.append(err)
+                continue
+            try:
+                if kind != "game" and grp in sc.og_part_groups:
+                    r = _rec_entry(fn())         # (the .blend's: read again, edits restart it)
+                else:
+                    r = _RECS.get((id(lib), grp))
+                    if r is None:
+                        if len(_RECS) > 1000:
+                            _RECS.clear()
+                        r = _RECS[(id(lib), grp)] = _rec_entry(fn())
+            except Exception as e:
+                problems.append(f"{name}: can't read {grp}: {e}")
+                continue
+            recs[(grp, kind)] = r
+        rec, sig, hdep = r
+        o = bpy.data.objects.get(name)
+        loc = np.array(o.matrix_world.translation, np.float64)
+        k = (sig, pv.seed, round(float(loc[2]), 4) if hdep else None)
+        e = sims.get(k) or (m.sims.get(k) if m is not None else None)
+        if e is None:
+            fl = rec.get("flags") or []
+            try:
+                sim = Sim(rec, seed=pv.seed, origin=_game_units(loc))
+            except Exception as ex:
+                problems.append(f"{name}: can't run {grp}: {ex}")
+                continue
+            e = Shared(sim, loc, bounds_of(rec), "always-draw" in fl or "screen-space" in fl, rec.get("name", grp))
+        sims[k] = e
+        users.append((name, k))
+    if not users:
+        _PV.update(error=problems[0] if problems else NO_LEVEL_ACTORS, sim=None, sig=None, bkey=None, batches=[])
+        return
+    fresh = m is None or m.seed != pv.seed
+    if m is None:
+        m = Multi(pv.seed)
+    m.sims, m.users, m.problems, m.who, m.seed = sims, users, problems, found, pv.seed
+    m.set_limits()
+    m.tick += 1
+    if fresh:
+        m.frame = 0
+        _PV["gen"] += 1
+        if _PV["playing"]:
+            _PV["f0"], _PV["t0"] = 0, time.perf_counter()
+    _PV.update(sim=m, error="", label="All in level", src=f"{len(users)} actors, {len(sims)} simulations",
+               where=None, origin=None, sig=None, bkey=None)
+    _PV["build_ms"] = (time.perf_counter() - t) * 1000.0
+
+
 def stop():
     _PV.update(sim=None, playing=False, sig=None, key=None, bkey=None, batches=[], error="")
 
@@ -1276,8 +1648,11 @@ def advance(n):
     if sim is None or n <= 0:
         return
     t = time.perf_counter()
-    for _ in range(n):
-        sim.step()
+    if isinstance(sim, Multi):
+        sim.advance(n, None if bpy.app.background else STEP_BUDGET_S)
+    else:
+        for _ in range(n):
+            sim.step()
     ms = (time.perf_counter() - t) * 1000.0 / n
     _PV["step_ms"] = ms if not _PV["step_ms"] else 0.8 * _PV["step_ms"] + 0.2 * ms
 
@@ -1483,6 +1858,38 @@ def _batches(sim, forward, distortion=False):
     return out
 
 
+def actor_places(m):
+    """{actor: its Blender location now} of an All in level preview's actors (follows moves; gone ones left out)."""
+    out = {}
+    for a, _k in m.users:
+        o = bpy.data.objects.get(a)
+        if o is not None:
+            out[a] = np.array(o.matrix_world.translation, np.float64)
+    return out
+
+
+def view_eye(rv3d):
+    """A perspective view's eye (Blender meters); None for an orthographic view (no range)."""
+    return np.array(rv3d.view_matrix.inverted().translation, np.float64) if rv3d.is_perspective else None
+
+
+def _multi_batches(ctx, rv3d, m, forward, distortion=False):
+    """All in level: the shown actors (culled for this view), one batch per (texture, blend) for them all."""
+    pv = ctx.window_manager.og_part_preview
+    shown = m.cull(actor_places(m), rv3d.perspective_matrix, view_eye(rv3d), pv.level_range)
+    key = (_PV["gen"], m.tick, tuple(round(f, 1) for f in forward), distortion,
+           tuple((id(e), o.tobytes()) for e, o in shown))
+    if _PV["bkey"] == key:
+        return _PV["batches"]
+    from gpu_extras.batch import batch_for_shader
+    t = time.perf_counter()
+    sh = _shader()
+    out = [(tk, b, batch_for_shader(sh, "TRIS", d)) for tk, b, d in m.vertices(shown, forward, distortion)]
+    _PV["batches"], _PV["bkey"] = out, key
+    _PV["draw_ms"] = (time.perf_counter() - t) * 1000.0
+    return out
+
+
 def _draw():
     if _PV["sim"] is None:
         return
@@ -1500,17 +1907,23 @@ def _draw():
         if sh is None:
             return
         import gpu
+        from mathutils import Matrix
         vm = rv3d.view_matrix
         right, up, fwd = vm[0][:3], vm[1][:3], (-vm[2][0], -vm[2][1], -vm[2][2])
-        batches = _batches(sim, fwd, show_distortion(ctx))
-        off = _origin_now(ctx, _PV["where"]) - _PV["origin"]
+        if isinstance(sim, Multi):
+            batches = _multi_batches(ctx, rv3d, sim, fwd, show_distortion(ctx))
+            mat = rv3d.perspective_matrix          # (each actor's offset: in the vertices)
+        else:
+            batches = _batches(sim, fwd, show_distortion(ctx))
+            mat = rv3d.perspective_matrix @ Matrix.Translation(_origin_now(ctx, _PV["where"]) - _PV["origin"])
+        if not batches:
+            return
         blend0 = gpu.state.blend_get()
         depth0 = gpu.state.depth_test_get()
         gpu.state.depth_test_set("LESS_EQUAL")
         gpu.state.depth_mask_set(False)
         sh.bind()
-        from mathutils import Matrix
-        sh.uniform_float("viewProjectionMatrix", rv3d.perspective_matrix @ Matrix.Translation(off))
+        sh.uniform_float("viewProjectionMatrix", mat)
         sh.uniform_float("camRight", right)
         sh.uniform_float("camUp", up)
         for tk, blend, b in batches:
@@ -1628,6 +2041,11 @@ class OGPartPreview(bpy.types.PropertyGroup):
                       description="The preview's random numbers (the same seed plays the same way)")
     seed_random: BoolProperty(name="Random", default=False,
                               description="A new random seed each time the preview loops")
+    level_range: FloatProperty(name="Range (m)", default=200.0, min=0.0, soft_max=1000.0, precision=0, step=1000,
+                               update=lambda self, ctx: _redraw(),
+                               description="All in level: groups farther than this from the view aren't simulated or "
+                                           "drawn (a preview-only cut; the game only skips groups out of the view). "
+                                           "0: no limit")
 
 
 class OG_OT_PartPreviewPlay(bpy.types.Operator):
@@ -1686,7 +2104,13 @@ def _grey(l, text, icon="INFO"):
 def draw_preview(l, ctx):
     pv = ctx.window_manager.og_part_preview
     draw_controls(l)
-    l.row(align=True).prop(pv, "source", expand=True)
+    c = l.column(align=True)
+    for row in SOURCE_ROWS:
+        r = c.row(align=True)
+        for s in row:
+            r.prop_enum(pv, "source", s)
+    if pv.source == "LEVEL":
+        l.prop(pv, "level_range")
     lib = _lib()
     if pv.source == "GAME":
         if lib is None:
@@ -1700,7 +2124,14 @@ def draw_preview(l, ctx):
     if sim is not None:
         b.label(text=f"Previewing: {_PV['label']} ({_PV['src']})", icon="PARTICLES")
         w = _PV["where"]
-        _grey(b, f"At {w}, where it is placed" if w else "At the 3D cursor", "PIVOT_CURSOR" if not w else "EMPTY_AXIS")
+        if isinstance(sim, Multi):
+            st = sim.stats
+            _grey(b, "Each at its actor's place", "EMPTY_AXIS")
+            _grey(b, f"Shown {st['shown']} of {len(sim.users)} (out of view {st['frustum']}, beyond range "
+                     f"{st['range']})" + (f", {sim.waited} waiting" if sim.waited else ""), "HIDE_OFF")
+        else:
+            _grey(b, f"At {w}, where it is placed" if w else "At the 3D cursor",
+                  "PIVOT_CURSOR" if not w else "EMPTY_AXIS")
         r = b.row(align=True)
         r.prop(pv, "frame")
         r.label(text=f"{sim.frame / 60.0:.2f} s")
@@ -1715,7 +2146,8 @@ def draw_preview(l, ctx):
             _grey(b, r["error"])
         else:
             b.label(text=f"Will preview: {r['label']} ({r['src']})", icon="PARTICLES")
-            _grey(b, f"At {r['where']}, where it is placed" if r["where"] else "At the 3D cursor", "BLANK1")
+            _grey(b, f"At {r['where']}, where it is placed" if r["where"] else (
+                "Each at its actor's place" if pv.source == "LEVEL" else "At the 3D cursor"), "BLANK1")
     r = l.row(align=True)
     r.prop(pv, "loop")
     s = r.row(align=True)
@@ -1755,6 +2187,8 @@ def draw_actor(layout, ctx, o):
     sim = _PV["sim"]
     if sim is not None and _PV["where"] == o.name:
         _grey(b, f"Frame {sim.frame} ({sim.frame / 60.0:.1f} s), {sim.count} particles", "TIME")
+    elif isinstance(sim, Multi) and any(a == o.name for a, _k in sim.users):
+        _grey(b, "In the All in level preview (Play here: this one alone)", "TIME")
 
 
 class OG_PT_PartPreview(bpy.types.Panel):
@@ -1804,6 +2238,7 @@ def unregister_props():
     _GPU.update(shader=None, tex={}, failed=False)
     _ENUMS.clear()
     _ACT.clear()
+    _RECS.clear()
     from . import particles as P
     if _on_edit in P.EDIT_HOOKS:
         P.EDIT_HOOKS.remove(_on_edit)
