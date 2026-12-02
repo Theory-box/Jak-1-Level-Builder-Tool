@@ -327,6 +327,12 @@ class OGBakeSettings(bpy.types.PropertyGroup):
     apply_effects: bpy.props.BoolProperty(
         name="Apply effects", default=False,
         description="After the bake, each mesh's Effects After Bake (Object Controls > Vertex Colors) run in order")
+    use_color_from: bpy.props.BoolProperty(
+        name="Copy colour from", default=False,
+        description="After the bake (before the effects): meshes with a colour attribute of this exact name take "
+                    "its hue and saturation; the bake gives the brightness. Others keep the bake as it is")
+    color_from: bpy.props.StringProperty(name="Attribute", default="",
+                                         description="Name of the colour attribute painted with the colours")
     fix_after_bake: bpy.props.BoolProperty(
         name="Apply after every bake", default=False,
         description="The ticked fixes are the last step of every bake (after curve and blur)")
@@ -527,6 +533,35 @@ def alpha_source(mesh, attr_name):
     return cas.get(ALPHA_ATTR)
 
 
+def layer_values(mesh, src, domain):
+    """The source layer's RGBA on `domain` (face corners / points)."""
+    vals, _ = _read(src)
+    if src.domain == domain:
+        return vals
+    lv = loop_verts(mesh)
+    if src.domain == "POINT" and domain == "CORNER":
+        return vals[lv]
+    if src.domain == "CORNER" and domain == "POINT":   # mean of each vertex's corners
+        n = np.bincount(lv, minlength=len(mesh.vertices))
+        out = np.stack([np.bincount(lv, weights=vals[:, c], minlength=len(mesh.vertices)) for c in range(4)], 1)
+        return np.where(n[:, None] > 0, out / np.maximum(n, 1)[:, None], 1.0).astype(np.float32)
+    return None
+
+
+def color_from(cols, src):
+    """Copy colour from: the source's hue and saturation with the bake's value (HSV), rgb only.
+    (rgb = V * (1 - S + S * C), C = the source's colour stretched to 0..1: no hue maths, greys stay grey)"""
+    rgb = src[:, :3]
+    mx, mn = rgb.max(1), rgb.min(1)
+    rng = mx - mn
+    s = np.where(mx > 0, rng / np.maximum(mx, 1e-8), 0.0)
+    c = np.where(rng[:, None] > 0, (rgb - mn[:, None]) / np.maximum(rng, 1e-8)[:, None], 1.0)
+    v = cols[:, :3].max(1)
+    out = cols.copy()
+    out[:, :3] = v[:, None] * (1.0 - s[:, None] + s[:, None] * c)
+    return out
+
+
 def alpha_values(mesh, src, domain):
     """The source layer's alpha on `domain` (face corners / points)."""
     vals, _ = _read(src)
@@ -577,6 +612,13 @@ def post_process(obj, settings, mapping, emitted, attrs=(BAKE_ATTR,), luts=None)
                         settings.blur_keep_sharp, settings.blur_angle if settings.blur_auto_sharp else None, sf)
         if settings.fix_after_bake and _palette.fixes_on(settings):
             cols = _palette.apply_fixes(cols, settings)
+        # Copy colour from: the painted layer's hue / saturation (before the effects, which run after this)
+        cname = settings.color_from.strip() if settings.use_color_from else ""
+        csrc = mesh.color_attributes.get(cname) if cname and cname != name else None
+        if csrc is not None:
+            cv = layer_values(mesh, csrc, attr.domain)
+            if cv is not None and len(cv) == len(cols):
+                cols = color_from(cols, cv)
         # last step: the user's alpha (the bake writes 1.0)
         src = alpha_source(mesh, name)
         if src is not None:
@@ -1494,6 +1536,10 @@ def draw_options(layout, level_col, scene=None):
                 sub = row.row(); sub.enabled = s.blur_auto_sharp
                 sub.prop(s, "blur_angle")
     box.prop(s, "ignore_vertex_colors")
+    row = box.row(align=True)
+    row.prop(s, "use_color_from")
+    sub = row.row(align=True); sub.enabled = s.use_color_from
+    sub.prop(s, "color_from", text="")
     box.prop(s, "apply_effects")
     row = box.row(align=True)
     row.prop(s, "auto_copy", text="")
