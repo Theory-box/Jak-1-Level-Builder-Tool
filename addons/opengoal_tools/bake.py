@@ -330,7 +330,8 @@ class OGBakeSettings(bpy.types.PropertyGroup):
                                              description="Its meshes (and its sub-collections') get the copied lighting")
     apply_effects: bpy.props.BoolProperty(
         name="Apply effects", default=False,
-        description="After the bake, each mesh's Effects After Bake (Object Controls > Vertex Colors) run in order")
+        description="After the bake, each mesh's Effects After Bake (Object Controls > Vertex Colors) run in order "
+                    "(custom actors' meshes: the OpenGOAL Actors tab's Light Baking one)")
     use_color_from: bpy.props.BoolProperty(
         name="Copy colour from", default=False,
         description="After the bake (before the effects): meshes with a colour attribute of this exact name take "

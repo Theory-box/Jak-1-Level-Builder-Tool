@@ -639,6 +639,8 @@ def sub(a, kind, create=False):
     c = next((x for x in a.collection.children if x.name == name), None)
     if c is None and create:
         c = bpy.data.collections.new(name)
+        if kind == "Collision":
+            c.hide_render = True     # collision shapes stay out of renders (still seen in the viewport)
         a.collection.children.link(c)
     return c
 
