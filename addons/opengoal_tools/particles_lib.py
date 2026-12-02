@@ -261,6 +261,7 @@ class Library:
 
 
 _CACHE = {}
+_DEF_RE = re.compile(r"^\(def(?:un|behavior)\s+([^\s()]+)", re.M)
 
 
 def _sources(root):
@@ -310,6 +311,19 @@ def library(root=None):
     if tf.is_file():
         for m in re.finditer(r"^\(def-tex\s+(\S+)\s+(\S+)\s+(\d+)\)", tf.read_text(encoding="utf-8", errors="replace"), re.M):
             textures[(m.group(1), m.group(2))] = int(m.group(3))
-    lib = Library(parts, groups, textures, files)
+    # the commands the launchers use: where their code is, and whether it's always loaded (in GAME.CGO)
+    game = set()
+    gd = root / "dgos" / "game.gd"
+    if gd.is_file():
+        game = set(re.findall(r'"([^"\s]+)\.o"', gd.read_text(encoding="utf-8", errors="replace")))
+    funcs = {}
+    for pr in parts.values():
+        for s in pr["specs"]:
+            if s[0] in ("func", "birth-func") and len(s) > 1:
+                v = s[1][1] if isinstance(s[1], list) and s[1][:1] == ["quote"] else s[1]
+                if isinstance(v, str) and v not in funcs:
+                    f = defs.get(v)
+                    funcs[v] = {"kind": s[0], "file": f, "always": bool(f) and Path(f).stem in game}
+    lib = Library(parts, groups, textures, files, funcs)
     _CACHE["lib"] = (key, lib)
     return lib
