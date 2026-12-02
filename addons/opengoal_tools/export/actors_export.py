@@ -394,6 +394,9 @@ def export_actor(scene, a, glb_only=False):
     red = [t for t, r in CA.checks(scene, a) if r]
     if red:
         return red[0]
+    if not (_data() / "goal_src" / "jak1").is_dir():
+        # (no / a wrong data folder: the glb went into a stray data/ tree next to Blender's working folder)
+        return f"No OpenGOAL data folder at {_data()}: set the install in the add-on's preferences"
     objs = CA.model_objects(a) + CA.used_meshes(a)
     if a.armature is not None and a.armature not in objs:
         objs.append(a.armature)
