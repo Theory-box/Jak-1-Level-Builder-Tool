@@ -35,6 +35,7 @@ of the project; a **Level Index** another level uses, and a **Vis Nickname** lon
 - Each level needs its own name, **Level Index** and vis nickname. The add-on picks free ones for new levels and
   shows a red warning in **Settings** if two levels clash.
 - Each level has its own checkpoints (named `CHECKPOINT_<nick>_start` so two levels can both have a "start").
+  Changing the nickname renames them (see [Level flow](level-flow.md#checkpoints-continue-points)).
 - Levels next to each other can load each other with load boundaries: see
   [Level flow](level-flow.md#load-boundaries).
 
@@ -79,7 +80,7 @@ At the top:
 |---|---|
 | **Name** | The level's name in the game files. Lowercase, dashes for spaces, 10 characters at most (longer names are cut, with a red warning). |
 | **Menu Name** | The level's name in the game's menus, used for its custom tasks. Blank: the level name. The search button picks an existing game text. See [Tasks](tasks.md). |
-| **Vis Nickname** | The 3-letter nickname used for the level's DGO / vis files. Blank: the first 3 letters of the name (without dashes). Must be different for every level. |
+| **Vis Nickname** | The 3-letter nickname used for the level's DGO / vis files. Blank: the first 3 letters of the name (without dashes). Must be different for every level. Changing it renames the level's `CHECKPOINT_<nick>_…` objects. |
 | **Level Index** | The level's number in the game's level list. Must not clash with vanilla levels or other custom levels: use 100 or more. |
 
 The grey line under them shows the **ISO** name (the DGO file name: the name without dashes, in capitals, 8

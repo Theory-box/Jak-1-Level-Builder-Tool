@@ -183,6 +183,9 @@ are advice. Every check and its fix: [Custom actors › Checks and troubleshooti
 
 - **Custom actor(s) … not exported yet: OpenGOAL Actors tab > Export** (the level build stops): the level places a
   custom actor that was never exported. Select it on the OpenGOAL Actors tab and click **Export This**.
+- **…: No OpenGOAL data folder at …: set the install in the add-on's preferences** (Export This / Export All
+  stops): the data folder isn't set or is wrong. Set the install ([Install](install.md#point-the-add-on-at-opengoal)),
+  then export again.
 - A custom actor looks old in game: it changed since its last export (its list row shows a refresh icon). Export it
   again, then build.
 - A custom actor placed in several levels crashes when one level unloads: set its **Code** to **Own file, always

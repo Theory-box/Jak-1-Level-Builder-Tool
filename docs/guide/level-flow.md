@@ -6,7 +6,9 @@ How the player moves through your level and between levels: checkpoints say wher
 
 ## Checkpoints (continue points)
 
-A checkpoint is a cone empty named `CHECKPOINT_<level>_<name>`. In game it is a *continue point* called `<level>-<name>`: where Jak spawns when the level starts, when he dies, or when the game loads a save there.
+A checkpoint is a cone empty named `CHECKPOINT_<level>_<name>`, `<level>` being the level's vis nickname. In game it is a *continue point* called `<level>-<name>`: where Jak spawns when the level starts, when he dies, or when the game loads a save there.
+
+Checkpoints follow the nickname: changing the level's **Vis Nickname** (or its name, when the nickname comes from it) renames its `CHECKPOINT_<old nick>_…` objects (and their cameras) to the new nickname, and links to them follow. A checkpoint whose new name is already taken keeps its old one.
 
 ### Add one
 
