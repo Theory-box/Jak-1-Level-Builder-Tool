@@ -370,7 +370,8 @@ def _export_glb(scene, objs, path):
             o.select_set(True)
         vl.objects.active = objs[0]
         bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, export_yup=True,
-                                  export_apply=False, export_skins=True, export_animations=True,
+                                  export_apply=scene.og_ca_settings.apply_modifiers,   # (the skin's Armature one isn't)
+                                  export_skins=True, export_animations=True,
                                   export_animation_mode="NLA_TRACKS", export_extras=False,
                                   export_vertex_color="ACTIVE", export_cameras=False, export_lights=False)
     finally:

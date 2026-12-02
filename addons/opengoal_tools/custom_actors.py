@@ -561,6 +561,9 @@ class OGCustomActorSettings(bpy.types.PropertyGroup):
     bone_fix: EnumProperty(name="Bone index fix", items=BONE_FIX, default="AUTO",
                            description="OpenGOAL 0.3.6+ binds each vertex to the bone before its own: the export "
                                        "adds an end joint and shifts the bone indices by one to counter it")
+    apply_modifiers: BoolProperty(name="Apply modifiers", default=True,
+                                  description="Export the models with their modifiers applied (Smooth by Angle's "
+                                              "sharp edges, Mirror, Bevel ...; the Armature one stays the skinning)")
 
 
 # ── collections / objects ──────────────────────────────────────────────────
@@ -3073,6 +3076,7 @@ class OG_PT_CaBuild(_Tab, bpy.types.Panel):
         sc = ctx.scene
         l = self.layout
         l.prop(sc.og_ca_settings, "bone_fix")
+        l.prop(sc.og_ca_settings, "apply_modifiers")
         from .versions import game_label
         g = l.column(); g.enabled = False; g.scale_y = 0.7
         g.label(text=f"OpenGOAL: {game_label()}", icon="INFO")
