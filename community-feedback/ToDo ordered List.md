@@ -133,6 +133,24 @@ Each particle actor should get a new "preview particle" in its settings as well 
 
 # Others
 ## Custom Actor additions
+### Export settings
+Export settings should probably be editable, or at least they should be changed a bit. At least to include "apply modifier", otherwise, a mesh with an "auto smooth" does not get his sharp edges. Which are pretty important for actor lighting and environement.
+
+Having to setup each actor's export settings wouldn't be ideal so maybe the few settings we might want to give to people should be in "build settings"
+### Light baking
+Light baking on custom actors is a bit different, as actors get lighten up by mood after. the baked light is usually there to generate things more like ambient occlusion and coloring some parts as wanted. So the light baking for actors should have slightly different options:
+- A checkbox to use the scene light/world (off by default) with explaination that it'll bake only AO while it's off.
+- Two select button, one would select all models part of the selected actor, the other select all models of all actors. To bake them all at once
+- Settings taken or not from the level light baking:
+  - All "bakes options"
+  - No "time of day" menu
+  - No "Color quantisation" menu
+- A "copy color from" with a name of an attribute (checkbox with a text input) 
+  - so that you can color a mesh on a specificly named attribute then the light baking will apply the colored attribute onto the baked pass.
+  - It applies the Hue and Saturation of the color attribute and then keep the "value" of the baked pass
+  - It'd only apply if the checkbox is on and if there's actually a color attribute of the exact same name. If the name is empty it also doesn't apply anything
+  - This pass would be done before the "apply effect after bake" pass
+  - This option should also be present in the normal level light baking options
 ### Buttons
 - More ways to select what activate the button:
   - Punch (for a button on a wall)
