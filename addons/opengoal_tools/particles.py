@@ -1,5 +1,5 @@
 """OpenGOAL Particles: the .blend's part files, part groups and particles (scene data, the GOAL text they write, the
-data operators; the tab comes in step 3).
+data operators; the tab is particles_ui.py).
 
 A part file (og_part_files) is a <name>-part.gc, loaded with the levels that use one of its groups or always
 (GAME.CGO). A part group (og_part_groups: the game's defpartgroup) is in a part file or in none (its code then goes
@@ -226,12 +226,44 @@ class OGPartItem(bpy.types.PropertyGroup):
     hour_mask_lit: StringProperty(options={"HIDDEN"})
 
 
+def _file_items(self, ctx):
+    sc = self.id_data
+    items = [("__none", "None", "In no part file: its code goes with the actor using it", "BLANK1", 0)]
+    items += [(f"F{i}", f.name, f"{f.name}.gc", "FILE_SCRIPT", i + 1) for i, f in enumerate(sc.og_part_files)]
+    _FILE_ENUM[:] = items                             # (Blender keeps no copy of dynamic enum strings)
+    return _FILE_ENUM
+
+
+_FILE_ENUM: list = []
+
+
+def _get_file_pick(self):
+    i = self.id_data.og_part_files.find(self.file) if self.file else -1
+    return i + 1 if i >= 0 else 0
+
+
+def _set_file_pick(self, v):
+    files = self.id_data.og_part_files
+    self.file = files[v - 1].name if 0 < v <= len(files) else ""
+
+
+def _item_picked(self, ctx):
+    """Selecting a group's item selects its particle (Particle panel)."""
+    sc = self.id_data
+    if 0 <= self.item_index < len(self.items):
+        i = sc.og_particles.find(self.items[self.item_index].particle)
+        if i >= 0 and sc.og_particle_index != i:
+            sc.og_particle_index = i
+
+
 class OGPartGroup(bpy.types.PropertyGroup):
     """A defpartgroup."""
     name: StringProperty(name="Name", update=_renamer("og_part_groups", "group-new", False),
                          description="The group's GOAL name (the part-spawner's art-name)")
     prev: StringProperty(options={"HIDDEN"})
     file: StringProperty(name="Part file", description="Its part file (empty: its code goes with the actor using it)")
+    file_pick: EnumProperty(name="File", items=_file_items, get=_get_file_pick, set=_set_file_pick,
+                            description="Its part file (None: its code goes with the actor using it)")
     id: IntProperty(name="Id", min=0, max=GROUP_MAX, description="Its group id (0: automatic)")
     source: StringProperty(options={"HIDDEN"}, description="The game file it was copied from")
     flag_local_clock: BoolProperty(name="Own clock", description=L.GROUP_FLAGS[0][1])
@@ -250,13 +282,69 @@ class OGPartGroup(bpy.types.PropertyGroup):
                           description="part-tracker only: how long it stays after (its particles finishing)")
     linger_lit: StringProperty(options={"HIDDEN"})
     items: CollectionProperty(type=OGPartItem)
-    item_index: IntProperty()
+    item_index: IntProperty(update=_item_picked)
+
+
+NUM_MODES = [("FIXED", "Fixed", "One value"),
+             ("RANDOM", "Random", "a + random x b (3 values: a + c x random x b)"),
+             ("STEPPED", "Stepped", "a + c x one of 0 .. b (b + 1 steps)"),
+             ("COPY", "Copy", "The value another field of its block got (same particle)")]
+
+
+def copy_default(field):
+    """The field a new :copy of field reads (scale-y -> scale-x, g -> r ...)."""
+    for a, b in (("-y", "-x"), ("-z", "-x"), ("-w", "-x")):
+        if field.endswith(a) and field[:-2] + b in L.FIELD:
+            return field[:-2] + b
+    if field in ("g", "b", "a"):
+        return "r"
+    if field in ("fade-g", "fade-b", "fade-a"):
+        return "fade-r"
+    if field in ("y", "z"):
+        return "x"
+    blk = L.FIELD.get(field, (0, field, "", ""))[2]
+    prev = [f[1] for f in L.FIELDS[:L.ORDER.get(field, 0)] if f[2] == blk]
+    return prev[-1] if prev else "scale-x"
+
+
+def _get_num_mode(self):
+    return {"FIXED": 0, "RANDOM": 1, "STEPPED": 2, "COPY": 3}.get(self.mode, 0)
+
+
+def _set_num_mode(self, v):
+    """Switch a number spec's form, keeping its first value and unit."""
+    new, old = NUM_MODES[v][0], self.mode
+    if new == old:
+        return
+    if new == "COPY":
+        self.copy_from = copy_default(self.field)
+        self.mode = "COPY"
+        return
+    vals, ints = list(self.vals), list(self.is_int)
+    u0 = self.unit0
+    if old not in NUMERIC:
+        self.count = 1
+    if new == "FIXED":
+        self.count = 1
+    elif new == "RANDOM":
+        vals[1] = 0.0
+        self.unit1, ints[1], self.lit1 = u0, ints[0], ""
+        self.count = 2
+    else:
+        vals[1], vals[2] = 1.0, vals[2] or 1.0
+        self.unit1, ints[1], self.lit1 = "NONE", True, ""
+        self.unit2, ints[2], self.lit2 = u0, ints[0], ""
+        self.count = 3
+    self.vals, self.is_int = vals, ints
+    self.mode = new
 
 
 class OGParticleSpec(bpy.types.PropertyGroup):
     """One :init-specs entry."""
     field: EnumProperty(name="Field", items=FIELD_ITEMS, default="num")
     mode: EnumProperty(name="Mode", items=MODES, default="FIXED")
+    num_mode: EnumProperty(name="Form", items=NUM_MODES, get=_get_num_mode, set=_set_num_mode,
+                           description="How the value is picked for each particle")
     count: IntProperty(name="Values", min=1, max=3, default=1)
     vals: FloatVectorProperty(name="Values", size=3, precision=4)
     unit0: EnumProperty(name="Unit", items=UNITS, default="NONE")
@@ -376,7 +464,10 @@ def spec_atoms(row, ids_by_name=None, problems=None, where=""):
         out = [f]
         for i in range(row.count):
             u = getattr(row, f"unit{i}")
-            lit = _num_lit(getattr(row, f"lit{i}"), row.vals[i], row.is_int[i])
+            v, ii = row.vals[i], row.is_int[i]
+            if ii and v != int(v):                    # (an int literal can't say 0.5: (meters 1) edited to 0.5)
+                ii = u == "NONE" and L.FIELD.get(f, (0, f, "", "float"))[3] == "int"
+            lit = _num_lit(getattr(row, f"lit{i}"), v, ii)
             out.append(lit if u == "NONE" else [_UNIT_GOAL[u], lit])
         return out
     if m == "COPY":
@@ -478,6 +569,47 @@ def auto_ids(rows, first, last, taken=()):
         out[r.name] = nxt if nxt <= last else None
         used.add(nxt)
     return out
+
+
+def launchers_of(p):
+    """The particle names a particle's next-launcher specs name."""
+    return [s.launcher for s in p.specs if s.mode == "LAUNCHER" and s.launcher]
+
+
+def group_chain(sc, g):
+    """A group's particles (names here) in chain order: its items', their bindings', then the next-launchers they
+    lead to (each once, loops included once)."""
+    todo = [it.particle for it in g.items] + [it.binding for it in g.items if it.binding]
+    out, seen, k = [], set(), 0
+    while k < len(todo):
+        n = todo[k]
+        k += 1
+        if n in seen:
+            continue
+        seen.add(n)
+        p = sc.og_particles.get(n)
+        if p is None:
+            continue
+        out.append(n)
+        todo += launchers_of(p)
+    return out
+
+
+def group_code(sc, g, gid, first_pid, problems=None):
+    """The GOAL text of a group and its particles: its id gid, its particles' (in chain order) set ids kept, the
+    automatic ones from first_pid."""
+    parts = [sc.og_particles[n] for n in group_chain(sc, g)]
+    mine = {q.name for q in parts}
+    taken = {p.id for p in sc.og_particles if p.id and p.name not in mine}     # (ids set by hand elsewhere)
+    ids = auto_ids(parts, first_pid, PART_MAX, taken)
+    if problems is None:
+        problems = []
+    for p in parts:
+        if ids[p.name] is None:
+            problems.append(f"particle {p.name}: no free id left below {PART_MAX + 1}")
+    ids = {k: v for k, v in ids.items() if v is not None}
+    text = [particle_to_goal(p, ids[p.name], ids, problems) for p in parts if p.name in ids]
+    return "\n\n".join(text + [group_to_goal(g, gid, ids, problems)])
 
 
 # ── from the game ────────────────────────────────────────────────────────────
@@ -766,16 +898,23 @@ class OG_OT_PartSpecAdd(bpy.types.Operator):
         p = _particle(ctx.scene, self.particle)
         if p is None:
             return {"CANCELLED"}
-        if any(s.field == self.field for s in p.specs):
+        if add_spec(p, self.field) is None:
             self.report({"WARNING"}, f"'{p.name}' already has :{self.field}")
             return {"CANCELLED"}
-        r = p.specs.add()
-        default_spec(r, self.field)
-        k = L.ORDER[self.field]
-        at = sum(L.ORDER.get(s.field, len(L.ORDER)) <= k for s in p.specs) - 1   # (its place in field order)
-        p.specs.move(len(p.specs) - 1, at)
-        p.spec_index = at
         return {"FINISHED"}
+
+
+def add_spec(p, field):
+    """A new spec (its default value) at its place in field order; None if p already has the field."""
+    if any(s.field == field for s in p.specs):
+        return None
+    r = p.specs.add()
+    default_spec(r, field)
+    k = L.ORDER[field]
+    at = sum(L.ORDER.get(s.field, len(L.ORDER)) <= k for s in p.specs) - 1   # (its place in field order)
+    p.specs.move(len(p.specs) - 1, at)
+    p.spec_index = at
+    return p.specs[at]
 
 
 def default_spec(row, field):
@@ -924,15 +1063,26 @@ CLASSES = (OGPartFile, OGPartItem, OGPartGroup, OGParticleSpec, OGParticle,
            OG_OT_PartImportParticles)
 
 _SCENE_PROPS = ("og_part_files", "og_part_file_index", "og_part_groups", "og_part_group_index",
-                "og_particles", "og_particle_index")
+                "og_particles", "og_particle_index", "og_part_focus")
+FOCUS = [("GROUP", "Part group", "The selected part group's settings"),
+         ("FILE", "Part file", "The selected part file's info (its groups are marked in the group list)")]
+
+
+def _focus(what):
+    def update(self, ctx):
+        if self.og_part_focus != what:
+            self.og_part_focus = what
+    return update
 
 
 def register_props():
     S = bpy.types.Scene
     S.og_part_files = CollectionProperty(type=OGPartFile)
-    S.og_part_file_index = IntProperty()
+    S.og_part_file_index = IntProperty(update=_focus("FILE"))
     S.og_part_groups = CollectionProperty(type=OGPartGroup)
-    S.og_part_group_index = IntProperty()
+    S.og_part_group_index = IntProperty(update=_focus("GROUP"))
+    S.og_part_focus = EnumProperty(name="Showing", items=FOCUS, default="GROUP",
+                                   description="Which list was picked last (the panels under it follow)")
     S.og_particles = CollectionProperty(type=OGParticle)
     S.og_particle_index = IntProperty()
 
