@@ -129,6 +129,7 @@ from . import pov as _pov_mod
 from . import moods as _moods
 from . import oceans as _oceans
 from . import custom_actors as _custom_actors
+from . import particles as _particles
 from . import project_file as _project_file
 from . import tasks as _tasks
 from . import game_text as _game_text
@@ -191,6 +192,7 @@ classes = (
     *_moods.CLASSES,
     *_oceans.CLASSES,
     *_custom_actors.CLASSES,
+    *_particles.CLASSES,
     *_project_file.CLASSES,
     *_tasks.CLASSES,
     *_game_text.CLASSES,
@@ -250,6 +252,7 @@ def register():
     _moods.register_props()
     _oceans.register_props()
     _custom_actors.register_props()
+    _particles.register_props()
     _required.register_handlers()
 
     # Audit results — registered after OGAuditResult is in classes tuple.
@@ -550,6 +553,7 @@ def unregister():
     _moods.unregister_props()
     _oceans.unregister_props()
     _custom_actors.unregister_props()
+    _particles.unregister_props()
     bpy.types.MATERIAL_PT_custom_props.remove(_draw_mat)
     try:
         from .panels.level import draw_text_editor_header as _draw_txt_hdr
