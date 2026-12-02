@@ -598,6 +598,9 @@ class OG_PT_ActorFields(Panel):
             box.label(text=pt.get("label", pid))
             for field in _db.panel_fields(etype, pid, visible_only=True):
                 _draw_field(box, sel, field, actor_info)
+        # Particle actors (an art-name group): Preview particle (Play / Pause / Stop)
+        from ..particles_preview import draw_actor
+        draw_actor(self.layout, ctx, sel)
 
 
 # Exported registry for __init__.py
