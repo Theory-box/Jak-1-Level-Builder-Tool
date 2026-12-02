@@ -2206,7 +2206,9 @@ class OG_UL_CaAnims(bpy.types.UIList):
             r.label(text="(no track)")
             return
         f0, f1 = track_range(t)
-        r.label(text=("idle  " if index == _first_included(data) else "") + f"{(f1 - f0) / 60:.1f} s")
+        # (the glTF keys are in seconds at the scene's frame rate; the game plays them at 60 fps)
+        fps = ctx.scene.render.fps / (ctx.scene.render.fps_base or 1.0)
+        r.label(text=("idle  " if index == _first_included(data) else "") + f"{(f1 - f0) / fps:.1f} s")
         b = r.row(align=True); b.scale_x = 0.55
         b.prop(item, "blend", text="")
         ad = data.armature.animation_data
@@ -2392,31 +2394,41 @@ class OG_PT_CaCollision(_Tab, bpy.types.Panel):
         g = box.column(); g.enabled = False; g.scale_y = 0.7
         g.label(text="The game checks Jak is inside it before the other collision", icon="INFO")
         box = l.box()
-        r = box.row(align=True)
-        r.prop(a, "nav_mode")
-        if a.nav_mode == "MANUAL":
-            no = nav_sphere_object(a)
-            if no is None:
-                box.operator("og.ca_sphere_add", text="Add the Nav Sphere", icon="ADD").nav = True
-                g = box.row(); g.enabled = False; g.scale_y = 0.7
-                g.label(text=f"Until then: {a.nav_value:.2f} m", icon="INFO")
-            else:
-                r = box.row(align=True)
-                r.operator("og.ca_select", text="", icon="RESTRICT_SELECT_OFF", emboss=False).name = no.name
-                r.label(text=f"{no.name}  ({sphere_radius(no):.2f} m)", icon="SPHERE")
-                r.operator("og.ca_sphere_remove", text="", icon="X", emboss=False).name = no.name
-        g = box.column(); g.enabled = False; g.scale_y = 0.7
-        if a.nav_mode == "NONE":
-            g.label(text="No nav sphere: nav enemies walk through it", icon="INFO")
+        if a.template == "nav_enemy":
+            # (a nav enemy's nav sphere is its Nav radius: the nav sphere settings aren't used for it)
+            g = box.column(); g.enabled = False; g.scale_y = 0.7
+            g.label(text=f"Nav sphere: the Nav Enemy panel's Nav radius ({a.nav_radius:.2f} m)", icon="INFO")
         else:
-            g.label(text="Nav sphere: nav enemies keep out (the game centres it on the main", icon="INFO")
-            g.label(text="sphere: only its radius counts)", icon="BLANK1")
-            g.label(text="Placed: link a nav mesh (Nav Mesh settings / nav-mesh-actor link)", icon="BLANK1")
+            _draw_nav_sphere(box, a)
         g = l.column(); g.enabled = False; g.scale_y = 0.7
         g.label(text="Follows: empty = the whole actor; or parent it to a bone", icon="INFO")
         g.label(text="Carries Jak: he moves with it as it moves / animates", icon="BLANK1")
         g.label(text="Collision meshes are invisible in game; the model's meshes have none", icon="BLANK1")
         g.label(text="Spheres: move / scale the empties (radius = display size x scale)", icon="BLANK1")
+
+
+def _draw_nav_sphere(box, a):
+    """The Collision panel's nav sphere box (Auto / Manual / None)."""
+    r = box.row(align=True)
+    r.prop(a, "nav_mode")
+    if a.nav_mode == "MANUAL":
+        no = nav_sphere_object(a)
+        if no is None:
+            box.operator("og.ca_sphere_add", text="Add the Nav Sphere", icon="ADD").nav = True
+            g = box.row(); g.enabled = False; g.scale_y = 0.7
+            g.label(text=f"Until then: {a.nav_value:.2f} m", icon="INFO")
+        else:
+            r = box.row(align=True)
+            r.operator("og.ca_select", text="", icon="RESTRICT_SELECT_OFF", emboss=False).name = no.name
+            r.label(text=f"{no.name}  ({sphere_radius(no):.2f} m)", icon="SPHERE")
+            r.operator("og.ca_sphere_remove", text="", icon="X", emboss=False).name = no.name
+    g = box.column(); g.enabled = False; g.scale_y = 0.7
+    if a.nav_mode == "NONE":
+        g.label(text="No nav sphere: nav enemies walk through it", icon="INFO")
+    else:
+        g.label(text="Nav sphere: nav enemies keep out (the game centres it on the main", icon="INFO")
+        g.label(text="sphere: only its radius counts)", icon="BLANK1")
+        g.label(text="Placed: link a nav mesh (Nav Mesh settings / nav-mesh-actor link)", icon="BLANK1")
 
 
 def part_row(l, a, prop, label):
@@ -2481,7 +2493,8 @@ class OG_PT_CaExploder(_Tab, bpy.types.Panel):
     @classmethod
     def poll(cls, ctx):
         a = active(ctx.scene)
-        return a is not None and a.template in CODED
+        # (a rope bridge's code has no exploder: its planks are its joints)
+        return a is not None and a.template in CODED and a.template != "bridge"
 
     def draw_header(self, ctx):
         self.layout.prop(active(ctx.scene), "exploder", text="")
