@@ -1364,8 +1364,7 @@ def level_part_objects(scene, objs):
     for n in level_models(scene, objs):
         a = CA.actor_by_name(scene, n)
         if a is not None and a.template in CA.LIFE:
-            ip, _is, dp, _ds = CA.life_props(a)
-            for g in (getattr(a, ip), getattr(a, dp)):
+            for g in (getattr(a, p) for p in CA.part_props(a)):
                 pf = CA.part_file(g) if g else ""
                 if pf and f"{pf}.o" not in out:
                     out.append(f"{pf}.o")
@@ -1505,11 +1504,41 @@ def button_gc(scene, a):
     pi = anims.index(press) + 2 if press in anims else 2
     prims = [dict(p, touch="NONE", attack="NONE", solid="RIDE") for p in coll_prims(a)]
     b = CA.bounds(a)
+    # idle / pressing / pressed (Button panel): idle and pressed loops need the press animation to go back to
+    press_ja = f"{press}-ja" if press in anims else ""
+    idle_ja = _track_ja(anims, a.button_idle_anim) if press_ja else ""
+    down_ja = _track_ja(anims, a.button_pressed_anim) if press_ja else ""
+    idle_ja = "" if idle_ja == press_ja else idle_ja
+    snd = a.button_press_sound.strip() if sound_ok(a.button_press_sound) else ""
+    snd_l = [f'(sound-play "{snd}")'] if snd else []
+    own_snd = snd != "silo-button"                           # (else the game's states play it)
+    ppart = a.button_press_part if a.button_press_part.startswith("group-") else ""
+    dpart = a.button_down_part if a.button_down_part.startswith("group-") else ""
+    dsnd = a.button_down_sound.strip() if sound_ok(a.button_down_sound) else ""
+    down_fx = bool(dpart or dsnd)
+    fields = ["  ((down-part  sparticle-launch-control)", "   (down-sound ambient-sound)))"] if down_fx else ["  ())"]
+    down_init = []
+    if dpart:
+        down_init.append(f"  (set! (-> this down-part) (create-launch-control {dpart} this))")
+    if dsnd:
+        down_init.append(f"  (set! (-> this down-sound) (new 'process 'ambient-sound (static-sound-spec \"{dsnd}\" "
+                         ":fo-max 15) (-> this root trans)))")
     out = ["", f";; ---- custom actor {n} (OpenGOAL Actors tab: Button) ----",
-           f"(deftype {n} (basebutton)", "  ())",
-           f"(def-actor {n} :bounds (0 0 0 {_f(b)}) :art ({' '.join(art)}))"] + _exploder_lines(a, n) + [
-           f"(defmethod basebutton-method-26 ((this {n}))",
-           f"  (initialize-skeleton this *{n}-sg* '())"] + _life_init(a) + [
+           f"(deftype {n} (basebutton)"] + fields + [
+           f"(def-actor {n} :bounds (0 0 0 {_f(b)}) :art ({' '.join(art)}))"] + _exploder_lines(a, n)
+    if down_fx:
+        # (its own launch control / sound: moved with the process heap, freed with it, as the game's gnawer)
+        out += [f"(defmethod relocate ((this {n}) (offset int))",
+                "  (if (nonzero? (-> this down-part)) (&+! (-> this down-part) offset))",
+                "  (if (nonzero? (-> this down-sound)) (&+! (-> this down-sound) offset))",
+                "  (call-parent-method this offset))",
+                f"(defmethod deactivate ((this {n}))",
+                "  (if (nonzero? (-> this down-part)) (kill-and-free-particles (-> this down-part)))",
+                "  (if (nonzero? (-> this down-sound)) (stop! (-> this down-sound)))",
+                "  ((method-of-type basebutton deactivate) this)",
+                "  (none))"]
+    out += [f"(defmethod basebutton-method-26 ((this {n}))",
+            f"  (initialize-skeleton this *{n}-sg* '())"] + _life_init(a) + down_init + [
            "  (logior! (-> this skel status) (janim-status inited))",
            "  (ja-channel-set! 1)",
            "  (let ((ch (-> this skel root-channel 0))",
@@ -1523,39 +1552,168 @@ def button_gc(scene, a):
            f"(defmethod basebutton-method-27 ((this {n}))"]
     out += _collide_lines(prims, b, ride=True, a=a)
     out += ["  (-> this root))"]
-    # how it is pressed (Button panel): the game's up-idle with flop / touch / Flut Flut
-    press = ["(basebutton-method-29 self (-> self event-going-down) (-> self notify-actor))",
-             "(sound-play \"silo-button\")", "(go-virtual basebutton-going-down)"]
+    # how it is pressed (Button panel): the game's up-idle with the attack modes Jak's attacks / a yellow eco
+    # shot send with 'attack (target-send-attack: its danger-mode; projectile: 'eco-yellow), touch / Flut Flut
+    # ('ridden), a nav enemy close
+    press = ["(basebutton-method-29 self (-> self event-going-down) (-> self notify-actor))"] + snd_l + [
+             "(go-virtual basebutton-going-down)"]
     rider = ("(eq? (handle->process (-> (the-as collide-sticky-rider (-> block param 0)) rider-handle)) *target*)")
+    move_to = "        (('move-to) (move-to-vec-or-quat! self (the-as vector (-> block param 0)) (the-as quaternion (-> block param 1))))"
+    plain = [m for on, m in ((a.button_flop, "'flop"), (a.button_punch, "'punch"), (a.button_uppercut, "'uppercut"),
+                             (a.button_yellow, "'eco-yellow")) if on]
+    red = [s for m in CA.button_red_modes(a) for s in (("'spin", "'spin-air") if m == "spin" else (f"'{m}",))]
+    if a.button_nav:
+        # (nav enemies walk the nav mesh, they don't touch its collision: one of them close to it)
+        out += [f"(defbehavior {n}-nav-on? {n} ()",
+                "  (search-process-tree *entity-pool*",
+                f"                       (lambda :behavior {n} ((p process-tree))",
+                "                         (and (type-type? (-> p type) nav-enemy)",
+                "                              (let ((d (vector-! (new 'stack-no-clear 'vector) (-> (the-as process-drawable p) root trans) (-> self root trans))))",
+                f"                                (and (< (fabs (-> d y)) (meters 2)) (< (vector-xz-length d) (meters {_f(a.button_nav_radius)}))))))))"]
     out += [f"(defstate basebutton-up-idle ({n})",
             "  :virtual override",
             "  :event",
             "    (behavior ((proc process) (argc int) (message symbol) (block event-message-block))",
             "      (case message"]
-    if a.button_flop:
+    if len(plain) == 1 and not red:
         out += ["        (('attack)",
-                "         (when (= (-> block param 1) 'flop)"] + [f"           {x}" for x in press]
+                f"         (when (= (-> block param 1) {plain[0]})"] + [f"           {x}" for x in press]
+        out[-1] += "))"
+    elif plain or red:
+        out += ["        (('attack)",
+                "         (case (-> block param 1)"]
+        if plain:
+            out += [f"           (({' '.join(plain)})"] + [f"            {x}" for x in press]
+            out[-1] += ")"
+        if red:
+            # (Jak's red eco, as the game tests it for his attacks: target.gc)
+            out += [f"           (({' '.join(red)})",
+                    "            (when (and *target* (= (-> *target* fact eco-type) (pickup-type eco-red)) (>= (-> *target* fact eco-level) 1.0))"]
+            out += [f"              {x}" for x in press]
+            out[-1] += "))"
         out[-1] += "))"
     if a.button_touch or a.button_flut:
         cond = "#t" if a.button_touch else "(= (send-event *target* 'query 'mode) 'flut)"
         out += ["        (('ridden)",
                 f"         (when (and {rider} {cond})"] + [f"           {x}" for x in press]
         out[-1] += "))"
-    out += ["        (('trigger) (sound-play \"silo-button\") (go-virtual basebutton-going-down))",
-            "        (('move-to) (move-to-vec-or-quat! self (the-as vector (-> block param 0)) (the-as quaternion (-> block param 1))))))"]
+    out += [f"        (('trigger) {' '.join(snd_l + ['(go-virtual basebutton-going-down)'])})", move_to + "))"]
     out += ["  :enter (behavior () (press! self #f))"]
-    if a.button_touch or a.button_flut:
-        out += ["  :trans rider-trans"]                            # who stands on it ('ridden)
+    if _life(a)["isnd"]:
+        out += ["  :exit (behavior () (if (nonzero? (-> self sound)) (stop! (-> self sound))))"]   # (idle: while up)
+    ride = a.button_touch or a.button_flut or idle_ja       # (who stands on it: 'ridden / carried while it moves)
+    if a.button_nav:
+        out += ["  :trans",
+                "    (behavior ()",
+                "      (rider-trans)" if ride else "      (if (-> self move-to?) (rider-trans))",
+                f"      (when ({n}-nav-on?)"] + [f"        {x}" for x in press]
+        out[-1] += "))"
+    elif ride:
+        out += ["  :trans rider-trans"]
     else:
         out += ["  :trans (behavior () (if (-> self move-to?) (rider-trans)))"]
-    out += ["  :code anim-loop",
-            "  :post",
-            "    (behavior ()",
-            "      (when (-> self move-to?)",
-            "        (set! (-> self move-to?) #f)",
-            "        (set! (-> self root trans quad) (-> self move-to-pos quad))",
-            "        (quaternion-copy! (-> self root quat) (-> self move-to-quat))",
-            "        (rider-post))"] + _life_tick(a)
+    if idle_ja:
+        out += ["  :code",
+                "    (behavior ()",
+                f"      (ja :group! {n}-{idle_ja} :num! min)",
+                "      (loop",
+                "        (suspend)",
+                "        (ja :num! (loop!))))"]
+    else:
+        out += ["  :code anim-loop"]
+    out += _btn_post(idle_ja, _life_tick(a))
+    # pressing: its particles, sound, from the idle back to the press animation
+    if own_snd or ppart or idle_ja:
+        out += [f"(defstate basebutton-going-down ({n})", "  :virtual override"]
+        if own_snd:
+            out += ["  :event",
+                    "    (behavior ((proc process) (argc int) (message symbol) (block event-message-block))",
+                    "      (case message",
+                    f"        (('untrigger) {' '.join(snd_l + ['(go-virtual basebutton-going-up)'])})", move_to + "))"]
+        if ppart:
+            out += ["  :enter",
+                    "    (behavior ()",
+                    "      (press! self #t)",
+                    f"      (process-spawn part-tracker :init part-tracker-init {ppart} -1 #f #f #f (-> self root trans) :to *entity-pool*))"]
+        if idle_ja:
+            out += ["  :code",
+                    "    (behavior ()",
+                    f"      (if (ja-group? {n}-{press_ja})",
+                    "        (ja-no-eval :num! (seek! max (-> self anim-speed)))",
+                    f"        (ja-no-eval :group! {n}-{press_ja} :num! (seek! max (-> self anim-speed)) :frame-num 0.0))",
+                    "      (until (ja-done? 0)",
+                    "        (suspend)",
+                    "        (ja :num! (seek! max (-> self anim-speed))))",
+                    "      (basebutton-method-29 self (-> self event-down) (-> self notify-actor))",
+                    "      (go-virtual basebutton-down-idle))"]
+        out[-1] += ")"
+    # pressed: its loop, particles, sound (no animation: the press animation's last frame)
+    if own_snd or down_ja or down_fx:
+        out += [f"(defstate basebutton-down-idle ({n})", "  :virtual override"]
+        if own_snd:
+            out += ["  :event",
+                    "    (behavior ((proc process) (argc int) (message symbol) (block event-message-block))",
+                    "      (case message",
+                    f"        (('untrigger) {' '.join(snd_l + ['(go-virtual basebutton-going-up)'])})", move_to + "))"]
+        if dsnd:
+            out += ["  :exit (behavior () (if (nonzero? (-> self down-sound)) (stop! (-> self down-sound))))"]
+        if down_ja:
+            out += ["  :trans rider-trans"]
+        out += ["  :code",
+                "    (behavior ()",
+                "      (set-time! (-> self state-time))"]
+        if down_ja:
+            out += [f"      (ja :group! {n}-{down_ja} :num! min)"]
+        out += ["      (until (and (!= (-> self timeout) 0.0) (time-elapsed? (-> self state-time) (the int (* 300.0 (-> self timeout)))))",
+                "        (suspend)" + (")" if not down_ja else "")]
+        if down_ja:
+            out += ["        (ja :num! (loop!)))"]
+        out += ["      (basebutton-method-29 self (-> self event-going-up) (-> self notify-actor))"] + [f"      {x}" for x in snd_l] + [
+                "      (go-virtual basebutton-going-up))"]
+        tick = []
+        if dpart:
+            tick.append("      (if (nonzero? (-> self down-part)) (spawn (-> self down-part) (-> self root trans)))")
+        if dsnd:
+            tick.append("      (if (nonzero? (-> self down-sound)) (update! (-> self down-sound)))")
+        out += _btn_post(down_ja, tick)
+    # back up: from the pressed loop to the press animation's last frame, played back
+    if own_snd or down_ja:
+        out += [f"(defstate basebutton-going-up ({n})", "  :virtual override"]
+        if own_snd:
+            out += ["  :event",
+                    "    (behavior ((proc process) (argc int) (message symbol) (block event-message-block))",
+                    "      (case message",
+                    move_to,
+                    f"        (('trigger) {' '.join(snd_l + ['(go-virtual basebutton-going-down)'])})))"]
+        if down_ja:
+            out += ["  :code",
+                    "    (behavior ()",
+                    f"      (if (ja-group? {n}-{press_ja})",
+                    "        (ja-no-eval :num! (seek! 0.0 (-> self anim-speed)))",
+                    f"        (ja-no-eval :group! {n}-{press_ja} :num! (seek! 0.0 (-> self anim-speed)) :frame-num max))",
+                    "      (until (ja-done? 0)",
+                    "        (suspend)",
+                    "        (ja :num! (seek! 0.0 (-> self anim-speed))))",
+                    "      (basebutton-method-29 self (-> self event-up) (-> self notify-actor))",
+                    "      (go-virtual basebutton-up-idle))"]
+        out[-1] += ")"
+    return out
+
+
+def _btn_post(anim, tick):
+    """A button state's post: the game's move-to; animated (anim): its riders / collision follow each frame."""
+    out = ["  :post",
+           "    (behavior ()",
+           "      (when (-> self move-to?)",
+           "        (set! (-> self move-to?) #f)",
+           "        (set! (-> self root trans quad) (-> self move-to-pos quad))",
+           "        (quaternion-copy! (-> self root quat) (-> self move-to-quat))"]
+    if anim:
+        out[-1] += ")"
+        out += ["      (rider-post)"]
+    else:
+        out += ["        (rider-post))"]
+    out += tick
     out[-1] += "))"
     return out
 

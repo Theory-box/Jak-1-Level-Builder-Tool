@@ -32,8 +32,9 @@ TEMPLATES = [("art_group", "Art group", "Only the art group (model, skeleton, an
                                       "Platform, Jak rides it, it bobs when landed on"),
              ("nav_enemy", "Nav enemy", "An enemy (a child of the game's nav-enemy, like babak): walks its nav "
                                         "mesh, notices and chases Jak, dies when attacked; its animations by role"),
-             ("button", "Button", "A floor button (a child of the game's basebutton): Jak flops on it (or it gets "
-                                  "'trigger) and it plays its press animation, then notifies; the Wall Button's "
+             ("button", "Button", "A button (a child of the game's basebutton): Jak flops on it (or punches, "
+                                  "shoots it ... Button panel; or it gets 'trigger) and it plays its press animation, "
+                                  "then notifies; the Wall Button's "
                                   "settings (timeout, notify actor, chain)"),
              ("crate", "Crate", "A crate (a child of the game's crate): your model and collision; placed, the "
                                 "Crate settings (type = what breaks it: wood / iron / steel / dark eco, contents)"),
@@ -235,6 +236,27 @@ def life_props(a):
     return "idle_part", "idle_sound", "die_part", "die_sound"
 
 
+def part_props(a):
+    """Every particle property its code uses (their level particle files load with the level)."""
+    ip, _is, dp, _ds = life_props(a)
+    return (ip, dp) + (("button_press_part", "button_down_part") if a.template == "button" else ())
+
+
+def button_presses(a):
+    """The ways a Button is pressed (Button panel): any of them on."""
+    return (a.button_touch or a.button_flop or a.button_flut or a.button_punch or a.button_uppercut
+            or a.button_yellow or a.button_nav or (a.button_red and button_red_modes(a)))
+
+
+def button_red_modes(a):
+    """The attacks pressing it with red eco (Red eco on) that don't press it without."""
+    if not a.button_red:
+        return []
+    return [m for m, red, plain in (("flop", a.button_red_flop, a.button_flop), ("punch", a.button_red_punch, a.button_punch),
+                                    ("uppercut", a.button_red_uppercut, a.button_uppercut), ("spin", a.button_red_spin, False))
+            if red and not plain]
+
+
 def _db_changed(self, ctx):
     from . import db
     db.invalidate()                       # the placed actors' settings follow the template
@@ -294,7 +316,7 @@ class OGCustomActorAnim(bpy.types.PropertyGroup):
 
 
 # string properties naming a track (followed on rename)
-REF_PROPS = ("trigger_anim", "button_press", "idle_anim", "die_anim", "door_open_anim", "nav_idle", "nav_walk", "nav_notice_anim", "nav_run", "nav_die",
+REF_PROPS = ("trigger_anim", "button_press", "button_idle_anim", "button_pressed_anim", "idle_anim", "die_anim", "door_open_anim", "nav_idle", "nav_walk", "nav_notice_anim", "nav_run", "nav_die",
              "nav_turn", "nav_victory", "nav_taunt", "nav_jump", "nav_jump_land")
 
 
@@ -407,6 +429,38 @@ class OGCustomActor(bpy.types.PropertyGroup):
     button_flut: BoolProperty(name="Flut Flut", default=False, description="Jak on the Flut Flut walking onto it presses it")
     button_speed: FloatProperty(name="Press speed", default=2.0, min=0.1,
                                 description="Speed the press animation plays at (the game's buttons: 2)")
+    # more ways to press it (Jak's attack modes the game sends with 'attack; a nav enemy close)
+    button_punch: BoolProperty(name="Punch", default=False, description="Jak's punch presses it (a button on a wall)")
+    button_uppercut: BoolProperty(name="Uppercut", default=False,
+                                  description="Jak's uppercut presses it (a button on a ceiling)")
+    button_yellow: BoolProperty(name="Yellow eco", default=False,
+                                description="A yellow eco shot presses it (from a distance)")
+    button_nav: BoolProperty(name="Nav enemy", default=False,
+                             description="A nav enemy walking onto it presses it")
+    button_nav_radius: FloatProperty(name="Nav enemy distance (m)", default=1.5, min=0.1,
+                                     description="A nav enemy this close to its position (sideways, up to 2 m "
+                                                 "above / below) presses it")
+    button_red: BoolProperty(name="Red eco", default=False,
+                             description="The attacks picked here press it only while Jak has red eco")
+    button_red_flop: BoolProperty(name="Flop", default=False, description="A flop with red eco presses it")
+    button_red_punch: BoolProperty(name="Punch", default=False, description="A punch with red eco presses it")
+    button_red_uppercut: BoolProperty(name="Uppercut", default=False,
+                                      description="An uppercut with red eco presses it")
+    button_red_spin: BoolProperty(name="Spin", default=False, description="A spin kick with red eco presses it")
+    # idle / pressing / pressed (idle particles / sound: idle_part / idle_sound)
+    button_idle_anim: StringProperty(name="Animation", default="",
+                                      description="Looped while it is up (empty: it stays at the press "
+                                                  "animation's first frame)")
+    button_pressed_anim: StringProperty(name="Animation", default="",
+                                         description="Looped while it is down (empty: it stays at the press "
+                                                     "animation's last frame)")
+    button_press_part: StringProperty(name="Pressing particles", default="")
+    button_press_sound: StringProperty(name="Pressing sound", default="silo-button",
+                                       description="Played when it goes down or up (the game's buttons: "
+                                                   "silo-button)")
+    button_down_part: StringProperty(name="Pressed particles", default="")
+    button_down_sound: StringProperty(name="Pressed sound", default="",
+                                      description="A looping sound while it is down")
     snd_idle: StringProperty(name="idle", default="", description="Sound played when its idle animation starts (empty: none)")
     snd_walk: StringProperty(name="walk", default="", description="Sound played when its walk animation starts (empty: none)")
     snd_notice: StringProperty(name="notice", default="", description="Sound played when its notice animation starts (empty: none)")
@@ -1179,13 +1233,29 @@ def _checks(scene, a):
             out.append(("a nav enemy only uses 'Hurts Jak' (its attack); any attack kills it", False))
     if a.template == "button":
         if not (used_meshes(a) or used_spheres(a)):
-            out.append(("a button needs collision (Collision panel): Jak flops on it to press it", True))
+            out.append(("a button needs collision (Collision panel): what Jak stands on / hits to press it", True))
         if a.armature is None or not [x for x in a.anims if x.include]:
             out.append(("a button needs a press animation (up at its first frame, down at its last)", True))
         if any(o.og_ca_touch != "NONE" or o.og_ca_attack != "NONE" for o in used_meshes(a) + used_spheres(a)):
             out.append(("touch / attack reactions only work on a Basic actor", False))
-        if not (a.button_touch or a.button_flop or a.button_flut):
+        if not button_presses(a):
             out.append(("no way to press it: only another actor's 'trigger will", False))
+        if a.button_red and not (a.button_red_flop or a.button_red_punch or a.button_red_uppercut or a.button_red_spin):
+            out.append(("Red eco: pick the attacks that press it with red eco", False))
+        both = [m for m, red, plain in (("Flop", a.button_red_flop, a.button_flop), ("Punch", a.button_red_punch, a.button_punch),
+                                        ("Uppercut", a.button_red_uppercut, a.button_uppercut)) if a.button_red and red and plain]
+        if both:
+            out.append((f"{', '.join(both)} also on without red eco: it presses it without red eco too "
+                        "(turn it off in 'Pressed by' for red eco only)", False))
+        if a.button_nav and a.nav_mode != "NONE":
+            out.append(("Nav enemy: placed with a nav mesh link, nav enemies walk around its nav sphere (never "
+                        "onto it): set Nav sphere None (Collision panel)", False))
+        inc = {clean(x.track) for x in a.anims if x.include and x.track}
+        for p, what in (("button_idle_anim", "Idle"), ("button_pressed_anim", "Pressed")):
+            v = getattr(a, p)
+            if v and clean(v) not in inc:
+                out.append((f"{what} animation '{v}' isn't exported (ticked in Animations): it stays at the "
+                            "press animation's frame", False))
     if a.template == "door":
         if not (used_meshes(a) or used_spheres(a)):
             out.append(("a door needs collision (Collision panel): what blocks Jak while it is closed", True))
@@ -2454,7 +2524,8 @@ class OG_PT_CaLife(_Tab, bpy.types.Panel):
     @classmethod
     def poll(cls, ctx):
         a = active(ctx.scene)
-        return a is not None and a.template in LIFE
+        # (the button's idle / pressing / pressed: its Button panel)
+        return a is not None and a.template in LIFE and a.template != "button"
 
     def draw(self, ctx):
         a = active(ctx.scene)
@@ -2486,8 +2557,6 @@ class OG_PT_CaLife(_Tab, bpy.types.Panel):
         g = l.column(); g.enabled = False; g.scale_y = 0.7
         if a.template == "door":
             g.label(text="Its open animation: the Door panel", icon="INFO")
-        elif a.template == "button":
-            g.label(text="Its press animation: the Button panel; particles / sound while up", icon="INFO")
         elif a.template == "platform":
             g.label(text="Idle particles replace the Eco particles", icon="INFO")
         g.label(text="Particles from a level file load that file with the level", icon="BLANK1")
@@ -2742,17 +2811,43 @@ class OG_PT_CaButton(_Tab, bpy.types.Panel):
     def draw(self, ctx):
         a = active(ctx.scene)
         l = self.layout
-        l.prop_search(a, "button_press", a, "anims", icon="NLA")
-        l.prop(a, "button_speed")
-        r = l.row(align=True)
-        r.label(text="Pressed by:")
+        box = l.box()
+        box.label(text="Pressed by", icon="HAND")
+        c = box.column(align=True)
+        r = c.row(align=True)
         r.prop(a, "button_touch", toggle=True)
         r.prop(a, "button_flop", toggle=True)
         r.prop(a, "button_flut", toggle=True)
+        r = c.row(align=True)
+        r.prop(a, "button_punch", toggle=True)
+        r.prop(a, "button_uppercut", toggle=True)
+        r.prop(a, "button_yellow", toggle=True)
+        r.prop(a, "button_nav", toggle=True)
+        if a.button_nav:
+            box.prop(a, "button_nav_radius")
+        r = box.row(align=True)
+        r.prop(a, "button_red")
+        s = r.row(align=True); s.enabled = a.button_red
+        for p in ("button_red_flop", "button_red_punch", "button_red_uppercut", "button_red_spin"):
+            s.prop(a, p, toggle=True)
+        has_arm = a.armature is not None
+        for title, icon, anim, part, snd in (("Idle (up)", "LOOP_FORWARDS", "button_idle_anim", "idle_part", "idle_sound"),
+                                             ("Pressing", "TRIA_DOWN", "button_press", "button_press_part", "button_press_sound"),
+                                             ("Pressed (down)", "LOOP_FORWARDS", "button_pressed_anim", "button_down_part", "button_down_sound")):
+            box = l.box()
+            box.label(text=title, icon=icon)
+            if has_arm:
+                box.prop_search(a, anim, a, "anims", icon="NLA", text="Animation")
+            if anim == "button_press":
+                box.prop(a, "button_speed")
+            part_row(box, a, part, "Particles")
+            sound_row(box, a, snd, "Sound")
         g = l.column(); g.enabled = False; g.scale_y = 0.7
-        g.label(text="Press animation: up at its first frame, down at its last", icon="INFO")
+        g.label(text="Pressing: up at its first frame, down at its last (back up: played back)", icon="INFO")
+        g.label(text="No Idle / Pressed animation: it stays at that frame of Pressing", icon="BLANK1")
+        g.label(text="Red eco: the picked attacks press it only while Jak has red eco", icon="BLANK1")
         g.label(text="Placed: the Wall Button's settings (timeout, notify actor, chain)", icon="BLANK1")
-        g.label(text="Jak flops on it, or another actor sends it 'trigger", icon="BLANK1")
+        g.label(text="Another actor's 'trigger presses it too", icon="BLANK1")
         _code_box(l, a)
 
 
