@@ -468,6 +468,8 @@ class OG_OT_BakeLighting(Operator):
     bl_label       = "Bake Lighting"
     bl_description = "Bake Cycles lighting to vertex colors on each selected mesh object"
 
+    actors: bpy.props.BoolProperty(options={"HIDDEN"})   # (the custom actors' models, with their bake settings)
+
     def execute(self, ctx):
         scene   = ctx.scene
         props   = scene.og_props
@@ -479,6 +481,12 @@ class OG_OT_BakeLighting(Operator):
         # without having to manually deselect non-bakeable items.
         sel = list(ctx.selected_objects)
         targets = _bakeable_meshes(sel)
+        if self.actors:
+            from ..custom_actors import actor_model_meshes, root_collection
+            mine = set(actor_model_meshes(scene))
+            targets = [o for o in targets if o in mine]
+            if root_collection(scene) is None:
+                self.report({"ERROR"}, "No custom actors"); return {"CANCELLED"}
         if not targets:
             self.report({"ERROR"}, "No bakeable meshes selected (nothing with polygons)")
             return {"CANCELLED"}
@@ -506,7 +514,12 @@ class OG_OT_BakeLighting(Operator):
         from ..collections import _active_level_col
         if _bake.busy():
             self.report({"WARNING"}, "A bake is still running"); return {"CANCELLED"}
-        passes = _bake.start(targets, _active_level_col(scene), blocking=bpy.app.background)
+        if self.actors:
+            from ..custom_actors import root_collection
+            settings_col = root_collection(scene)
+        else:
+            settings_col = _active_level_col(scene)
+        passes = _bake.start(targets, settings_col, blocking=bpy.app.background)
         modal = _bake.busy() and not bpy.app.background
         if not passes:
             self.report({"WARNING"}, ctx.window_manager.og_bake_status or "Bake didn't start")

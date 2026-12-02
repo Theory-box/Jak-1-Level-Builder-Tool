@@ -594,6 +594,12 @@ def model_objects(a):
     return list(c.all_objects) if c is not None else []
 
 
+def actor_model_meshes(scene, a=None):
+    """The models' meshes of one custom actor (a) or of every one (light baking)."""
+    acts = [a] if a is not None else list(scene.og_custom_actors)
+    return [o for x in acts for o in model_objects(x) if o.type == "MESH" and o.data and len(o.data.polygons)]
+
+
 def collision_objects(a):
     """The Collision collection's meshes (in name order)."""
     c = sub(a, "Collision")
@@ -3083,12 +3089,79 @@ class OG_PT_CaBuild(_Tab, bpy.types.Panel):
         g.label(text="Bone index fix: " + ("on" if bone_fix_on(sc) else "off"), icon="BLANK1")
 
 
+class OG_OT_CaSelectModels(bpy.types.Operator):
+    """Select the model meshes to bake: the selected custom actor's, or every custom actor's"""
+    bl_idname = "og.ca_select_models"
+    bl_label = "Select Models"
+    bl_options = {"REGISTER", "UNDO"}
+
+    all_actors: BoolProperty(name="All actors", default=False)
+
+    @classmethod
+    def poll(cls, ctx):
+        return ctx.mode == "OBJECT" and len(ctx.scene.og_custom_actors) > 0
+
+    def execute(self, ctx):
+        a = None if self.all_actors else active(ctx.scene)
+        if not self.all_actors and a is None:
+            return {"CANCELLED"}
+        vl = ctx.view_layer
+        for o in ctx.selected_objects:
+            o.select_set(False)
+        picked = [o for o in actor_model_meshes(ctx.scene, a)
+                  if o.name in vl.objects and o.visible_get() and not o.hide_select]
+        for o in picked:
+            o.select_set(True)
+        if picked:
+            vl.objects.active = picked[0]
+        self.report({"INFO"} if picked else {"WARNING"},
+                    f"Selected {len(picked)} model mesh(es)" if picked else "No visible model meshes")
+        return {"FINISHED"}
+
+
+class OG_PT_CaBake(_Tab, bpy.types.Panel):
+    bl_label = "Light Baking"
+    bl_idname = "OG_PT_ca_bake"
+    bl_order = 6
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, ctx):
+        sc = ctx.scene
+        l = self.layout
+        rc = root_collection(sc)
+        if rc is None or not len(sc.og_custom_actors):
+            l.label(text="Add a custom actor first", icon="INFO")
+            return
+        s = rc.og_bake
+        l.prop(s, "use_scene_light")
+        g = l.column(); g.enabled = False; g.scale_y = 0.7
+        if s.use_scene_light:
+            g.label(text="Bakes the scene's lights and world, like the level's bake", icon="INFO")
+        else:
+            g.label(text="Off: only ambient occlusion (the mood lights the actor in game;", icon="INFO")
+            g.label(text="the bake adds the shading of its corners and creases)", icon="BLANK1")
+        r = l.row(align=True)
+        r.operator("og.ca_select_models", text="Select Actor's Models", icon="RESTRICT_SELECT_OFF").all_actors = False
+        r.operator("og.ca_select_models", text="All Actors' Models", icon="SELECT_EXTEND").all_actors = True
+        mine = set(actor_model_meshes(sc))
+        n = sum(1 for o in ctx.selected_objects if o in mine)
+        r = l.row()
+        r.scale_y = 1.4
+        r.enabled = n > 0
+        r.operator("og.bake_lighting", text=f"Bake {n} Model Mesh(es)" if n else "Select model meshes to bake",
+                   icon="LIGHT_SUN").actors = True
+        from . import bake as _bake
+        _bake.draw_options(l, rc, sc, actors=True)
+        g = l.column(); g.enabled = False; g.scale_y = 0.7
+        g.label(text="The bake becomes the model's colour (exported with it)", icon="INFO")
+
+
 CLASSES = (OGCustomActorAnim, OGCustomActor, OGCustomActorSettings, OG_OT_CaAdd, OG_OT_CaRemove, OG_OT_CaDelete, OG_OT_CaSyncAnims,
            OG_OT_CaMoveAnim, OG_OT_CaPickSound, OG_OT_CaPickPart, OG_OT_CaCopyEnemySounds, OG_OT_CaTrackAdd, OG_OT_CaTrackRemove, OG_OT_CaTrackDuplicate, OG_OT_CaTrackEdit,
            OG_OT_CaTrackPlay, OG_OT_CaTrackStart, OG_OT_CaCodeEdit, OG_OT_CaCodeOpen, OG_OT_CaCodeReset, OG_OT_CaSphereAdd, OG_OT_CaSphereRemove, OG_OT_CaSelect, OG_OT_CaExport,
            OG_OT_CaPlace, OG_OT_CaBridgeRig, OG_OT_CaBridgeHole, OG_OT_CaCameraRig, OG_OT_CaCameraView, OG_OT_CaCameraFov, OG_UL_CustomActors, OG_UL_CaAnims,
            OG_PT_CaList, OG_PT_CaSettings, OG_PT_CaBasic, OG_PT_CaPlatform, OG_PT_CaNavEnemy, OG_PT_CaButton, OG_PT_CaCrate, OG_PT_CaDoor, OG_PT_CaCollectable, OG_PT_CaRigid, OG_PT_CaBridge, OG_PT_CaLife, OG_PT_CaExploder, OG_PT_CaCollision, OG_PT_CaCamera, OG_PT_CaAnims,
-           OG_PT_CaBuild)
+           OG_PT_CaBuild, OG_OT_CaSelectModels, OG_PT_CaBake)
 
 
 def register_props():

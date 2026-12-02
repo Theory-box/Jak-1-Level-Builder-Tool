@@ -299,6 +299,10 @@ class OGBakeSettings(bpy.types.PropertyGroup):
                     "(Blender otherwise re-prepares the whole scene for every mesh), then the colours go back "
                     "into each mesh. Your objects aren't changed")
     show_options: bpy.props.BoolProperty(name="Bake options", default=True)
+    use_scene_light: bpy.props.BoolProperty(
+        name="Use scene lights / world", default=False,
+        description="Custom actors: bake with the scene's lights and world. Off: only ambient occlusion (the "
+                    "game's mood lights the actor; the bake adds the shading of its corners and creases)")
     show_palette: bpy.props.BoolProperty(name="Color Quantisation", default=False)
     palette_time: bpy.props.EnumProperty(
         name="Show", default="2", description="Time of day the palette preview shows",
@@ -1207,7 +1211,7 @@ def _run_pass():
         _prepare(objs, attr, job["domain"])
         if job.get("ignore_vc", True):
             _cut_colour_links(job, objs)
-        args = dict(type="DIFFUSE", pass_filter={"DIRECT", "INDIRECT"})
+        args = dict(type="AO") if job.get("ao") else dict(type="DIFFUSE", pass_filter={"DIRECT", "INDIRECT"})
     else:   # only the meshes with an emissive material render the emit pass
         # "emit", or "emit:_SUNRISE" (Render emit per time of day: that time's setup and layer)
         attr = _EMIT_ATTR + (kind[5:] if kind.startswith("emit:") else "")
@@ -1434,9 +1438,11 @@ def start(objs, level_col, blocking=False):
     s = level_col.og_bake if level_col is not None else None
     if s is not None and s.auto_save and not _auto_save():
         return []
-    emit_objs = [o.name for o in objs if has_emission(o)] if s is not None and s.emit_strength > 0 else []
+    from .custom_actors import ROOT_COL
+    ao = level_col is not None and level_col.name == ROOT_COL and not s.use_scene_light
+    emit_objs = [o.name for o in objs if has_emission(o)] if s is not None and s.emit_strength > 0 and not ao else []
     passes = ["light"]
-    if s is not None and s.tod_enabled:
+    if s is not None and s.tod_enabled and level_col.name != ROOT_COL:      # (custom actors: no time of day)
         times = [a for _k, a, _l, t in tod_times(s) if t.enabled]
         if not times:
             _status("Bake error: time of day is on but every time is off")
@@ -1449,7 +1455,7 @@ def start(objs, level_col, blocking=False):
     _JOB.clear()
     import time
     _JOB.update({"t": time.time(), "t0": time.time(), "objs": [o.name for o in objs], "emit_objs": emit_objs,
-                 "passes": passes, "i": 0,
+                 "passes": passes, "i": 0, "ao": ao,
                  "domain": s.domain if s is not None else "CORNER",
                  "ignore_vc": s.ignore_vertex_colors if s is not None else True,
                  "level": level_col.name if level_col is not None else "", "blocking": blocking})
@@ -1485,7 +1491,8 @@ def _on_load(*_args):
 
 # ── UI ──────────────────────────────────────────────────────────────────────
 
-def draw_options(layout, level_col, scene=None):
+def draw_options(layout, level_col, scene=None, actors=False):
+    """The Bake options box (actors: the custom actors' bake: no colour depth, it's the level GLB's)."""
     s = level_col.og_bake
     box = layout.box()
     box.prop(s, "show_options", emboss=False, icon="TRIA_DOWN" if s.show_options else "TRIA_RIGHT")
@@ -1495,10 +1502,11 @@ def draw_options(layout, level_col, scene=None):
         box.prop(scene.og_props, "lightbake_samples")
     box.prop(s, "combine")
     box.row().prop(s, "domain", expand=True)
-    row = box.row()
-    row.label(text="Color Depth")
-    row.row().prop(s, "color_depth", expand=True)
-    if s.color_depth != "8":
+    if not actors:
+        row = box.row()
+        row.label(text="Color Depth")
+        row.row().prop(s, "color_depth", expand=True)
+    if not actors and s.color_depth != "8":
         n = 1 << int(s.color_depth)
         r = box.row(); r.alert = True
         r.label(text=f"{n} colours per channel ({n ** 3:,} in all) in the GLB: may show banding", icon="ERROR")
@@ -1511,14 +1519,15 @@ def draw_options(layout, level_col, scene=None):
     if s.use_curve:
         m = curve_mapping(level_col)
         row = col.row(align=True)
+        cn = level_col.name if actors else ""        # (the curve operators' collection)
         row.prop(s, "curve_preset", text="")
-        row.operator("og.bake_curve_save", text="", icon="ADD")
+        row.operator("og.bake_curve_save", text="", icon="ADD").col = cn
         if s.curve_preset.startswith(_USER):
-            row.operator("og.bake_curve_update", text="", icon="FILE_REFRESH")
-            row.operator("og.bake_curve_remove", text="", icon="REMOVE")
+            row.operator("og.bake_curve_update", text="", icon="FILE_REFRESH").col = cn
+            row.operator("og.bake_curve_remove", text="", icon="REMOVE").col = cn
         col.prop(s, "curve_factor")
         if m is None:
-            col.operator("og.bake_curve_init", icon="FCURVE")
+            col.operator("og.bake_curve_init", icon="FCURVE").col = cn
         else:
             node = next(n for n in curve_group(level_col).nodes if n.bl_idname == "ShaderNodeRGBCurve")
             col.template_curve_mapping(node, "mapping", type="COLOR")
@@ -1829,18 +1838,23 @@ class OG_OT_BakeCurveInit(bpy.types.Operator):
     bl_label = "Set Up Curve"
     bl_options = {"REGISTER", "UNDO"}
 
+    col: bpy.props.StringProperty(options={"HIDDEN"})   # (a collection's: the custom actors'; empty: the level's)
+
     def execute(self, ctx):
-        from .collections import _active_level_col
-        col = _active_level_col(ctx.scene)
+        col, _m = _level_curve(ctx, self.col)
         if col is None:
             return {"CANCELLED"}
         curve_group(col, create=True)
         return {"FINISHED"}
 
 
-def _level_curve(ctx):
-    from .collections import _active_level_col
-    col = _active_level_col(ctx.scene)
+def _level_curve(ctx, name=""):
+    """The bake settings' collection (`name`: the custom actors' one, else the active level) and its curve."""
+    if name:
+        col = bpy.data.collections.get(name)
+    else:
+        from .collections import _active_level_col
+        col = _active_level_col(ctx.scene)
     return col, (curve_mapping(col) if col is not None else None)
 
 
@@ -1851,12 +1865,13 @@ class OG_OT_BakeCurveSave(bpy.types.Operator):
     bl_options = {"REGISTER", "UNDO"}
 
     name: bpy.props.StringProperty(name="Name", default="My curve")
+    col: bpy.props.StringProperty(options={"HIDDEN"})
 
     def invoke(self, ctx, event):
         return ctx.window_manager.invoke_props_dialog(self)
 
     def execute(self, ctx):
-        col, m = _level_curve(ctx)
+        col, m = _level_curve(ctx, self.col)
         name = self.name.strip()
         if m is None or not name:
             return {"CANCELLED"}
@@ -1872,8 +1887,10 @@ class OG_OT_BakeCurveUpdate(bpy.types.Operator):
     bl_label = "Update Curve Preset"
     bl_options = {"REGISTER", "UNDO"}
 
+    col: bpy.props.StringProperty(options={"HIDDEN"})
+
     def execute(self, ctx):
-        col, m = _level_curve(ctx)
+        col, m = _level_curve(ctx, self.col)
         if m is None or not col.og_bake.curve_preset.startswith(_USER):
             return {"CANCELLED"}
         name = col.og_bake.curve_preset[len(_USER):]
@@ -1888,8 +1905,10 @@ class OG_OT_BakeCurveRemove(bpy.types.Operator):
     bl_label = "Remove Curve Preset"
     bl_options = {"REGISTER", "UNDO"}
 
+    col: bpy.props.StringProperty(options={"HIDDEN"})
+
     def execute(self, ctx):
-        col, m = _level_curve(ctx)
+        col, m = _level_curve(ctx, self.col)
         p = col.og_bake.curve_preset if col is not None else ""
         if not p.startswith(_USER):
             return {"CANCELLED"}
