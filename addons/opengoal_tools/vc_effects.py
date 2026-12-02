@@ -515,6 +515,18 @@ def draw_apply(layout, ctx, kind):
     op.kind = kind
 
 
+def bake_settings_col(scene, obj):
+    """The collection whose bake settings bake obj, and where they are in the UI: a custom actor's
+    meshes bake with the OpenGOAL Actors tab's settings (the Custom Actors collection), others with
+    the active level's."""
+    from .custom_actors import root_collection
+    rc = root_collection(scene)
+    if rc is not None and rc.all_objects.get(obj.name) is obj:
+        return rc, "OpenGOAL Actors > Light Baking"
+    from .collections import _active_level_col
+    return _active_level_col(scene), "Light Baking"
+
+
 def draw_stack(layout, ctx):
     o = ctx.view_layer.objects.active
     if o is None or o.type != "MESH":
@@ -525,11 +537,10 @@ def draw_stack(layout, ctx):
                               text=f"Add Effect to {n} Mesh(es)" if n > 1 else "Add Effect")
     r = layout.row(); r.enabled = False; r.scale_y = 0.7
     r.label(text="Adds to every selected mesh; shown: the active one's", icon="INFO")
-    from .collections import _active_level_col
-    lv = _active_level_col(ctx.scene)
+    lv, where = bake_settings_col(ctx.scene, o)
     if lv is not None and not lv.og_bake.apply_effects:
         box = layout.box(); box.alert = True
-        box.label(text="Light Baking > Apply effects is off:", icon="ERROR")
+        box.label(text=f"{where} > Apply effects is off:", icon="ERROR")
         box.label(text="these effects won't run after a bake")
         box.prop(lv.og_bake, "apply_effects", text="Turn on Apply effects")
     layout.label(text=o.name, icon="MESH_DATA")
@@ -555,7 +566,7 @@ def draw_stack(layout, ctx):
         layout.operator("og.vc_clear_effects", icon="TRASH",
                         text=f"Remove All Effects from {k} Mesh(es)")
     r = layout.row(); r.enabled = False; r.scale_y = 0.7
-    r.label(text="Run after a bake with Light Baking > Apply effects on", icon="INFO")
+    r.label(text=f"Run after a bake with {where} > Apply effects on", icon="INFO")
 
 
 CLASSES = (OGVcEffect, OG_OT_VcApplyEffect, OG_OT_VcCurveInit, OG_OT_VcAddEffect, OG_OT_VcEffectEdit,

@@ -502,6 +502,8 @@ class OG_OT_EditLevel(Operator):
             return {"CANCELLED"}
         name, nick_clean = ok
 
+        from ..collections import _resolve_vis_nick, renick_checkpoints
+        old_nick = _resolve_vis_nick(col)
         col["og_level_name"]        = name
         col["og_base_id"]           = self.base_id
         col["og_level_index"]       = self.level_index
@@ -509,6 +511,7 @@ class OG_OT_EditLevel(Operator):
         col["og_bottom_height"]     = float(self.bottom_height)
         col["og_texture_source"]    = self.texture_source
         col.name = name  # Keep collection name in sync
+        renick_checkpoints(col, old_nick)
         # Update active_level reference since collection name changed
         ctx.scene.og_props.active_level = col.name
         self.report({"INFO"}, f"Level updated: '{name}' (ID {self.base_id}, index {self.level_index}, nick '{nick_clean}')")
