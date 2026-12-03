@@ -779,11 +779,19 @@ def _def_actor(a, n, b, art, anims):
 
 
 def _life(a):
-    """The actor's idle / dying particles and sounds (checked: '' when none or not usable)."""
+    """The actor's idle / dying particles (GOAL for the group: a game group's constant, a .blend group looked up
+    by name) and sounds (checked: '' when none or not usable)."""
     from .. import custom_actors as CA
     ip, isnd, dp, dsnd = (getattr(a, p) for p in CA.life_props(a))
-    return {"ipart": ip if ip.startswith("group-") else "", "isnd": isnd.strip() if sound_ok(isnd) else "",
-            "dpart": dp if dp.startswith("group-") else "", "dsnd": dsnd.strip() if sound_ok(dsnd) else ""}
+    mine = getattr(a.id_data, "og_part_groups", None) or {}
+
+    def grp(g):
+        if g and g in mine:
+            from .particles_export import group_expr
+            return group_expr(g)
+        return g if g.startswith("group-") else ""
+    return {"ipart": grp(ip), "isnd": isnd.strip() if sound_ok(isnd) else "",
+            "dpart": grp(dp), "dsnd": dsnd.strip() if sound_ok(dsnd) else ""}
 
 
 def _life_init(a, me="this"):

@@ -10100,7 +10100,7 @@
                 "key": "art-name",
                 "type": "string"
               },
-              "note": "A part group of this .blend (OpenGOAL Particles tab). Not exported yet (particle builder step 5): a level using it doesn't build."
+              "note": "A part group of this .blend (OpenGOAL Particles tab): its part file is loaded with the level (or always), a group in no part file is copied into the level's code."
             },
             {
               "key": "og_part_sound",

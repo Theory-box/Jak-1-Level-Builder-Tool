@@ -763,15 +763,11 @@ def _compile(state, scope):
     return True
 
 
-def _check_blend_particles(scene):
-    """Part-spawners using this .blend's particle groups: their code isn't exported yet (particle builder step 5):
-    the build stops (their art-name would name a group the level doesn't have)."""
-    from .particles import blend_spawners, BLEND_NOT_EXPORTED
-    bps = sorted(blend_spawners(_level_objects(scene)))
-    if bps:
-        raise RuntimeError(f"{BLEND_NOT_EXPORTED}: {', '.join(bps[:5])}" + (f" (+{len(bps) - 5})" if len(bps) > 5
-                                                                            else "")
-                           + " use one (Particle file: pick a game file for now)")
+def _export_particles(scene):
+    """This .blend's part files (OpenGOAL Particles tab: lt-part-<file>.gc, only when changed), checked first: a
+    problem stops the build (export/particles_export.py)."""
+    from .export.particles_export import export_particles
+    export_particles(scene)
 
 
 def write_level_files(name, scene, depsgraph=None, state=None, navmesh=True):
@@ -792,7 +788,7 @@ def write_level_files(name, scene, depsgraph=None, state=None, navmesh=True):
     from . import project_file as _pf0
     _pf0.adopt_renamed(scene)          # (this .blend's sections under a former name: their files go first)             # Level > Project Settings (game-info / save / pckernel lines)
     _clean_orphaned_vol_links(scene)
-    _check_blend_particles(scene)
+    _export_particles(scene)
     actors    = collect_actors(scene, depsgraph)
     ambients  = collect_ambients(scene)
     spawns    = collect_spawns(scene)
@@ -1004,7 +1000,7 @@ def write_quick_files(name, scene, depsgraph=None, state=None):
     state = state if state is not None else {}
     state["status"] = "Collecting scene..."
     _clean_orphaned_vol_links(scene)
-    _check_blend_particles(scene)
+    _export_particles(scene)         # (part files: game.gp / GAME.CGO lines too; an always-loaded change needs a reboot)
     actors   = collect_actors(scene, depsgraph)
     ambients = collect_ambients(scene)
     spawns   = collect_spawns(scene)

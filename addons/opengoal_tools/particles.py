@@ -1,9 +1,9 @@
 """OpenGOAL Particles: the .blend's part files, part groups and particles (scene data, the GOAL text they write, the
 data operators; the tab is particles_ui.py).
 
-A part file (og_part_files) is a <name>-part.gc, loaded with the levels that use one of its groups or always
-(GAME.CGO). A part group (og_part_groups: the game's defpartgroup) is in a part file or in none (its code then goes
-with the actor using it); its items (sp-item) launch particles. A particle (og_particles: the game's defpart, a
+A part file (og_part_files) is written as lt-part-<name>.gc, loaded with the levels that use one of its groups or
+always (GAME.CGO). A part group (og_part_groups: the game's defpartgroup) is in a part file or in none (its code is
+then copied into each level using it); its items (sp-item) launch particles. Export: export/particles_export.py. A particle (og_particles: the game's defpart, a
 launcher) is its specs, one per field. Links are by name (items, bindings, next-launcher): ids are only given when
 written (id 0 = automatic). Particles copied from the game are named by their vanilla id ("2292").
 
@@ -45,7 +45,18 @@ GROUP_FLAGS = (("use-local-clock", "flag_local_clock"), ("always-draw", "flag_al
                ("unknown-bit-01", "flag_bit01"), ("screen-space", "flag_screen_space"))
 ITEM_FLAGS = (("is-3d", "is_3d"), ("bit1", "bit1"), ("start-dead", "start_dead"), ("launch-asap", "launch_asap"),
               ("bit6", "bit6"))
-PART_MAX, GROUP_MAX = 3583, 1023              # the game's tables: 3584 launchers, 1024 groups
+PART_MAX, GROUP_MAX = 3583, 1023              # the game's tables: 3584 launchers, 1024 groups (see id_tops)
+ID_MAX = 1 << 20                               # (the id properties' limit: an engine's tables can be enlarged)
+
+
+def id_tops():
+    """(last particle id, last group id): the project's table sizes - 1 (project_file.table_sizes)."""
+    try:
+        from .project_file import table_sizes
+        p, g = table_sizes()
+        return p - 1, g - 1
+    except Exception:
+        return PART_MAX, GROUP_MAX
 
 
 # ── edits (scene property changes don't send a depsgraph update) ─────────────
@@ -103,10 +114,15 @@ BLEND_GROUP_KEY = "og_part_blend_group"     # (part-spawner, "This .blend's part
 
 
 def _follow_group(sc, old, new):
-    """Part-spawners naming the group (This .blend's particles) follow its rename."""
+    """Part-spawners naming the group (This .blend's particles) and custom actors' idle / dying particles follow
+    its rename."""
     for o in sc.objects:
         if o.get(BLEND_GROUP_KEY) == old and o.name.startswith("ACTOR_"):
             o[BLEND_GROUP_KEY] = new
+    for a in getattr(sc, "og_custom_actors", ()):
+        for prop in ("idle_part", "die_part", "col_idle_part", "col_collect_part"):
+            if getattr(a, prop, None) == old:
+                setattr(a, prop, new)
 
 
 def _renamer(coll_attr, default, lower, follow=None):
@@ -203,7 +219,8 @@ def _meters_in(v):
 class OGPartFile(bpy.types.PropertyGroup):
     """A <name>-part.gc."""
     name: StringProperty(name="Name", update=_renamer("og_part_files", "my-part", True, _follow_file),
-                         description="The file is <name>.gc (its groups name it in their File)")
+                         description="Written as lt-part-<name>.gc (its groups name it in their File); "
+                                     "unique in the project")
     prev: StringProperty(options={"HIDDEN"})
     loading: EnumProperty(name="Loaded", items=LOADING, default="LEVEL", update=edited)
 
@@ -259,7 +276,7 @@ class OGPartItem(bpy.types.PropertyGroup):
 
 def _file_items(self, ctx):
     sc = self.id_data
-    items = [("__none", "None", "In no part file: its code goes with the actor using it", "BLANK1", 0)]
+    items = [("__none", "None", "In no part file: its code is copied into each level using it", "BLANK1", 0)]
     items += [(f"F{i}", f.name, f"{f.name}.gc", "FILE_SCRIPT", i + 1) for i, f in enumerate(sc.og_part_files)]
     _FILE_ENUM[:] = items                             # (Blender keeps no copy of dynamic enum strings)
     return _FILE_ENUM
@@ -292,11 +309,11 @@ class OGPartGroup(bpy.types.PropertyGroup):
     name: StringProperty(name="Name", update=_renamer("og_part_groups", "group-new", False, _follow_group),
                          description="The group's GOAL name (the part-spawner's art-name)")
     prev: StringProperty(options={"HIDDEN"})
-    file: StringProperty(name="Part file", description="Its part file (empty: its code goes with the actor using it)",
+    file: StringProperty(name="Part file", description="Its part file (empty: its code is copied into each level using it)",
                          update=edited)
     file_pick: EnumProperty(name="File", items=_file_items, get=_get_file_pick, set=_set_file_pick,
-                            description="Its part file (None: its code goes with the actor using it)")
-    id: IntProperty(name="Id", min=0, max=GROUP_MAX, description="Its group id (0: automatic)", update=edited)
+                            description="Its part file (None: its code is copied into each level using it)")
+    id: IntProperty(name="Id", min=0, max=ID_MAX, description="Its group id (0: automatic)", update=edited)
     source: StringProperty(options={"HIDDEN"}, description="The game file it was copied from")
     flag_local_clock: BoolProperty(name="Own clock", description=L.GROUP_FLAGS[0][1], update=edited)
     flag_always_draw: BoolProperty(name="Always draw", description=L.GROUP_FLAGS[1][1], update=edited)
@@ -403,7 +420,7 @@ class OGParticle(bpy.types.PropertyGroup):
     name: StringProperty(name="Name", update=_renamer("og_particles", "particle", False, _follow_particle),
                          description="Its name (groups and other particles link to it by name)")
     prev: StringProperty(options={"HIDDEN"})
-    id: IntProperty(name="Id", min=0, max=PART_MAX, description="Its launcher id (0: automatic)", update=edited)
+    id: IntProperty(name="Id", min=0, max=ID_MAX, description="Its launcher id (0: automatic)", update=edited)
     source: StringProperty(options={"HIDDEN"}, description="The game file it was copied from")
     specs: CollectionProperty(type=OGParticleSpec)
     spec_index: IntProperty()
@@ -635,12 +652,13 @@ def group_code(sc, g, gid, first_pid, problems=None):
     parts = [sc.og_particles[n] for n in group_chain(sc, g)]
     mine = {q.name for q in parts}
     taken = {p.id for p in sc.og_particles if p.id and p.name not in mine}     # (ids set by hand elsewhere)
-    ids = auto_ids(parts, first_pid, PART_MAX, taken)
+    top = id_tops()[0]
+    ids = auto_ids(parts, first_pid, top, taken)
     if problems is None:
         problems = []
     for p in parts:
         if ids[p.name] is None:
-            problems.append(f"particle {p.name}: no free id left below {PART_MAX + 1}")
+            problems.append(f"particle {p.name}: no free id left below {top + 1}")
     ids = {k: v for k, v in ids.items() if v is not None}
     text = [particle_to_goal(p, ids[p.name], ids, problems) for p in parts if p.name in ids]
     return "\n\n".join(text + [group_to_goal(g, gid, ids, problems)])
@@ -672,7 +690,25 @@ def group_from_game(scene, lib, name):
     """A vanilla group with its whole particle chain (the group gets id 0 and its vanilla name, made unique).
     -> (group, particles added, launcher ids no source defines)"""
     rec = lib.groups[name]
-    added = sum(particle_from_game(scene, lib, pid)[1] for pid in lib.chain(name))
+    pids = list(lib.chain(name))
+    # (+ the game particles its commands launch when their code is copied with it: (-> *part-id-table* N))
+    try:
+        from .export.particles_export import command_info
+        todo = [i for c in lib.commands(name) for i in command_info(lib, c).get("ids", ())]
+        while todo:
+            i = todo.pop()
+            if i in lib.parts and i not in pids:
+                pids.append(i)
+                for s in lib.parts[i]["specs"]:
+                    if s[0] == "next-launcher" and len(s) > 1 and L.is_int_atom(s[1]):
+                        todo.append(int(s[1]))
+                    elif s[0] in ("func", "birth-func") and len(s) > 1:
+                        v = s[1][1] if isinstance(s[1], list) and s[1][:1] == ["quote"] else s[1]
+                        if isinstance(v, str):
+                            todo += command_info(lib, v).get("ids", ())
+    except Exception:
+        pass
+    added = sum(particle_from_game(scene, lib, pid)[1] for pid in pids)
     g = scene.og_part_groups.add()
     _set_name(g, unique(scene.og_part_groups, clean(name) or "group-new", g))
     g.source = rec["file"]
@@ -1097,12 +1133,8 @@ class OG_OT_PartImportParticles(bpy.types.Operator):
         return {"FINISHED"}
 
 
-BLEND_NOT_EXPORTED = "This .blend's particle groups aren't exported yet (particle builder step 5)"
-
-
 def blend_spawners(objs):
-    """Names of the actors launching a group of this .blend (part-spawner > This .blend's particles): their
-    group's code isn't exported yet, a level with them must not build (step 5)."""
+    """Names of the actors launching a group of this .blend (part-spawner > This .blend's particles)."""
     from .collections import actor_etype
     return [o.name for o in objs if o.get("og_part_file") == "blend" and actor_etype(o) == "part-spawner"]
 

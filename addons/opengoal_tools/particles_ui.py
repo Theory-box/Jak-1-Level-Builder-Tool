@@ -161,12 +161,15 @@ def command_where(name, lib):
     """(text, state) of a command's code: state 'always' / 'copied' / 'missing' / '' (library not read yet)."""
     if lib is None:
         return "", ""
-    f = lib.funcs.get(name)
-    if not f or not f.get("file"):
+    from .export.particles_export import command_info
+    i = command_info(lib, name)
+    if i["state"] == "missing":
         return "its code wasn't found in the game's source", "missing"
-    if f.get("always"):
-        return f"always loaded ({f['file']})", "always"
-    return f"copied with the particle code (from {f['file']})", "copied"
+    if i["state"] == "always":
+        return f"always loaded ({i['file']})", "always"
+    if i["state"] == "broken":
+        return f"can't be used: {i['why']}", "missing"
+    return f"copied with the particle code (from {i['file']})", "copied"
 
 
 # ── the library (read by the pickers, kept) ───────────────────────────────────
@@ -325,8 +328,14 @@ def active_particle(sc):
 
 
 def _ranges():
-    from .project_file import PART_FLOOR, PART_MAX, GROUP_FLOOR, GROUP_MAX
-    return PART_FLOOR, PART_MAX, GROUP_FLOOR, GROUP_MAX
+    """(first free particle id, particle table size, first free group id, group table size): the project's sizes
+    (Level > Project Settings), read at most every 2 s (draws)."""
+    import time
+    from .project_file import PART_FLOOR, GROUP_FLOOR, table_sizes
+    hit = _IDX.get("tables")
+    if hit is None or time.monotonic() - hit[0] > 2.0:
+        hit = _IDX["tables"] = (time.monotonic(), table_sizes())
+    return PART_FLOOR, hit[1][0], GROUP_FLOOR, hit[1][1]
 
 
 def _link_check(out, what, name, names):
@@ -361,8 +370,12 @@ def group_checks(sc, g):
     if g.id:
         if g.id < gf:
             out.append((f"id {g.id} is one of the game's groups (free: {gf}-{gm - 1})", True))
+        elif g.id >= gm:
+            out.append((f"id {g.id} is past the group table ({gm}: Level > Project Settings)", True))
         if st["group_ids"][g.id] > 1:
             out.append((f"id {g.id} is also set on another group", True))
+    from .export import particles_export as PE
+    out += [(t, True) for t in PE.name_problems(sc, g, lib_cached())]
     st["gchecks"][g.name] = out
     return out
 
@@ -406,7 +419,7 @@ def particle_checks(sc, p):
             if not s.symbol:
                 out.append((f":{s.field}: no command picked (left out)", True))
             elif command_where(s.symbol, lib)[1] == "missing":
-                out.append((f":{s.field} '{s.symbol}': its code wasn't found in the game's source", True))
+                out.append((f":{s.field} '{s.symbol}': {command_where(s.symbol, lib)[0]}", True))
         elif s.mode == "TEXTURE":
             if lib is not None and lib.textures and (s.texture, s.tpage) not in lib.textures:
                 out.append((f"texture '{s.texture}' ({s.tpage}) isn't one of the game's", True))
@@ -425,6 +438,8 @@ def particle_checks(sc, p):
     if p.id:
         if p.id < pf:
             out.append((f"id {p.id} is one of the game's particles (free: {pf}-{pm - 1})", True))
+        elif p.id >= pm:
+            out.append((f"id {p.id} is past the particle table ({pm}: Level > Project Settings)", True))
         if st["part_ids"][p.id] > 1:
             out.append((f"id {p.id} is also set on another particle", True))
     st["pchecks"][p.name] = out
@@ -1132,8 +1147,8 @@ class OG_OT_PartExportText(bpy.types.Operator):
     bl_label = "Export Text"
     bl_options = {"REGISTER"}
     group: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
-    group_id: IntProperty(name="Group id", min=1, max=P.GROUP_MAX, description="The group's id (defpartgroup :id)")
-    first_id: IntProperty(name="First particle id", min=1, max=P.PART_MAX,
+    group_id: IntProperty(name="Group id", min=1, max=P.ID_MAX, description="The group's id (defpartgroup :id)")
+    first_id: IntProperty(name="First particle id", min=1, max=P.ID_MAX,
                           description="The group's particles without an id of their own get ids from here, in "
                                       "chain order (parts, bindings, next-launchers)")
     clipboard: BoolProperty(name="Copy to the clipboard", default=True)
@@ -1428,8 +1443,12 @@ class OG_PT_PartFile(_Tab, bpy.types.Panel):
         b = l.box()
         b.label(text=f"This part file contains {ng} particle group{'s' * (ng != 1)} and {nparts} "
                      f"particle{'s' * (nparts != 1)}", icon="INFO")
-        _grey(b, f"Written as {f.name}.gc", "FILE_SCRIPT")
+        _grey(b, f"Written as levels/level-tools/lt-part-{f.name}.gc", "FILE_SCRIPT")
         _grey(b, dict((k, d) for k, _n, d in P.LOADING)[f.loading], "BLANK1")
+        if f.loading == "LEVEL":
+            _grey(b, "Only written while a level of this .blend uses one of its groups", "BLANK1")
+        from .export import particles_export as PE
+        draw_checks(l, [(t, True) for t in PE.file_problems(sc, f)])
         if not ng:
             _grey(l, "No groups yet: add one here, or set a group's File to this one")
 
@@ -1452,7 +1471,7 @@ class OG_PT_PartGroup(_Tab, bpy.types.Panel):
         l.prop(g, "name")
         l.prop(g, "file_pick")
         if not g.file:
-            _grey(l, "None: its code goes with the actor using it")
+            _grey(l, "None: its code is copied into each level using it (the level's ids)")
         l.operator("og.part_export_text", icon="COPYDOWN").group = g.name
         if g.source:
             _grey(l, f"From the game: {g.source}", "IMPORT")
@@ -1472,7 +1491,7 @@ class OG_PT_PartGroup(_Tab, bpy.types.Panel):
             c.prop(g, "bounds")
             c.prop(g, "bounds_r")
         else:
-            _grey(l, "Auto: measured from its particles at export (radius 0 until then: never culled)")
+            _grey(l, "Auto: measured at export (10 s of its particles simulated)")
         _opt_row(l, g, "use_duration", "duration")
         _opt_row(l, g, "use_linger", "linger")
         if g.use_duration or g.use_linger:

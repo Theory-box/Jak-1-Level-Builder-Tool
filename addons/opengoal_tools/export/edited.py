@@ -188,6 +188,12 @@ def gc_lines(scene, pfx, objects):
     lines = []
     recs = list(used(scene, objects).values())
     need = particle_needs(recs)
+    # this .blend's particle groups in no part file (OpenGOAL Particles tab): the level's ids too (one allocation)
+    from .particles_export import none_unit
+    nu = none_unit(scene, objects)
+    if nu is not None:
+        need = (need[0] + nu.need[0], need[1] + nu.need[1])
+    p0 = g0 = 0
     if need != (0, 0):
         from ..project_file import particle_bases
         from ..collections import _active_level_col
@@ -203,6 +209,11 @@ def gc_lines(scene, pfx, objects):
             po += r.get("parts", 0)
             go += r.get("groups", 0)
         lines += [""] + text.rstrip("\n").split("\n")
+    if nu is not None:
+        body = nu.lines(p0 + po, g0 + go)
+        if nu.errors:
+            raise RuntimeError(f"Particles: {nu.label}: " + "; ".join(nu.errors[:4]))
+        lines += ["", ";; --- this .blend's particle groups in no part file (OpenGOAL Particles tab) ---"] + body
     return lines
 
 

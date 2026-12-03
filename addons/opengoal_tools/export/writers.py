@@ -701,11 +701,17 @@ def write_gd(name, ags, code_deps, tpages=None, scene=None, extras_ags=None):
     inc_go  = [f'  "{f}"' for f in _incl["gd"] if not f.endswith(".o") and f not in _have]
     if inc_o or inc_go:
         log(f"  [include] .gd: +{len(inc_o) + len(inc_go)} file(s)")
+    # this .blend's part files loaded with the level (OpenGOAL Particles tab: lt-part-<file>.o)
+    _part_o = []
+    if scene is not None:
+        from .particles_export import gd_objects as _pgd
+        _part_o = [f'  "{o}"' for o in _pgd(scene)]
     # <name>-obs.o links after the actor code: its generated types (e.g. a
     # generated battlecontroller) need their parent type already loaded.
     files = (
         code_o
         + ([f'  "{name}-nav.o"'] if _nav_gc_path(name).exists() else [])
+        + _part_o
         + [f'  "{name}-obs.o"']
         + inc_o
         + level_tpages

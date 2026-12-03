@@ -214,10 +214,27 @@ class Library:
     """Every vanilla group / launcher of an install (ids up to the game's own; the add-on's levels are left out),
     the texture names (tpage, index) and the group-name constants."""
 
-    def __init__(self, parts, groups, textures, files, funcs=None):
+    def __init__(self, parts, groups, textures, files, funcs=None, root=None, defs=None, game=None):
         self.parts, self.groups, self.textures, self.files = parts, groups, textures, files
         self.funcs = funcs or {}
         self.group_by_id = {g["id"]: n for n, g in groups.items()}
+        self.root = Path(root) if root else None
+        self.defs = defs or {}                  # top-level name -> [(kind, goal_src file)] (defun, deftype ...)
+        self.game = game or set()               # object names in GAME.CGO (always loaded)
+
+    def always(self, rel):
+        """A goal_src file (levels/x/y.gc) is compiled into GAME.CGO."""
+        return bool(rel) and Path(rel).stem in self.game
+
+    def form_text(self, name, rel):
+        """The exact text of the top-level (def... name ...) form in a goal_src file ('' when not found)."""
+        if self.root is None or not rel:
+            return ""
+        try:
+            text = (self.root / rel).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
+        return top_form(text, name)
 
     def commands(self, name):
         """The func / birth-func commands a group's launchers use (names)."""
@@ -262,6 +279,32 @@ class Library:
 
 _CACHE = {}
 _DEF_RE = re.compile(r"^\(def(?:un|behavior)\s+([^\s()]+)", re.M)
+# every top-level definition (what a command's code may need: its file's types, globals, other functions)
+_TOP_RE = re.compile(r"^\((defun|defbehavior|deftype|define|define-perm|defstate|defmacro|defconstant|"
+                     r"defglobalconstant|defenum|defpartgroup)\s+([^\s()]+)", re.M)
+
+
+def top_form(text, name):
+    """The exact text of the top-level form (def... name ...) of GOAL text ('' when there is none)."""
+    from .goal_import import _TOKEN
+    depth, start = 0, -1
+    for m in _TOKEN.finditer(text):
+        t = m.group(0)
+        if t[0].isspace() or t[0] == ";" or t.startswith("#|") or t[0] == '"' or t.startswith("#\\"):
+            continue
+        if t == "(":
+            if depth == 0:
+                start = m.start()
+            depth += 1
+        elif t == ")" and depth:
+            depth -= 1
+            if depth == 0 and start >= 0:
+                form = text[start:m.end()]
+                head = re.match(r"\(\s*(def[a-z-]*)\s+([^\s()]+)", form)
+                if head and head.group(2) == name:
+                    return form
+                start = -1
+    return ""
 
 
 def _sources(root):
@@ -290,6 +333,7 @@ def library(root=None):
         return hit[1]
     parts, groups, files = {}, {}, {}
     defs = {}                                   # defun / defbehavior name -> file (the commands' code)
+    tops = {}                                   # any top-level definition: name -> [(kind, file)]
     for p, rel, _m in srcs:
         try:
             text = p.read_text(encoding="utf-8", errors="replace")
@@ -297,6 +341,8 @@ def library(root=None):
             continue
         for m in _DEF_RE.finditer(text):
             defs.setdefault(m.group(1), rel)
+        for m in _TOP_RE.finditer(text):
+            tops.setdefault(m.group(2), []).append((m.group(1), rel))
         if "(defpart" not in text:
             continue
         ps, gs = parse_text(text, rel)
@@ -324,6 +370,6 @@ def library(root=None):
                 if isinstance(v, str) and v not in funcs:
                     f = defs.get(v)
                     funcs[v] = {"kind": s[0], "file": f, "always": bool(f) and Path(f).stem in game}
-    lib = Library(parts, groups, textures, files, funcs)
+    lib = Library(parts, groups, textures, files, funcs, root=root, defs=tops, game=game)
     _CACHE["lib"] = (key, lib)
     return lib

@@ -1835,8 +1835,18 @@ def part_items():
     return _PARTS
 
 
+def blend_part_items(scene):
+    """(group, label, '') of this .blend's part groups (OpenGOAL Particles tab; their code: its part file / the
+    level's code)."""
+    return [(g.name, f"{g.name}  (this .blend{': ' + g.file if g.file else ''})", "")
+            for g in getattr(scene, "og_part_groups", ())]
+
+
 def _part_enum(self, ctx):
-    items = [("__none", "(none)", "", 0)] + [(g, lab, pf, i + 1) for i, (g, lab, pf) in enumerate(part_items())]
+    game = part_items()
+    have = {g for g, _l, _p in game}
+    mine = [x for x in blend_part_items(ctx.scene) if x[0] not in have]
+    items = [("__none", "(none)", "", 0)] + [(g, lab, pf, i + 1) for i, (g, lab, pf) in enumerate(mine + game)]
     _PART_ENUM[:] = items
     return _PART_ENUM
 
@@ -1845,7 +1855,8 @@ _PART_ENUM: list = []
 
 
 class OG_OT_CaPickPart(bpy.types.Operator):
-    """Pick a particle group (the game's eco ones, or a level particle file's: that file is loaded with the level)"""
+    """Pick a particle group (this .blend's: OpenGOAL Particles tab; the game's eco ones; or a level particle
+    file's: that file is loaded with the level)"""
     bl_idname = "og.ca_pick_part"
     bl_label = "Pick Particles"
     bl_property = "group"
