@@ -153,6 +153,12 @@ Each particle actor should get a new "preview particle" in its settings as well 
 
 ---
 
+## Geometry auto-sort
+Geometry that's already in a geometry collection shouldn't be moved to inside the "solid" collection, people that have their own setup in geometry will have it mess up by that.
+The collection it moves meshes should simply be changed to the main "geometry" collection so it should solves the issue without having to create a special case.
+
+---
+
 ## Modifiers on actors (mirror/array/scatter/etc)
 (this section is under construction)
   - Ability to either directly use the modifier of blender on the actor empties or have our own menu for it in object controls
