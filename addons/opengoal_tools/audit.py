@@ -431,11 +431,21 @@ def check_particle_files(scene):
     level; if both levels are in memory together, unloading one clears the
     shared particle definitions and can break the other's particles."""
     seen = {}
+    # (Developer Tools > Game particles: Copy: the groups the level copies load no game file)
+    from .export.particles_export import game_copies, spawner_game_group
+    try:
+        gc = game_copies(scene, list(_actor_objs(scene)))
+    except Exception:
+        gc = None
+    copied = gc.names if gc is not None else {}
     for o in _actor_objs(scene):
         if actor_etype(o) != "part-spawner":
             continue
         var = _db.actor_variant("part-spawner", lambda k, d=None: o.get(k, d))
         if var and var.get("value") not in ("custom", "blend"):
+            fg = spawner_game_group(o) if copied else None
+            if fg and fg[1] in copied:
+                continue
             seen.setdefault(var.get("value"), var.get("label", "").split(" (")[0])
     # this .blend's particles: a spawner without its group stops the build
     from .export.particles_export import level_uses

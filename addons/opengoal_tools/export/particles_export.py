@@ -20,6 +20,9 @@ Commands (func / birth-func) whose code isn't always loaded are copied into the 
 particles their code launches ((-> *part-id-table* N)) are this .blend's particle named N (renumbered), else the export
 stops. Commands using other code that isn't loaded can't be copied (command_info).
 
+The game's groups a level uses (Developer Tools > Game particles: Copy): copies in the level's code instead of the
+game's -part.o files (GameCopies, below).
+
 Auto bounds: the group simulated 600 frames (particles_preview, seeded), a sphere around every particle position +
 size; cached on the group until it changes.
 """
@@ -371,7 +374,7 @@ def export_particles(scene):
     from ..collections import _all_level_collections, _active_level_col, _level_objects, level_name
     from .moods_export import _DGO_GAME
     PF.CURRENT.clear()
-    PF.CURRENT.update(blocks={}, fixed={"parts": [], "groups": []}, level_files={}, none={})
+    PF.CURRENT.update(blocks={}, fixed={"parts": [], "groups": []}, level_files={}, none={}, copies={})
     sc = scene
     files = getattr(sc, "og_part_files", ())
     groups = getattr(sc, "og_part_groups", ())
@@ -396,6 +399,7 @@ def export_particles(scene):
     write = [f for f in files if any(g.file == f.name for g in groups)
              and (f.loading == "ALWAYS" or f.name in used_files)]
     none_groups = [groups[n] for n in level_none.get(aname, [])]
+    _copies(sc, active, aname, groups)
     if not write and not none_groups:
         _finish(sc, PF, old_files, set(), {}, [], {"parts": [], "groups": []}, uses, aname, me)
         return []
@@ -476,6 +480,37 @@ def export_particles(scene):
     return []
 
 
+def _copies(sc, active, aname, groups):
+    """The active level's copies of the game's groups (Game particles: Copy), checked (their names) and kept for
+    this export (PF.CURRENT["copies"]). Raises RuntimeError on a name clash."""
+    if active is None or not copy_mode(sc):
+        return None
+    from .. import project_file as PF
+    from ..collections import _level_objects
+    names = game_uses(sc, _level_objects(sc, active))
+    if not names:
+        return None
+    from .. import particles_lib as L
+    try:
+        lib = L.library()
+    except Exception as e:
+        raise RuntimeError(f"Particles: the game's particles can't be read ({e})")
+    gc = GameCopies(lib, aname, names)
+    errs = [f"group {n}: its name is the level's copy of the game's {g}: rename it" for g, n in gc.names.items()
+            if n in groups]
+    errs += [f"level {aname}: its copy of {g} would be named like the game's group {n}" for g, n in gc.names.items()
+             if n in lib.groups]
+    if errs:
+        raise RuntimeError("Particles: " + "; ".join(errs[:4]))
+    for g, why in gc.skipped.items():
+        log(f"[particles] {g}: not copied ({why}): the level loads the game's file for it")
+    if gc.groups:
+        log(f"[particles] level {aname}: {len(gc.groups)} game group(s) copied ({gc.need[0]} launchers"
+            + (f", {len(gc.cmds)} command(s)" if gc.cmds else "") + ")")
+    PF.CURRENT["copies"][aname] = gc
+    return gc
+
+
 def _finish(sc, PF, old_files, written, rec, names, fixed_lists, uses, aname, me):
     """Stale files gone, the levels' .gd follow, the project file records it."""
     for n in sorted(old_files - written):
@@ -495,6 +530,224 @@ def _finish(sc, PF, old_files, written, rec, names, fixed_lists, uses, aname, me
     if level_obj.get(aname):
         PF.CURRENT["level_files"][aname] = [o[:-2] for o in level_obj[aname]]
     PF.record_particles(sc, rec, names, fixed_lists)
+
+
+# ── the game's groups copied into the level (Developer Tools > Build Settings > Game particles) ──────────────
+#
+# "Copy only the used groups into the level": instead of the game's whole -part.o files (in the level's .gd for its
+# part-spawners' / custom actors' game groups), the level's code gets copies of just the groups it uses, with their
+# launcher chains and the commands they need (copied under <level>-game-<command>, their launched particles
+# renumbered), ids from the level's own range (one allocation with its edited actors' and no-file groups).
+# A copy is named <level>-<group without group-> (not the game's name: the game's group stays usable by the vanilla
+# level loaded next to it); the part-spawner's art-name and the custom actor's code look it up by that name.
+# Only what the add-on writes is switched: part-spawners on a game file, and the custom actors whose code is
+# generated into the level's -obs (Code: In the level's -obs). The rest keeps the game's -part.o: actors whose own
+# code uses the game's groups (vanilla, edited), custom actors with shared code (own file / always loaded) or their
+# own code text, and groups that can't be copied (a command whose code can't be, a launcher no source defines, a
+# command naming a group).
+
+_GROUP_REF = re.compile(r"\*part-group-id-table\*|\(get-part-group\b")
+
+
+def copy_mode(scene):
+    return str(getattr(getattr(scene, "og_props", None), "og_game_particles", "FILES") or "FILES") == "COPY"
+
+
+def copy_name(level, group):
+    """The level's copy of a game group."""
+    return f"{level}-{group[6:] if group.startswith('group-') else group}"
+
+
+def spawner_game_group(o):
+    """(game part file, group) of a part-spawner on one of the game's particle files, else None."""
+    from .. import db
+    get = db.prop_getter(o)
+    var = db.actor_variant("part-spawner", get)
+    f = var.get("value") or var.get("id")
+    if not f or f in ("custom", "blend"):
+        return None
+    for fd in db.inherited_fields("part-spawner"):
+        k = fd.get("key", "")
+        if k.startswith("og_part_group_") and (fd.get("visible_if") or {}).get("og_part_file") == f:
+            g = str(get(k, db.field_default(fd, "part-spawner")) or "")
+            return (f, g) if g.startswith("group-") else None
+    return None
+
+
+def ca_copies_ok(a):
+    """A custom actor whose particle groups can be the level's copies: its code generated into the level's -obs."""
+    from .. import custom_actors as CA
+    return a.template in CA.LIFE and a.template in CA.CODED and a.code_place == "LEVEL" and a.code_text is None
+
+
+def game_uses(scene, objs):
+    """The game's groups (in level particle files) the add-on writes for the level: part-spawners on a game file,
+    custom actors (code in the level's -obs). Sorted names."""
+    from ..collections import actor_etype
+    out = set()
+    for o in objs:
+        if actor_etype(o) == "part-spawner":
+            fg = spawner_game_group(o)
+            if fg:
+                out.add(fg[1])
+    try:
+        from .actors_export import level_models
+        from .. import custom_actors as CA
+        for n in level_models(scene, objs):
+            a = CA.actor_by_name(scene, n)
+            if a is None or not ca_copies_ok(a):
+                continue
+            ip, _is, dp, _ds = CA.life_props(a)
+            for g in (getattr(a, ip), getattr(a, dp)):
+                if g and g.startswith("group-") and CA.part_file(g) and g not in getattr(scene, "og_part_groups", {}):
+                    out.add(g)
+    except Exception as e:
+        log(f"[particles] custom actors' game groups not read: {e}")
+    return sorted(out)
+
+
+def _func_name(v):
+    v = v[1] if isinstance(v, list) and v[:1] == ["quote"] else v
+    return v if isinstance(v, str) else None
+
+
+class GameCopies:
+    """A level's copies of the game's groups: the copyable ones (names), why the others aren't, their launchers
+    (vanilla ids, each once) and the commands to copy."""
+
+    def __init__(self, lib, level, groups):
+        self.lib, self.level = lib, level
+        self.prefix = f"{level}-game"
+        self.label = f"level {level} (game groups)"
+        self.groups, self.skipped, self.parts, self.cmds = [], {}, [], {}
+        self.errors, self.notes = [], []
+        for g in groups:
+            why, parts, cmds = self._collect(g)
+            if why:
+                self.skipped[g] = why
+                continue
+            self.groups.append(g)
+            self.parts += [p for p in parts if p not in self.parts]
+            for c, info in cmds.items():
+                self.cmds.setdefault(c, info)
+        self.need = (len(self.parts), len(self.groups))
+        self.names = {g: copy_name(level, g) for g in self.groups}
+
+    def _collect(self, g):
+        """(why it can't be copied or '', its launcher ids, {command: info} to copy)."""
+        lib = self.lib
+        rec = lib.groups.get(g)
+        if rec is None:
+            return "not in the game's source", [], {}
+        if _always(lib, rec.get("file")):
+            return "always loaded", [], {}
+        if lib.missing(g):
+            return f"launchers {lib.missing(g)} aren't in the game's source", [], {}
+        parts, cmds = [], {}
+        todo = list(lib.chain(g))
+        while todo:
+            p = todo.pop(0)
+            if p in parts:
+                continue
+            if p not in lib.parts:
+                return f"launcher {p} isn't in the game's source", [], {}
+            parts.append(p)
+            for s in lib.parts[p]["specs"]:
+                if s[0] == "next-launcher" and len(s) > 1 and L_is_int(s[1]):
+                    todo.append(int(s[1]))
+                elif any(isinstance(v, (str, list)) and _GROUP_REF.search(_text(v)) for v in s[1:]):
+                    return f"launcher {p} :{s[0]} names a group", [], {}
+                elif s[0] in ("func", "birth-func") and len(s) > 1:
+                    c = _func_name(s[1])
+                    if not c:
+                        continue
+                    info = command_info(lib, c)
+                    if info["state"] in ("missing", "broken"):
+                        return f"command {c}: {info['why']}", [], {}
+                    if info["state"] == "copy":
+                        body = re.sub(r";[^\n]*", "", info["text"])
+                        hit = _GROUP_REF.search(body) or next(
+                            (t for t in re.findall(r"[^\s()'`,\"]+", body) if t in lib.groups), None)
+                        if hit:
+                            return f"command {c} names a group", [], {}
+                        cmds[c] = info
+                        todo += list(info["ids"])
+        return "", parts, cmds
+
+    def cmd_name(self, c):
+        return f"{self.prefix}-{c}"
+
+    def lines(self, p0, g0):
+        """GOAL lines of the copies (particle ids from p0, group ids from g0)."""
+        lib = self.lib
+        ids = {p: p0 + i for i, p in enumerate(self.parts)}
+        gids = {g: g0 + i for i, g in enumerate(self.groups)}
+        out = []
+
+        def num(a):
+            from ..particles_lib import atom_number
+            return ids.get(int(atom_number(a)), a) if L_is_int(a) else a
+        for c, info in self.cmds.items():
+            text = re.sub(r"^(\((?:defun|defbehavior)\s+)" + re.escape(c) + r"(?=[\s(])", r"\g<1>" + self.cmd_name(c),
+                          info["text"], count=1)
+            text = _PART_REF.sub(lambda m: f"(-> *part-id-table* {ids.get(int(m.group(1)), m.group(1))})", text)
+            out += ["", f";; command {c} (the game's, from {info['file']}: not always loaded)"] + text.split("\n")
+        from ..particles_lib import part_text, group_text
+        for p in self.parts:
+            specs = []
+            for s in lib.parts[p]["specs"]:
+                s = list(s)
+                if s[0] == "next-launcher" and len(s) > 1:
+                    s[1] = str(num(s[1]))
+                elif s[0] in ("func", "birth-func") and len(s) > 1 and _func_name(s[1]) in self.cmds:
+                    s[1] = ["quote", self.cmd_name(_func_name(s[1]))]
+                specs.append(s)
+            out += ["", f";; launcher {p} of the game ({lib.parts[p]['file']})"] + part_text(ids[p], specs).split("\n")
+        for g in self.groups:
+            rec = lib.groups[g]
+            items = []
+            for it in rec["items"]:
+                rest = list(it["rest"])
+                for k in range(len(rest) - 1):
+                    if rest[k] == ":binding":
+                        rest[k + 1] = str(num(rest[k + 1]))
+                items.append({"part": ids[it["part"]], "rest": rest})
+            out += ["", f";; {g} of the game ({rec['file']})"] + group_text(
+                self.names[g], {"id": gids[g], "keys": rec["keys"], "items": items}).split("\n")
+        return out
+
+
+def L_is_int(a):
+    from ..particles_lib import is_int_atom
+    return is_int_atom(a)
+
+
+def _text(v):
+    from ..particles_lib import to_text
+    return to_text(v)
+
+
+def game_copies(scene, objs=None):
+    """The active level's GameCopies (this export's, else made here); None when the setting is off or it uses
+    none of the game's level groups."""
+    if not copy_mode(scene):
+        return None
+    from .. import project_file as PF
+    from ..collections import _active_level_col, level_name, _level_objects
+    col = _active_level_col(scene)
+    if col is None:
+        return None
+    aname = level_name(col)
+    cur = PF.CURRENT.get("copies") or {}
+    if aname in cur:
+        return cur[aname]
+    if objs is None:
+        objs = _level_objects(scene)
+    names = game_uses(scene, objs)
+    if not names:
+        return None
+    from .. import particles_lib as L
+    return GameCopies(L.library(), aname, names)
 
 
 def none_unit(scene, objs, pfx=""):

@@ -1141,6 +1141,29 @@ class OG_OT_PartFieldInfo(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class OG_OT_PartPlace(bpy.types.Operator):
+    """Place a part-spawner playing this group in the active level at the 3D cursor"""
+    bl_idname = "og.part_place"
+    bl_label = "Place in Level"
+    bl_options = {"REGISTER", "UNDO"}
+    group: StringProperty(options={"HIDDEN", "SKIP_SAVE"}, description="The group (empty: the active one)")
+
+    def execute(self, ctx):
+        sc = ctx.scene
+        g = sc.og_part_groups.get(self.group) if self.group else active_group(sc)
+        from .collections import _active_level_col, select_only
+        if g is None or not g.name or _active_level_col(sc) is None:
+            self.report({"ERROR"}, "Needs a part group and a level")
+            return {"CANCELLED"}
+        from .operators.spawn import make_actor
+        o = make_actor(ctx, "part-spawner", sc.cursor.location, variant="blend", variant_sub=g.name)
+        o[P.BLEND_GROUP_KEY] = g.name                  # (This .blend's particles: the group by name)
+        o.pop("_og_no_preview", None)
+        select_only(o, ctx)
+        self.report({"INFO"}, f"Added {o.name} ({g.name})")
+        return {"FINISHED"}
+
+
 class OG_OT_PartExportText(bpy.types.Operator):
     """Write this group and its particles as GOAL text (the clipboard and / or a Text in the .blend)"""
     bl_idname = "og.part_export_text"
@@ -1472,6 +1495,7 @@ class OG_PT_PartGroup(_Tab, bpy.types.Panel):
         l.prop(g, "file_pick")
         if not g.file:
             _grey(l, "None: its code is copied into each level using it (the level's ids)")
+        l.operator("og.part_place", icon="EMPTY_SINGLE_ARROW").group = g.name
         l.operator("og.part_export_text", icon="COPYDOWN").group = g.name
         if g.source:
             _grey(l, f"From the game: {g.source}", "IMPORT")
@@ -1630,7 +1654,7 @@ CLASSES = (OGPartUI, OGPartOptions, OGPartTexRow, OGPartPickRow, OG_UL_PartFiles
            OG_UL_PartItems, OG_UL_Particles, OG_UL_PartTextures, OG_UL_PartPick, OG_OT_PartGroupPickGame,
            OG_OT_PartImportPick, OG_OT_PartPickParticle, OG_OT_PartItemNew, OG_OT_PartPickCommand,
            OG_OT_PartPickField, OG_OT_PartPickTexture, OG_OT_PartSelect, OG_OT_PartLoadLibrary, OG_OT_PartFieldInfo,
-           OG_OT_PartExportText, OG_PT_PartLists, OG_PT_PartFile, OG_PT_PartGroup, OG_PT_PartItems,
+           OG_OT_PartPlace, OG_OT_PartExportText, OG_PT_PartLists, OG_PT_PartFile, OG_PT_PartGroup, OG_PT_PartItems,
            OG_PT_PartParticles, OG_PT_PartParticle, OG_PT_PartOptions)
 
 

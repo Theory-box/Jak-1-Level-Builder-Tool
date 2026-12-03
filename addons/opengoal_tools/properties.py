@@ -610,6 +610,19 @@ class OGProperties(PropertyGroup):
                     "files and build entries (and points this .blend's references at the new name)",
         default=True,
     )
+    og_game_particles: EnumProperty(
+        name="Game particles",
+        items=[("FILES", "Include the game's -part files",
+                "The level's .gd lists the game's whole particle files (-part.o) its part-spawners' / custom actors' "
+                "game groups are in (the way it always was)"),
+               ("COPY", "Copy only the used groups into the level",
+                "The level's code gets copies of just the game's groups it uses (named <level>-<group>, ids from the "
+                "level's particle range): no -part.o for them, and no clash with the vanilla level loaded next to "
+                "it. Custom actors with their code in their own file / always loaded, or their own code text, keep "
+                "the game's files")],
+        default="FILES",
+        description="How a level gets the game's particle groups its part-spawners / custom actors use",
+    )
     og_ignore_game_gd: BoolProperty(
         name="Ignore game.gd files",
         description="Don't add code / art group files that are already in GAME.CGO (game.gd) to the level's .gd or .jsonc — they're always loaded. "

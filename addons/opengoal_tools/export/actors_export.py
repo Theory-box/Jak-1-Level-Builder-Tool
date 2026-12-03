@@ -778,6 +778,9 @@ def _def_actor(a, n, b, art, anims):
     return f"(def-actor {n}{kw} :bounds (0 0 0 {_f(b)}) :art ({' '.join(art)}))"
 
 
+_COPIES: dict = {}       # while level_code writes a level's code: its copies of game groups {game group: copy name}
+
+
 def _life(a):
     """The actor's idle / dying particles (GOAL for the group: a game group's constant, a .blend group looked up
     by name) and sounds (checked: '' when none or not usable)."""
@@ -789,6 +792,9 @@ def _life(a):
         if g and g in mine:
             from .particles_export import group_expr
             return group_expr(g)
+        if g in _COPIES and a.code_place == "LEVEL":     # (the level's copy of a game group: level_code)
+            from .particles_export import group_expr
+            return group_expr(_COPIES[g])
         return g if g.startswith("group-") else ""
     return {"ipart": grp(ip), "isnd": isnd.strip() if sound_ok(isnd) else "",
             "dpart": grp(dp), "dsnd": dsnd.strip() if sound_ok(dsnd) else ""}
@@ -1367,12 +1373,17 @@ def collectable_gc(scene, a):
 def level_part_objects(scene, objs):
     """Level particle files (.o) the placed custom actors' particle groups need."""
     from .. import custom_actors as CA
+    from .particles_export import game_copies, ca_copies_ok
+    gc = game_copies(scene, objs)
+    copied = gc.names if gc is not None else {}
     out = []
     for n in level_models(scene, objs):
         a = CA.actor_by_name(scene, n)
         if a is not None and a.template in CA.LIFE:
             ip, _is, dp, _ds = CA.life_props(a)
             for g in (getattr(a, ip), getattr(a, dp)):
+                if g in copied and ca_copies_ok(a):
+                    continue                      # (the level's copy: in its code)
                 pf = CA.part_file(g) if g else ""
                 if pf and f"{pf}.o" not in out:
                     out.append(f"{pf}.o")
@@ -2069,14 +2080,21 @@ def level_code(scene, objs):
     acts = [CA.actor_by_name(scene, n) for n in level_models(scene, objs)]
     # collectables first (a crate's custom contents is spawned by the crate's code)
     acts.sort(key=lambda a: a is None or a.template != "collectable")
-    for a in acts:
-        if a is None or a.template not in CA.CODED:
-            continue
-        if a.code_place == "OWN":
-            write_always(scene, a)            # (its file: the level's DGO lists lt-ca-<name>.o)
-        elif a.code_place != "ALWAYS":
-            out += actor_code(scene, a)
-    return out                       # (Camera animations: pov.skel_lines defines their skeleton group)
+    from .particles_export import game_copies
+    gc = game_copies(scene, objs)
+    _COPIES.clear()
+    _COPIES.update(gc.names if gc is not None else {})
+    try:
+        for a in acts:
+            if a is None or a.template not in CA.CODED:
+                continue
+            if a.code_place == "OWN":
+                write_always(scene, a)            # (its file: the level's DGO lists lt-ca-<name>.o)
+            elif a.code_place != "ALWAYS":
+                out += actor_code(scene, a)
+    finally:
+        _COPIES.clear()
+    return out                      # (Camera animations: pov.skel_lines defines their skeleton group)
 
 
 # ── levels ────────────────────────────────────────────────────────────────

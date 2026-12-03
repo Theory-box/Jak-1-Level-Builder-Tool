@@ -189,10 +189,16 @@ def gc_lines(scene, pfx, objects):
     recs = list(used(scene, objects).values())
     need = particle_needs(recs)
     # this .blend's particle groups in no part file (OpenGOAL Particles tab): the level's ids too (one allocation)
-    from .particles_export import none_unit
+    from .particles_export import none_unit, game_copies
     nu = none_unit(scene, objects)
     if nu is not None:
         need = (need[0] + nu.need[0], need[1] + nu.need[1])
+    # the game's groups it uses, copied (Developer Tools > Game particles: Copy)
+    gc = game_copies(scene, objects)
+    if gc is not None and not gc.groups:
+        gc = None
+    if gc is not None:
+        need = (need[0] + gc.need[0], need[1] + gc.need[1])
     p0 = g0 = 0
     if need != (0, 0):
         from ..project_file import particle_bases
@@ -214,6 +220,11 @@ def gc_lines(scene, pfx, objects):
         if nu.errors:
             raise RuntimeError(f"Particles: {nu.label}: " + "; ".join(nu.errors[:4]))
         lines += ["", ";; --- this .blend's particle groups in no part file (OpenGOAL Particles tab) ---"] + body
+        po += nu.need[0]
+        go += nu.need[1]
+    if gc is not None:
+        lines += ["", ";; --- the game's particle groups this level uses, copied (no -part.o for them; "
+                      "named <level>-<group>) ---"] + gc.lines(p0 + po, g0 + go)
     return lines
 
 

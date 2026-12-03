@@ -1890,6 +1890,20 @@ def _multi_batches(ctx, rv3d, m, forward, distortion=False):
     return out
 
 
+def scene_depth_ok(space):
+    """Whether the view's depth buffer holds the scene when the draw callbacks run. Material Preview / Rendered with
+    the overlays off: EEVEE's film writes the viewport depth only with its depth pass, which it keeps for the
+    overlays; without them the depth it leaves is stale / empty (and redone each sample while the view moves), so a
+    depth-tested draw vanishes while navigating and comes back when the sampling settles. There the particles are
+    drawn without the depth test (in front of the meshes, but steady)."""
+    try:
+        if space.overlay.show_overlays:
+            return True
+        return space.shading.type not in {"MATERIAL", "RENDERED"}
+    except AttributeError:
+        return True
+
+
 def _draw():
     if _PV["sim"] is None:
         return
@@ -1920,7 +1934,7 @@ def _draw():
             return
         blend0 = gpu.state.blend_get()
         depth0 = gpu.state.depth_test_get()
-        gpu.state.depth_test_set("LESS_EQUAL")
+        gpu.state.depth_test_set("LESS_EQUAL" if scene_depth_ok(ctx.space_data) else "NONE")
         gpu.state.depth_mask_set(False)
         sh.bind()
         sh.uniform_float("viewProjectionMatrix", mat)

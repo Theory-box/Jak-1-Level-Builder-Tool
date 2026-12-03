@@ -180,6 +180,31 @@ def checkpoint_has_trigger(o, vol_by_cp=None):
     return False
 
 
+def _game_copies(scene, level_objs, out):
+    """Developer Tools > Game particles: Copy: part-spawners on a game file whose group the level copies play the
+    copy (art-name <level>-<group>) and need no -part.o (export/particles_export.py: GameCopies)."""
+    from .particles_export import game_copies
+    gc = game_copies(scene, level_objs)
+    if gc is None or not gc.groups:
+        return
+    for a in out:
+        if a.get("_db_etype") != "part-spawner":
+            continue
+        an = (a.get("lump") or {}).get("art-name")
+        g = an[-1] if isinstance(an, list) and an else an
+        if not isinstance(g, str) or g not in gc.names:
+            continue
+        from .. import custom_actors as _CA
+        pf = _CA.part_file(g)              # (the game file it is listed under: its .o files)
+        want = _schema_db.code_files(_schema_db.actor_variant(
+            "part-spawner", lambda k, d=None, pf=pf: pf if k == "og_part_file" else d))
+        if not pf or _schema_db.code_files({"code": a.get("code")}) != want:
+            continue                       # (Custom: the user's own file, kept as it is)
+        a["lump"]["art-name"] = ["string", gc.names[g]]
+        a["code"] = None
+        log(f"  [particles] {a['lump'].get('name', '?')}  art-name {gc.names[g]} (the level's copy of {g})")
+
+
 def collect_actors(scene, depsgraph=None):
     """Build actor list from ACTOR_ empties.
 
@@ -597,6 +622,7 @@ def collect_actors(scene, depsgraph=None):
             _extra_actors.append(_bc_campos)   # after all actors (AIDs follow the canonical order); one per name
 
     out += _extra_actors
+    _game_copies(scene, level_objs, out)
 
     # ── Checkpoint trigger actors ─────────────────────────────────────────────
     # CHECKPOINT_ empties with Trigger on (or a linked volume) export as two things:
