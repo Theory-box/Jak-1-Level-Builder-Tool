@@ -145,6 +145,30 @@ Each particle actor should get a new "preview particle" in its settings as well 
 
 ---
 
+## Navmesh utilities to link actors
+In the object setting when selecting an navmesh
+- Add all selected to active navmesh button
+  - Show a list of all the actors that can connect (both nav actors as well as any actor that can have a navmesh actor to be avoided)
+  - Allow you to remove actors in that list or move an actor to the top slot (top slot will get the direct link to the navmesh while other get linked to that actor, unless one already is linked)
+  - If already has one linked, all other actors gets connected via navmesh actor link. If not, one get normally linked and other get link to that actor
+- Find all actors on the navmesh
+  - Scan close by actors from the navmesh itself to see any actor that could interact with it (both navenemies but also other actors that need )
+  - Has a value to select how far away from the navmesh the scan will search through for actors. Default to 5 meters
+
+---
+
+## Exported object file name
+Being able to change the <level-name>-obs.gc file name in settings. In case users have made their own -obs file and don't want it to be overwritten by the addon. Leave it blank for the auto name. 
+And also a warning under that if the addon detect an -obs file it'll overwrite that it didn't write itself.
+
+---
+
+## Path utilities to link actors
+Same as the navmesh utility described above. Shows when any curve is selected, even if it's not a path yet. In the object settings in a "path" submenu. The same way navmesh show on any mesh even if they haven't been converted yet.
+Then have all the same settings as the navmesh utilities described above but for path and linked path-actors.
+
+---
+
 ## Scale mod-base options
 
 ---
