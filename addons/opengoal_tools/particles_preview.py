@@ -3,7 +3,9 @@ the 3D view by a GPU handler, played on its own 60 fps clock (Play / Pause / Sto
 
 What it shows: the part group last picked in the editor, a selected particle actor's group (part-spawner, at its
 place), a game group picked in two drop-downs (file > group; at the 3D cursor), or all in level: every particle actor
-of the active level, each at its place (see Multi: shared simulations, culled like the game's is-visible?).
+of the active level, each at its place (see Multi: shared simulations, culled like the game's is-visible?). Particle
+actors are also the actors with DB "particles" (the game groups their own code launches: vents, eco), shown at the
+actor + the DB offset (a Multi, even for the selected one: an actor can have several groups).
 
 The simulation follows the game's code (sparticle-launcher.gc / sparticle.gc and their mips2c routines):
 - a group's items (sp-item) launch every frame: num particles a frame (fractions add up in the item's accum), the
@@ -1078,6 +1080,7 @@ class Multi:
         self.frame = 0
         self.tick = 0                          # (bumped by every change of what is drawn)
         self.sims, self.users, self.problems, self.who = {}, [], [], None
+        self.offs = None                       # (None, or each user's offset from its actor: (n, 3) Blender meters)
         self.waited = 0
         self.stats = {"shown": 0, "frustum": 0, "range": 0}
 
@@ -1151,14 +1154,17 @@ class Multi:
         """The actors drawn in a view: the game's is-visible? on each group's bounds sphere at its actor (the
         view's 4 side planes, no near / far; radius x PC_BOUNDS) and, a preview-only cut, within rng meters of
         the eye (perspective views; 0: no limit). pos: {actor: Blender location}; pm: the view's 4x4 perspective
-        matrix. Marks their groups seen. -> [(Shared, offsets (k, 3): actor - origin)]"""
+        matrix. Marks their groups seen. -> [(Shared, offsets (k, 3): actor (+ its DB offset) - origin)]"""
         now = time.perf_counter() if now is None else now
-        us = [(a, k) for a, k in self.users if a in pos]
+        idx = [i for i, (a, _k) in enumerate(self.users) if a in pos]
+        us = [self.users[i] for i in idx]
         if not us:
             self.stats = {"shown": 0, "frustum": 0, "range": 0}
             return []
         E = [self.sims[k] for _a, k in us]
         P = np.array([pos[a] for a, _k in us], np.float64).reshape(-1, 3)
+        if self.offs is not None and len(self.offs) == len(self.users):
+            P = P + self.offs[idx]             # (a DB group's offset from its actor)
         C = P + np.array([e.bc for e in E])
         rad = np.array([e.br for e in E])
         always = np.array([e.always for e in E])
@@ -1373,11 +1379,12 @@ _PV = {"sim": None, "playing": False, "sig": None, "key": None, "label": "", "sr
 _GPU = {"shader": None, "tex": {}, "failed": False}
 
 SOURCES = [("EDITOR", "Editor group", "The part group last picked in the editor (Part Files & Groups)"),
-           ("ACTOR", "Selected actor", "The selected particle actor's group (part-spawner), where it is placed (no "
-                                       "particle actor selected: the one previewed last)"),
+           ("ACTOR", "Selected actor", "The selected particle actor's group (part-spawner, or the game's own "
+                                       "particles of a vent, eco ...), where it is placed (no particle actor "
+                                       "selected: the one previewed last)"),
            ("GAME", "Game group", "A group of one of the game's particle files"),
            ("LEVEL", "All in level", "Every particle actor of the active level (part-spawners and other actors with a "
-                                     "particle group), each at its place")]
+                                     "particle group: vents, eco ...), each at its place")]
 SRC_TEXT = {"EDITOR": "editor group", "ACTOR": "particle actor", "GAME": "game group", "LEVEL": "all in level"}
 SOURCE_ROWS = (("EDITOR", "GAME"), ("ACTOR", "LEVEL"))      # (the panel: 2 a row)
 RESCAN_S = 0.5                                  # All in level: the level's actors read again this often (and on
@@ -1496,12 +1503,38 @@ def actor_group(o):
     return s[0] if s else None
 
 
-def is_particle_actor(o):
-    """An actor with an art-name group field (part-spawner), whether one is picked or not; a custom actor with
-    idle particles."""
+NO_OFFSET = (0.0, 0.0, 0.0)
+
+
+def db_sources(o):
+    """[(group, "game", offset)] of an actor's DB "particles" (the game groups its own code launches: vents, eco;
+    offset: Blender meters from the actor); [] for other actors and for actors with an art-name group field
+    (part-spawner) or a custom actor's particles (actor_source)."""
     from .collections import actor_etype
     et = actor_etype(o) if o is not None else None
-    return bool(et and (_art_fields(et)[0] or custom_source(et)))
+    if not et or _art_fields(et)[0] or custom_source(et):
+        return []
+    from . import db as _db
+    return [(g, "game", off) for g, off in _db.actor_particles(et)]
+
+
+def actor_sources(o):
+    """[(group, kind, offset)] an actor launches: its actor_source group (at its place), else its DB "particles"."""
+    s = actor_source(o)
+    return [(s[0], s[1], NO_OFFSET)] if s else db_sources(o)
+
+
+def is_particle_actor(o):
+    """An actor with an art-name group field (part-spawner), whether one is picked or not; a custom actor with
+    idle particles; an actor with DB "particles"."""
+    from .collections import actor_etype
+    et = actor_etype(o) if o is not None else None
+    if not et:
+        return False
+    if _art_fields(et)[0] or custom_source(et):
+        return True
+    from . import db as _db
+    return bool(_db.actor_particles(et))
 
 
 def _actor(ctx, pv):
@@ -1515,6 +1548,12 @@ def _actor(ctx, pv):
 
 NEED_LIB = ": Play reads the game's particles"
 NO_LEVEL_ACTORS = "No particle actors (part-spawner ...) in the active level"
+DB_SRC = "its game particles"
+
+
+def db_label(d):
+    """The label of an actor's DB groups (see db_sources)."""
+    return ", ".join(dict.fromkeys(g for g, *_r in d))
 
 
 def _group_source(sc, lib, who, grp, kind):
@@ -1533,13 +1572,13 @@ def _group_source(sc, lib, who, grp, kind):
 
 
 def level_actors(sc):
-    """[(actor name, group, kind)] of the active level's particle actors with a group (see actor_source)."""
+    """[(actor name, group, kind, offset)] of the active level's particle actors with a group (see actor_sources:
+    an actor with several DB groups comes once per group)."""
     from .collections import _level_objects
     out = []
     for o in _level_objects(sc):
-        s = actor_source(o)
-        if s:
-            out.append((o.name, s[0], s[1]))
+        for g, k, off in actor_sources(o):
+            out.append((o.name, g, k, off))
     return out
 
 
@@ -1561,13 +1600,17 @@ def resolve(ctx, lib=None):
             return {"error": "Select a particle actor (part-spawner) in the 3D view"}
         s = actor_source(o)
         if not s:
+            d = db_sources(o)
+            if d:                               # (its DB groups: a Multi of this actor, see _sync_level)
+                return {"label": db_label(d), "src": f"{SRC_TEXT['ACTOR']} {o.name}, {DB_SRC}", "where": o.name,
+                        "rec": None, "multi": True}
             return {"error": f"{o.name}: no particle group picked"}
         fn, err = _group_source(sc, lib, o.name, *s)
         if fn is None:
             return {"error": err, "need_lib": True} if lib is None and err.endswith(NEED_LIB) else {"error": err}
         return {"label": s[0], "src": f"{SRC_TEXT['ACTOR']} {o.name}", "where": o.name, "rec": fn}
     if pv.source == "LEVEL":
-        n = len(level_actors(sc))
+        n = len({a for a, *_r in level_actors(sc)})
         if not n:
             return {"error": NO_LEVEL_ACTORS}
         return {"label": "All in level", "src": f"{n} particle actor{'s' * (n != 1)}", "where": None, "rec": None}
@@ -1604,6 +1647,8 @@ def sync(ctx, allow_lib=False, force=False):
     who = ""
     if pv.source == "ACTOR":                    # (the actor, its group and rotation as they are now: follows every change)
         o = _actor(ctx, pv)
+        if o is not None and not actor_source(o) and db_sources(o):
+            return _sync_level(ctx, pv, lib, force, actor=o)      # (its DB groups, each at its offset)
         # (+ its rotation: the add-on's turn birth-funcs use it, followed or not)
         who = (o.name, actor_source(o), actor_rot(o), game_quat(o)) if o is not None else ""
     key = (CA._GEN[0], pv.source, pv.game_group, pv.actor, pv.seed, id(lib), who,
@@ -1658,30 +1703,33 @@ def _rec_entry(rec):
     return rec, hash(t), height_dependent(t), turns_by_actor(t)
 
 
-def _sync_level(ctx, pv, lib, force=False):
+def _sync_level(ctx, pv, lib, force=False, actor=None):
     """All in level: the level's particle actors read again on a scene change / every RESCAN_S; a simulation kept
     while its group's record, the seed (its height when it matters, its rotation when its particles follow it or use
-    the add-on's turn birth-funcs) are the same, else built again."""
+    the add-on's turn birth-funcs) are the same, else built again. actor: Selected actor with DB "particles" (its
+    groups, the same way: a Multi of that actor alone)."""
     m = _PV["sim"] if isinstance(_PV["sim"], Multi) else None
     now = time.perf_counter()
-    key = ("LEVEL", CA._GEN[0], pv.seed, id(lib))
+    key = ("LEVEL" if actor is None else ("ACTOR", actor.name), CA._GEN[0], pv.seed, id(lib))
     if not force and m is not None and key == _PV["key"] and now - _PV["scan_t"] < RESCAN_S:
         return
     sc = ctx.scene
+    ents = level_actors(sc) if actor is None else [(actor.name, g, k, off) for g, k, off in db_sources(actor)]
     # (+ the rotation of the actors whose particles follow it: a turned one runs its own simulation; + every actor's
     # rotation, for the add-on's turn birth-funcs: only the groups using them get their own simulation)
-    found = tuple((n, g, k, actor_rot(bpy.data.objects.get(n)), game_quat(bpy.data.objects.get(n)))
-                  for n, g, k in level_actors(sc))
+    found = tuple((n, g, k, off, actor_rot(ob), game_quat(ob))
+                  for n, g, k, off in ents for ob in (bpy.data.objects.get(n),))
     _PV["scan_t"] = now
     if not force and m is not None and key == _PV["key"] and found == m.who:
         return                                   # (same actors, same groups; their places: read when drawn)
     _PV["key"] = key
     if not found:
-        _PV.update(error=NO_LEVEL_ACTORS, sim=None, sig=None, bkey=None, batches=[])
+        _PV.update(error=NO_LEVEL_ACTORS if actor is None else f"{actor.name}: no particle group", sim=None, sig=None,
+                   bkey=None, batches=[])
         return
     t = time.perf_counter()
-    recs, sims, users, problems = {}, {}, [], []
-    for name, grp, kind, rot, oq in found:
+    recs, sims, users, offs, problems = {}, {}, [], [], []
+    for name, grp, kind, off, rot, oq in found:
         r = recs.get((grp, kind))
         if r is None:
             fn, err = _group_source(sc, lib, name, grp, kind)
@@ -1704,7 +1752,7 @@ def _sync_level(ctx, pv, lib, force=False):
         rec, sig, hdep, turns = r
         own = oq if turns else None
         o = bpy.data.objects.get(name)
-        loc = np.array(o.matrix_world.translation, np.float64)
+        loc = np.array(o.matrix_world.translation, np.float64) + off     # (+ a DB group's offset)
         k = (sig, pv.seed, round(float(loc[2]), 4) if hdep else None, rot, own)
         e = sims.get(k) or (m.sims.get(k) if m is not None else None)
         if e is None:
@@ -1717,6 +1765,7 @@ def _sync_level(ctx, pv, lib, force=False):
             e = Shared(sim, loc, bounds_of(rec), "always-draw" in fl or "screen-space" in fl, rec.get("name", grp))
         sims[k] = e
         users.append((name, k))
+        offs.append(off)
     if not users:
         _PV.update(error=problems[0] if problems else NO_LEVEL_ACTORS, sim=None, sig=None, bkey=None, batches=[])
         return
@@ -1724,6 +1773,7 @@ def _sync_level(ctx, pv, lib, force=False):
     if m is None:
         m = Multi(pv.seed)
     m.sims, m.users, m.problems, m.who, m.seed = sims, users, problems, found, pv.seed
+    m.offs = np.array(offs, np.float64).reshape(-1, 3) if any(any(f) for f in offs) else None
     m.set_limits()
     m.tick += 1
     if fresh:
@@ -1731,8 +1781,12 @@ def _sync_level(ctx, pv, lib, force=False):
         _PV["gen"] += 1
         if _PV["playing"]:
             _PV["f0"], _PV["t0"] = 0, time.perf_counter()
-    _PV.update(sim=m, error="", label="All in level", src=f"{len(users)} actors, {len(sims)} simulations",
-               where=None, origin=None, sig=None, bkey=None)
+    if actor is None:
+        label, src = "All in level", f"{len(users)} actors, {len(sims)} simulations"
+    else:
+        label, src = db_label([f[1:] for f in found]), f"{SRC_TEXT['ACTOR']} {actor.name}, {DB_SRC}"
+    _PV.update(sim=m, error="", label=label, src=src, where=None if actor is None else actor.name, origin=None,
+               sig=None, bkey=None)
     _PV["build_ms"] = (time.perf_counter() - t) * 1000.0
 
 
@@ -2260,7 +2314,7 @@ def draw_preview(l, ctx):
     if sim is not None:
         b.label(text=f"Previewing: {_PV['label']} ({_PV['src']})", icon="PARTICLES")
         w = _PV["where"]
-        if isinstance(sim, Multi):
+        if isinstance(sim, Multi) and not w:   # (All in level; a Selected actor's DB groups: "At <actor>")
             st = sim.stats
             _grey(b, "Each at its actor's place", "EMPTY_AXIS")
             _grey(b, f"Shown {st['shown']} of {len(sim.users)} (out of view {st['frustum']}, beyond range "
@@ -2307,13 +2361,17 @@ def draw_preview(l, ctx):
 
 
 def draw_actor(layout, ctx, o):
-    """'Preview particle' in a particle actor's settings."""
+    """'Preview particle' in a particle actor's settings (a part-spawner's group, a custom actor's, an actor's DB
+    "particles")."""
     s = actor_source(o)                        # (its current group, read now: follows every change)
-    if not s:
+    d = db_sources(o) if not s else []
+    if not s and not d:
         return
-    grp, kind = s
+    grp, kind = s if s else (db_label(d), "game")
     b = layout.box()
     b.label(text=f"Preview particle: {grp}", icon="PARTICLES")
+    if d:
+        _grey(b, "The game's own particles of this actor", "BLANK1")
     if kind == "blend" and grp not in ctx.scene.og_part_groups:
         r = b.row()
         r.alert = True

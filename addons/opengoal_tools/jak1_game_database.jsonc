@@ -5429,6 +5429,10 @@
   ],
 
   // ── Actors ──────────────────────────────────────────────────────
+  // "particles" (optional, on each actor record, never inherited from a parent): the game groups the actor's own
+  // code launches while it idles, shown by the particle preview only (Selected actor / All in level / its Actor
+  // Settings box; nothing exported). A list of group names ("group-part-vent-blue-active") or
+  // {"group": name, "offset": [x, y, z]}: Blender meters from the actor (Z up), not turned with it. See db.actor_particles.
   "Actors": [
     {
       "etype": "babak",
@@ -11727,14 +11731,16 @@
         {"panel": "game-task", "description": "Only with Options > Eco blocked: the eco stays hidden until this task is complete."},
         {"panel": "fact-options", "fields": [{"key": "og_fop_eco_blocked", "show-field": true, "highlight": true, "note": "Hidden and can't be collected until its game task is complete."}]}
       ],
-      "code": "collectables.o"
+      "code": "collectables.o",
+      "particles": [{"group": "group-eco-green", "offset": [0.0, 0.0, 0.8]}]
     },
     {
       "etype": "ecovent",
-      "label": "Eco Vent (Green)", 
+      "label": "Eco Vent (Green)",
       "category": "Pickups",
       "parent": "vent",
       "code": "collectables.o",
+      "particles": ["group-part-vent-blue-active"],
       "panels": [
         {
           "panel": "custom-fields",
@@ -15108,6 +15114,7 @@
         {"panel": "fact-options", "fields": [{"key": "og_fop_eco_blocked", "show-field": true, "highlight": true, "note": "Hidden and can't be collected until its game task is complete."}]}
       ],
       "code": "collectables.o",
+      "particles": [{"group": "group-eco-green-pill", "offset": [0.0, 0.0, 0.8]}],
       "shape": "PLAIN_AXES"
     },
     {
@@ -15115,42 +15122,48 @@
       "label": "Eco (Blue)",
       "category": "Pickups",
       "parent": "eco",
-      "code": "collectables.o"
+      "code": "collectables.o",
+      "particles": [{"group": "group-eco-blue", "offset": [0.0, 0.0, 0.8]}]
     },
     {
       "etype": "ventblue",
       "label": "Eco Vent (Blue)",
       "category": "Pickups",
       "parent": "vent",
-      "code": "collectables.o"
+      "code": "collectables.o",
+      "particles": ["group-part-vent-blue-active"]
     },
     {
       "etype": "ventred",
       "label": "Eco Vent (Red)",
       "category": "Pickups",
       "parent": "vent",
-      "code": "collectables.o"
+      "code": "collectables.o",
+      "particles": ["group-part-vent-red-active"]
     },
     {
       "etype": "ventyellow",
       "label": "Eco Vent (Yellow)",
       "category": "Pickups",
       "parent": "vent",
-      "code": "collectables.o"
+      "code": "collectables.o",
+      "particles": ["group-part-vent-yellow-active"]
     },
     {
       "etype": "eco-red",
       "label": "Eco (Red)",
       "category": "Pickups",
       "parent": "eco",
-      "code": "collectables.o"
+      "code": "collectables.o",
+      "particles": [{"group": "group-eco-red", "offset": [0.0, 0.0, 0.8]}]
     },
     {
       "etype": "eco-yellow",
       "label": "Eco (Yellow)",
       "category": "Pickups",
       "parent": "eco",
-      "code": "collectables.o"
+      "code": "collectables.o",
+      "particles": [{"group": "group-eco-yellow", "offset": [0.0, 0.0, 0.8]}]
     },
     {
       "etype": "ecoventrock",

@@ -705,6 +705,29 @@ def empty_size(etype: str):
     return float(v) if v is not None else None
 
 
+def actor_particles(etype: str) -> tuple:
+    """DB "particles": the game particle groups an actor's own code launches
+    while it idles (vents, eco), for the particle preview only (never
+    exported). Read from the actor's own record only (never a parent's: the
+    groups differ per actor). Items: a group name, or {"group": name,
+    "offset": [x, y, z]} in Blender meters from the actor (Z up, not turned
+    with it). -> ((group, (x, y, z)), ...), cached; bad items skipped."""
+    def build():
+        out = []
+        for it in (find_actor(etype) or {}).get("particles") or []:
+            g, off = (it, None) if isinstance(it, str) else (
+                (it.get("group"), it.get("offset")) if isinstance(it, dict) else (None, None))
+            if not isinstance(g, str) or not g.strip():
+                continue
+            try:
+                xyz = tuple(float(v) for v in (off or ()))
+            except (TypeError, ValueError):
+                xyz = ()
+            out.append((g.strip(), (xyz + (0.0, 0.0, 0.0))[:3]))
+        return tuple(out)
+    return _cached("particles", etype, build)
+
+
 def levels() -> list[dict]:
     return DB["Levels"]
 
