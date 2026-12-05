@@ -144,6 +144,8 @@ COMMANDS = {
     "birth-func-y->userdata": ("birth-func", "Adds its start height to userdata (for the water level checks)"),
     "birth-func-random-rot": ("birth-func", "A random turn around a point (citadel)"),
 }
+from .export.level_tools import ADDON_COMMANDS as _ADDON_COMMANDS   # (the add-on's own: lt-birth-rotate-to-...)
+COMMANDS.update(_ADDON_COMMANDS)
 _PREFIX_DESC = (("check-drop-level-", "Dies below a height (userdata) with its level's splash / drops"),
                 ("clmf-", "Camera layout debug menu only"), ("*clm", "Camera layout debug menu only"),
                 ("part-progress-", "HUD (progress menu) only"), ("part-hud-", "HUD only"),

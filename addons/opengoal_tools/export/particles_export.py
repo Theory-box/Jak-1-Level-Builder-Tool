@@ -351,7 +351,9 @@ def command_info(lib, name):
         return hit
     f = lib.funcs.get(name) or {}
     rel = f.get("file") or next((r for k, r in lib.defs.get(name, []) if k in ("defun", "defbehavior")), None)
-    if not rel:
+    if f.get("addon"):                            # (the add-on's: lt-part-rotate.gc in GAME.CGO, never copied)
+        hit = {"state": "always", "file": rel}
+    elif not rel:
         hit = {"state": "missing", "why": "its code isn't in the game's source"}
     elif _always(lib, rel):
         hit = {"state": "always", "file": rel}

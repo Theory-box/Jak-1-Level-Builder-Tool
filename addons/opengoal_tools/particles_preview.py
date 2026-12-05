@@ -463,11 +463,27 @@ WATER_DROP = ("check-water-level-drop", "check-water-level-drop-and-die")
 WATER_ABOVE = "check-water-level-above-and-die"
 AUX_FUNC = "add-to-sprite-aux-list"
 BIRTH_OK = ("birth-func-random-next-time", "birth-func-copy-rot-color", "birth-func-copy2-rot-color")
+# the add-on's birth-funcs (lt-part-rotate.gc): turned by the launching actor's rotation (the joint one: no joints in
+# the preview, the actor's rotation)
+TURN_ACTOR, TURN_JOINT = "lt-birth-rotate-to-actor", "lt-birth-rotate-to-joint"
+TURN_BIRTH = (TURN_ACTOR, TURN_JOINT)
 
 
 def func_known(name):
     return (name in TRACK or name in FADEOUT or name in WATER_DROP or name == WATER_ABOVE or name == AUX_FUNC
-            or name.startswith("check-drop-level-") or name in BIRTH_OK)
+            or name.startswith("check-drop-level-") or name in BIRTH_OK or name in TURN_BIRTH)
+
+
+def turns_by_actor(text):
+    """A record (its repr) uses the add-on's turn birth-funcs: its simulation depends on the actor's rotation."""
+    return any(n in text for n in TURN_BIRTH)
+
+
+def own_quat(q):
+    """The actor's rotation as the turn birth-funcs use it (4 x 1, normalised; the root quaternion as is)."""
+    a = np.array([[float(v)] for v in q])
+    n = float(np.sqrt((a * a).sum()))
+    return a / n if n > 1e-12 else np.array([[0.0], [0.0], [0.0], [1.0]])
 
 
 def launch_quat(q):
@@ -486,14 +502,16 @@ def launch_quat(q):
 
 class Sim:
     """A part group running: Sim(record, seed, origin (game units), quat).step() advances one 60 fps frame.
-    quat: the actor's rotation (game x, y, z, w) when its particles follow it (Follow actor rotation), else None."""
+    quat: the actor's rotation (game x, y, z, w) when its particles follow it (Follow actor rotation), else None.
+    own: the launching actor's rotation (game x, y, z, w) for the add-on's turn birth-funcs, None: no actor."""
 
-    def __init__(self, rec, seed=1, origin=(0.0, 0.0, 0.0), cap=CAP, quat=None):
+    def __init__(self, rec, seed=1, origin=(0.0, 0.0, 0.0), cap=CAP, quat=None, own=None):
         self.name = rec.get("name", "")
         self.seed, self.cap = int(seed), int(cap)
         self.max_ckpt = MAX_CHECKPOINTS          # (All in level: fewer each, many sims at once)
         self.origin = np.array(origin, np.float64)
         self.quat = launch_quat(quat) if quat is not None else None
+        self.own = own_quat(own) if own is not None else None
         parts = rec.get("parts") or {}
         ids = sorted(parts)
         ctx = Ctx(ids)
@@ -523,6 +541,11 @@ class Sim:
                 self.notes.add(f"{s}: not simulated by the preview")
             elif s.startswith("check-drop-level-") or s == "check-water-level-drop":
                 self.notes.add(f"{s}: dies below its userdata height (its splash isn't shown)")
+            elif s in TURN_BIRTH and self.own is None:
+                self.notes.add(f"{s}: turned by the actor that launches it (no actor here: shown unturned)")
+            elif s == TURN_JOINT:
+                self.notes.add(f"{s}: turned by the actor's rotation (the preview has no joints: in the game, "
+                               f"its joint's turn and position)")
         self.reset()
 
     # ── state ──
@@ -759,6 +782,18 @@ class Sim:
             if is3d and name == "birth-func-copy-rot-color":
                 y = np.full(m, par[ROTZ])
                 C[QX:QW + 1] = qmul(qaxis((np.zeros(m), np.ones(m), np.zeros(m)), y), C[QX:QW + 1])
+        elif name in TURN_BIRTH and q is None and self.own is not None:
+            # lt-birth-rotate-to-actor / -joint: around where it launches from (not when the game already turns the
+            # launch state: Follow actor rotation, bound to a 3D particle)
+            qo = self.own
+            o = org[:, None]
+            C[X:Z + 1] = qrot(qo, C[X:Z + 1] - o) + o
+            C[VX:VZ + 1] = qrot(qo, C[VX:VZ + 1])
+            ga = (flags & GLOBAL_ACC) == 0
+            C[AX:AZ + 1] = np.where(ga, qrot(qo, C[AX:AZ + 1]), C[AX:AZ + 1])
+            if is3d:
+                pq = qmul(qo, C[QX:QW + 1])
+                C[QX:QW + 1] = np.where(pq[3] < 0.0, -pq, pq)
         if aux.any():                          # distortion (heat wave): drawn by the aux list
             C[FUNC, aux] = self.aux_code
             flags[aux] &= ~B2
@@ -1569,7 +1604,8 @@ def sync(ctx, allow_lib=False, force=False):
     who = ""
     if pv.source == "ACTOR":                    # (the actor, its group and rotation as they are now: follows every change)
         o = _actor(ctx, pv)
-        who = (o.name, actor_source(o), actor_rot(o)) if o is not None else ""
+        # (+ its rotation: the add-on's turn birth-funcs use it, followed or not)
+        who = (o.name, actor_source(o), actor_rot(o), game_quat(o)) if o is not None else ""
     key = (CA._GEN[0], pv.source, pv.game_group, pv.actor, pv.seed, id(lib), who,
            ctx.scene.og_part_group_index if pv.source == "EDITOR" else -1)
     if key == _PV["key"] and not force:
@@ -1585,8 +1621,10 @@ def sync(ctx, allow_lib=False, force=False):
     except Exception as e:
         _PV["error"] = f"Can't read {r['label']}: {e}"
         return
-    rot = actor_rot(bpy.data.objects.get(r["where"])) if r["where"] else None
-    sig = (signature(rec), pv.seed, rot)
+    wo = bpy.data.objects.get(r["where"]) if r["where"] else None
+    rot = actor_rot(wo) if wo is not None else None
+    own = game_quat(wo) if wo is not None and turns_by_actor(repr(rec)) else None
+    sig = (signature(rec), pv.seed, rot, own)
     _PV["label"], _PV["src"] = r["label"], r["src"]
     _PV["where"] = r["where"]                  # (same group elsewhere: kept, drawn moved there)
     if sig == _PV["sig"] and _PV["sim"] is not None:
@@ -1594,7 +1632,7 @@ def sync(ctx, allow_lib=False, force=False):
     old, old_sig = _PV["sim"], _PV["sig"]
     t = time.perf_counter()
     org = _origin_now(ctx, r["where"])
-    sim = Sim(rec, seed=pv.seed, origin=_game_units(org), quat=rot)
+    sim = Sim(rec, seed=pv.seed, origin=_game_units(org), quat=rot, own=own)
     _PV["build_ms"] = (time.perf_counter() - t) * 1000.0
     _PV["sim"], _PV["sig"], _PV["origin"] = sim, sig, org
     _PV["gen"] += 1
@@ -1612,26 +1650,28 @@ def sync(ctx, allow_lib=False, force=False):
             sim.seek(old.frame)
 
 
-_RECS: dict = {}                                # (id(lib), group) -> (record, signature, height-dependent)
+_RECS: dict = {}                                # (id(lib), group) -> (record, signature, height-dependent, turns)
 
 
 def _rec_entry(rec):
     t = repr(rec)
-    return rec, hash(t), height_dependent(t)
+    return rec, hash(t), height_dependent(t), turns_by_actor(t)
 
 
 def _sync_level(ctx, pv, lib, force=False):
     """All in level: the level's particle actors read again on a scene change / every RESCAN_S; a simulation kept
-    while its group's record, the seed (its height when it matters, its rotation when its particles follow it) are
-    the same, else built again."""
+    while its group's record, the seed (its height when it matters, its rotation when its particles follow it or use
+    the add-on's turn birth-funcs) are the same, else built again."""
     m = _PV["sim"] if isinstance(_PV["sim"], Multi) else None
     now = time.perf_counter()
     key = ("LEVEL", CA._GEN[0], pv.seed, id(lib))
     if not force and m is not None and key == _PV["key"] and now - _PV["scan_t"] < RESCAN_S:
         return
     sc = ctx.scene
-    # (+ the rotation of the actors whose particles follow it: a turned one runs its own simulation)
-    found = tuple((n, g, k, actor_rot(bpy.data.objects.get(n))) for n, g, k in level_actors(sc))
+    # (+ the rotation of the actors whose particles follow it: a turned one runs its own simulation; + every actor's
+    # rotation, for the add-on's turn birth-funcs: only the groups using them get their own simulation)
+    found = tuple((n, g, k, actor_rot(bpy.data.objects.get(n)), game_quat(bpy.data.objects.get(n)))
+                  for n, g, k in level_actors(sc))
     _PV["scan_t"] = now
     if not force and m is not None and key == _PV["key"] and found == m.who:
         return                                   # (same actors, same groups; their places: read when drawn)
@@ -1641,7 +1681,7 @@ def _sync_level(ctx, pv, lib, force=False):
         return
     t = time.perf_counter()
     recs, sims, users, problems = {}, {}, [], []
-    for name, grp, kind, rot in found:
+    for name, grp, kind, rot, oq in found:
         r = recs.get((grp, kind))
         if r is None:
             fn, err = _group_source(sc, lib, name, grp, kind)
@@ -1661,15 +1701,16 @@ def _sync_level(ctx, pv, lib, force=False):
                 problems.append(f"{name}: can't read {grp}: {e}")
                 continue
             recs[(grp, kind)] = r
-        rec, sig, hdep = r
+        rec, sig, hdep, turns = r
+        own = oq if turns else None
         o = bpy.data.objects.get(name)
         loc = np.array(o.matrix_world.translation, np.float64)
-        k = (sig, pv.seed, round(float(loc[2]), 4) if hdep else None, rot)
+        k = (sig, pv.seed, round(float(loc[2]), 4) if hdep else None, rot, own)
         e = sims.get(k) or (m.sims.get(k) if m is not None else None)
         if e is None:
             fl = rec.get("flags") or []
             try:
-                sim = Sim(rec, seed=pv.seed, origin=_game_units(loc), quat=rot)
+                sim = Sim(rec, seed=pv.seed, origin=_game_units(loc), quat=rot, own=own)
             except Exception as ex:
                 problems.append(f"{name}: can't run {grp}: {ex}")
                 continue

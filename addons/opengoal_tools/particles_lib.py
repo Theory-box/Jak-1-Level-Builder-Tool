@@ -370,6 +370,10 @@ def library(root=None):
                 if isinstance(v, str) and v not in funcs:
                     f = defs.get(v)
                     funcs[v] = {"kind": s[0], "file": f, "always": bool(f) and Path(f).stem in game}
+    # + the add-on's own commands (levels/level-tools/lt-part-rotate.gc, GAME.CGO: written by every export)
+    from .export.level_tools import ADDON_COMMANDS, ADDON_COMMANDS_FILE
+    for n, (kind, _d) in ADDON_COMMANDS.items():
+        funcs[n] = {"kind": kind, "file": ADDON_COMMANDS_FILE, "always": True, "addon": True}
     lib = Library(parts, groups, textures, files, funcs, root=root, defs=tops, game=game)
     _CACHE["lib"] = (key, lib)
     return lib

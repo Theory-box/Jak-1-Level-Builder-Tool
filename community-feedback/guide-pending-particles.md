@@ -380,6 +380,8 @@ the game's particles use, with what each does:
 | `birth-func-vector-orient` | birth-func | 3D: faces a direction (`userdata`). |
 | `birth-func-ocean-height` | birth-func | Starts at the ocean's height + `userdata`. |
 | `birth-func-y->userdata` | birth-func | Adds its start height to `userdata` (for the water level checks). |
+| `lt-birth-rotate-to-actor` | birth-func | The add-on's (always loaded): its start offset, velocity, acceleration (not with Global accel) and 3D facing turned by the actor's rotation. Nothing more when the actor already has Follow actor rotation. |
+| `lt-birth-rotate-to-joint` | birth-func | The add-on's (always loaded): launches from one of the actor's joints (`userdata` = the joint: 0 the actor, 1 align, 2 prejoint, 3 main …) and turns with it; no such joint: like `lt-birth-rotate-to-actor`. The preview has no joints: it uses the actor's rotation. |
 | `birth-func-random-rot` | birth-func | A random turn around a point (citadel). |
 
 Commands for the HUD (`part-hud-…`, `part-progress-…` …) or the camera debug menu (`clmf-…`) are listed with that note.
