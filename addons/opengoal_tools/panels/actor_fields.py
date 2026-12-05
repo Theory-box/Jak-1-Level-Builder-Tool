@@ -207,6 +207,14 @@ def _resolve_choices(choices_spec):
             return [{"value": t["id"], "label": t["label"]} for t in _db.game_tasks()]
         if choices_spec == "SoundBanks":
             return [{"value": b["id"], "label": b["label"]} for b in _db.sound_banks()]
+        if choices_spec == "BlendPartGroups":
+            # this .blend's part groups (OpenGOAL Particles tab), by name (the art-name; renames follow)
+            sc = getattr(bpy.context, "scene", None)
+            groups = getattr(sc, "og_part_groups", None) or []
+            from ..particles_ui import short_group
+            return [{"value": g.name, "label": short_group(g.name) + (f"  ({g.file})" if g.file else "")}
+                    for g in groups] \
+                or [{"value": "NONE", "label": "(no part groups in this .blend: OpenGOAL Particles tab)"}]
         if choices_spec in ("BankSFX", "BankSFXOrNone"):
             # (built once per database: the whole sound list was rebuilt on every redraw)
             key = (choices_spec, id(_db.DB))
@@ -286,7 +294,8 @@ def _draw_enum_field(layout, obj, field):
         # Long lists (water looks ...): a searchable dropdown.
         row = layout.row(align=True)
         row.label(text=f"{label}:")
-        cur = next((c.get("label", c.get("value")) for c in choices if c.get("value") == current), str(current))
+        cur = next((c.get("label", c.get("value")) for c in choices if c.get("value") == current), str(current)) \
+            or "(pick)"
         op = row.operator("og.pick_enum_field", text=cur, icon="DOWNARROW_HLT")
         op.prop_key = key
         return
@@ -598,6 +607,10 @@ class OG_PT_ActorFields(Panel):
             box.label(text=pt.get("label", pid))
             for field in _db.panel_fields(etype, pid, visible_only=True):
                 _draw_field(box, sel, field, actor_info)
+        # Particle actors (an art-name group, a custom actor's, DB "particles": vents, eco):
+        # Preview particle (Play / Pause / Stop)
+        from ..particles_preview import draw_actor
+        draw_actor(self.layout, ctx, sel)
 
 
 # Exported registry for __init__.py

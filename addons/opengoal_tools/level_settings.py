@@ -57,11 +57,12 @@ class OGLevelSettings(bpy.types.PropertyGroup):
     ocean_custom: StringProperty(name="Ocean Map", default="", description="e.g. *ocean-map-village1*")
     sun_fade: FloatProperty(name="Sun Fade", default=1.0, min=0.0, max=1.0, subtype="FACTOR",
                             description="How much of the sun is drawn (the mood / time of day code fades it with this)")
-    part_start: IntProperty(name="First particle id", default=0, min=0, max=3583,
+    # (no max: the table sizes are the project's, Level > Project Settings; the export checks the range)
+    part_start: IntProperty(name="First particle id", default=0, min=0, max=1 << 20,
                             description="The level's own particle ids start here (race rings ... define "
                                         "theirs from it). 0: a free block (the game's go up to 2968; other "
                                         "levels of the project avoided: og-project.jsonc)")
-    group_start: IntProperty(name="First particle group id", default=0, min=0, max=1023,
+    group_start: IntProperty(name="First particle group id", default=0, min=0, max=1 << 20,
                              description="The level's own particle group ids start here. 0: a free block (the "
                                          "game's go up to 708)")
     bsphere: PointerProperty(

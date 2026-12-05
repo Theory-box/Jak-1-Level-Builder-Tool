@@ -431,15 +431,43 @@ def check_particle_files(scene):
     level; if both levels are in memory together, unloading one clears the
     shared particle definitions and can break the other's particles."""
     seen = {}
+    # (Developer Tools > Game particles: Copy: the groups the level copies load no game file)
+    from .export.particles_export import game_copies, spawner_game_group
+    try:
+        gc = game_copies(scene, list(_actor_objs(scene)))
+    except Exception:
+        gc = None
+    copied = gc.names if gc is not None else {}
     for o in _actor_objs(scene):
         if actor_etype(o) != "part-spawner":
             continue
         var = _db.actor_variant("part-spawner", lambda k, d=None: o.get(k, d))
-        if var and var.get("value") != "custom":
+        if var and var.get("value") not in ("custom", "blend"):
+            fg = spawner_game_group(o) if copied else None
+            if fg and fg[1] in copied:
+                continue
             seen.setdefault(var.get("value"), var.get("label", "").split(" (")[0])
-    return [_issue("INFO", f"Particle file {f} is also used by vanilla {lvl}: if both levels are loaded at the same "
-                           f"time, unloading one can break the other's particles.", None)
-            for f, lvl in sorted(seen.items())]
+    # this .blend's particles: a spawner without its group stops the build
+    from .export.particles_export import level_uses
+    probs = level_uses(scene, list(_actor_objs(scene)))[1]
+    return [_issue("ERROR", f"{t}: the level doesn't build with it.", t.split(":")[0]) for t in probs] + \
+        [_issue("INFO", f"Particle file {f} is also used by vanilla {lvl}: if both levels are loaded at the same "
+                        f"time, unloading one can break the other's particles.", None)
+         for f, lvl in sorted(seen.items())]
+
+
+def check_shared_part_files(scene):
+    """A "with its levels" part file of this .blend used by this level and a level that can be loaded with it
+    (a boundary / continue point names it): unloading one unlinks the groups the other uses. A warning: the
+    build goes on."""
+    from .collections import _active_level_col, level_name
+    from .export.particles_export import shared_file_warnings
+    me = level_name(_active_level_col(scene))
+    try:
+        w = shared_file_warnings(scene)
+    except Exception:
+        return []
+    return [_issue("WARNING", t, None) for _f, a, b, t in w if me in (a, b)]
 
 
 def check_stray_geometry(scene):
@@ -557,6 +585,7 @@ _REGISTERED_CHECKS = [
     check_texture_sources,
     check_sound_banks,
     check_particle_files,
+    check_shared_part_files,
     check_stray_geometry,
     check_scene_summary,   # always last
 ]

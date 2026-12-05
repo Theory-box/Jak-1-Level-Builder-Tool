@@ -15,7 +15,7 @@ from bpy.props import BoolProperty, StringProperty
 GROUPS = (
     ("timing", "Launch Timing", "og_props", ("og_launch_boot_wait", "og_launch_listener_wait")),
     ("build", "Build Settings", "og_props", ("og_ignore_game_gd", "og_clean_renamed", "og_navmesh_system",
-                                             "og_camera_system")),
+                                             "og_camera_system", "og_game_particles")),
     ("filter", "Export Filter", "og_export_filter", None),
     ("folders", "Project Folders", "og_props", ("og_blend_paths_enabled", "og_blend_exe_path", "og_blend_data_path",
                                                 "og_blend_decompiler_path", "og_blend_code_path",

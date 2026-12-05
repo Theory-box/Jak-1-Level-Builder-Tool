@@ -24,7 +24,8 @@ VERSION = 1
 HEADER = """// OpenGOAL Level Tools project file (one per OpenGOAL install).
 // "blends": one section per .blend (written by the add-on: each .blend only rewrites its own).
 // "user": yours: levels / custom actors made without the add-on ("levels": {"name": {"index": 40,
-//   "nick": "abc"}}), notes. The add-on reads it and never changes it.
+//   "nick": "abc"}}), notes. The add-on reads it; it only writes "part_table_size" / "group_table_size"
+//   there (Level > Project Settings > Particle id tables).
 // "found": what Scan Project saw on disk that no section claims (move entries to "user" or remove).
 """
 
@@ -181,6 +182,12 @@ def _log(msg):
 
 # ── this .blend's section ────────────────────────────────────────────────────
 
+def blend_scenes(scene):
+    """The scene, then the .blend's other scenes with the same name in the project (they share its section)."""
+    me = project_name(scene)
+    return [scene] + [s for s in bpy.data.scenes if s != scene and me and project_name(s) == me]
+
+
 def blend_section(scene, sec=None):
     """This .blend's blend-wide part (custom actors, moods, mood functions, oceans, tasks); its levels'
     records are kept (each is set by its level's export)."""
@@ -191,10 +198,11 @@ def blend_section(scene, sec=None):
     mine = {level_name(c) for c in _all_level_collections(scene)}
     sec["levels"] = {k: v for k, v in (sec.get("levels") or {}).items() if k in mine}
     ca = {}
-    for a in getattr(scene, "og_custom_actors", ()):
+    # (the .blend's other scenes under the same name too: their actors' build lines are this section's)
+    for a in [a for s in blend_scenes(scene) for a in getattr(s, "og_custom_actors", ())]:
         from .custom_actors import clean as _c, actor_parent
         n = _c(a.name)
-        if n:
+        if n and n not in ca:
             ca[n] = {"template": a.template, "parent": actor_parent(a) or "process-drawable",
                      "code": a.code_place, "glb": f"custom_assets/jak1/models/custom_levels/{n}.glb"}
     sec["custom_actors"] = ca
@@ -212,20 +220,30 @@ def blend_section(scene, sec=None):
 
 
 def level_record(scene, name, actors=(), spawns=(), boundaries=(), navmesh=()):
-    """A level's record from its export (index, nick, actor ids, checkpoints, load boundaries, nav-mesh
-    actors, its folders)."""
+    """A level's record from its export (index, nick, actor ids, checkpoints, load boundaries, the levels they
+    load ("neighbours", "load_pairs": particles_export.level_neighbours), nav-mesh actors, its folders)."""
     from .collections import _active_level_col, _resolve_vis_nick
     col = _active_level_col(scene)
     base = int(col.get("og_base_id", 10000)) if col is not None else 10000
+    boundaries = list(boundaries)
+    # (the levels its boundaries / continue points load: other .blends check which levels can be loaded together)
+    try:
+        from .export.particles_export import level_neighbours
+        nb, pairs = level_neighbours(name, boundaries, spawns)
+    except Exception:
+        nb, pairs = [], []
     return {"index": int(col.get("og_level_index", 100)) if col is not None else 100,
             "nick": _resolve_vis_nick(col) if col is not None else "",
             "base_aid": base, "aid_count": len(actors),
             "continue_points": [s.get("name") for s in spawns if isinstance(s, dict) and s.get("name")],
-            "load_boundaries": len(list(boundaries)),
+            "load_boundaries": len(boundaries),
+            "neighbours": nb,
+            **({"load_pairs": pairs} if pairs else {}),
             "nav_mesh_actors": [aid for aid, _m in navmesh],
             "custom_actors": _placed_custom(scene),
             "pov_groups": _pov_groups(scene),
             "particles": _LAST_PARTICLES.pop(name, {}),
+            **({"part_files": CURRENT["level_files"].pop(name)} if CURRENT.get("level_files", {}).get(name) else {}),
             "folders": [f"custom_assets/jak1/levels/{name}", f"goal_src/jak1/levels/{name}"]}
 
 
@@ -250,6 +268,19 @@ def _remove_group_files(group):
         _log(f"[project] task group {group}: {e}")
 
 
+def _remove_part_files(names):
+    """A former name's part files (lt-part-<file>.gc, their game.gp / GAME.CGO lines and .gd entries)."""
+    if not names:
+        return
+    from .export import particles_export as PE
+    for n in names:
+        try:
+            PE._unregister_file(PE.stem(n))
+            PE._strip_gds([f"{PE.stem(n)}.o"])
+        except Exception as e:
+            _log(f"[project] part file {n}: {e}")
+
+
 def adopt_renamed(scene):
     """This .blend under a new name (Name in project changed / the file renamed with its name): the
     sections of the same .blend file under other names are its old ones: their files (named after the old
@@ -268,9 +299,23 @@ def adopt_renamed(scene):
            and (v.get("file") == mine or (v.get("levels") and set(v["levels"]) <= my_levels))]
     for k in old:
         _remove_group_files(k)
+        _remove_part_files(((load().get("blends") or {}).get(k) or {}).get("part_files") or {})
+        # (its custom actors this .blend no longer has: their build lines would stay, claimed by no section)
+        _drop_stale_actors(scene, ((load().get("blends") or {}).get(k) or {}).get("custom_actors") or {}, old)
         update_section(k, lambda sec: None)
         _log(f"[project] '{k}' was this .blend's old name: its files removed, its section dropped")
     return old
+
+
+def _drop_stale_actors(scene, before=None, skip=()):
+    """The build lines of this .blend's former custom actors (actors_export.unregister_missing): before its section's
+    custom_actors is rewritten, else a removed actor's line stays in game.gp, claimed by no section."""
+    try:
+        from .export.actors_export import unregister_missing
+        return unregister_missing(scene, before, skip)
+    except Exception as e:
+        _log(f"[project] former custom actors' build lines not checked: {e}")
+        return []
 
 
 def _pov_groups(scene):
@@ -306,24 +351,86 @@ def levels_placing(scene, actor):
 
 PART_FLOOR, PART_MAX = 2969, 3584       # the game's particle ids end at 2968; *part-id-table* holds 3584
 GROUP_FLOOR, GROUP_MAX = 709, 1024      # groups end at 708; *part-group-id-table* holds 1024
+# (PART_MAX / GROUP_MAX: the game's table sizes, the defaults; an engine with bigger tables: the project's
+# "user" section "part_table_size" / "group_table_size" (Level > Project Settings), read by table_sizes())
 
 
-def _ranges(scene, name, kind):
-    """[(start, count, level)] of the particle / group ids the rest of the project's levels use."""
+def table_sizes(data=None):
+    """(particle table size, group table size) of the project: the user section's, else the game's (3584, 1024).
+    Ids go up to size - 1."""
+    u = (data or load()).get("user") or {}
+
+    def num(key, default, floor):
+        try:
+            v = int(u.get(key, default))
+        except (TypeError, ValueError):
+            v = default
+        return max(v, floor + 1)
+    return num("part_table_size", PART_MAX, PART_FLOOR), num("group_table_size", GROUP_MAX, GROUP_FLOOR)
+
+
+def id_top(kind, data=None):
+    """The table size (exclusive top) of "parts" / "groups"."""
+    return table_sizes(data)[0 if kind == "parts" else 1]
+
+
+def set_table_sizes(parts, groups, p=None):
+    """Write the table sizes into the user section (the only thing the add-on writes there)."""
+    p = p or path()
+    if p is None:
+        return None
+    try:
+        with _Lock(p):
+            data = load(p) if p.exists() else empty()
+            if data.get("_unreadable"):
+                return None
+            u = data.setdefault("user", {})
+            for k, v, d in (("part_table_size", parts, PART_MAX), ("group_table_size", groups, GROUP_MAX)):
+                if int(v) == d:
+                    u.pop(k, None)                # (the game's: not written)
+                else:
+                    u[k] = int(v)
+            tmp = p.with_suffix(".tmp")
+            tmp.write_text(_dump(data), encoding="utf-8", newline="\n")
+            os.replace(tmp, p)
+            _CACHE.clear(); _DRAW.clear()
+            return data
+    except (OSError, TimeoutError) as e:
+        _log(f"[project] {p.name} not written: {e}")
+        return None
+
+
+def _ranges(scene, name, kind, skip_file=None, data=None, mine=True):
+    """[(start, count, what)] of the particle / group ids the rest of the project uses: its levels' ranges (not
+    this .blend's level `name`), every .blend's part file blocks (not skip_file = (owner, file)) and the ids set by
+    hand on .blend groups / particles (count 1). mine=False: this .blend's recorded blocks / set ids left out (this
+    export's are given by the caller)."""
     out = []
-    data = load()
+    data = data or load()
     me = project_name(scene)
     for owner, sec in (data.get("blends") or {}).items():
-        for ln, r in ((sec or {}).get("levels") or {}).items():
+        sec = sec if isinstance(sec, dict) else {}
+        for ln, r in (sec.get("levels") or {}).items():
             if owner == me and ln == name:
                 continue
             pr = ((r or {}).get("particles") or {}).get(kind)
             if isinstance(pr, list) and len(pr) == 2:
-                out.append((int(pr[0]), int(pr[1]), ln))
+                out.append((int(pr[0]), int(pr[1]), f"level {ln}"))
+        if owner == me and not mine:
+            continue
+        for fn, r in (sec.get("part_files") or {}).items():
+            if skip_file == (owner, fn):
+                continue
+            pr = (r or {}).get(kind) if isinstance(r, dict) else None
+            if isinstance(pr, list) and len(pr) == 2:
+                out.append((int(pr[0]), int(pr[1]), f"part file {fn}" + ("" if owner == me else f" ({owner})")))
+        for i in ((sec.get("part_fixed_ids") or {}).get(kind) or []):
+            if isinstance(i, int):
+                out.append((i, 1, f"an id set by hand ({owner})"))
     for ln, r in ((data.get("user") or {}).get("levels") or {}).items():
         pr = ((r or {}).get("particles") or {}).get(kind)
         if isinstance(pr, list) and len(pr) == 2:
-            out.append((int(pr[0]), int(pr[1]), ln))
+            out.append((int(pr[0]), int(pr[1]), f"level {ln}"))
     return out
 
 
@@ -346,18 +453,25 @@ def particle_bases(scene, col, need):
     name = level_name(col) if col is not None else ""
     np_, ng = need
     st = getattr(col, "og_level", None)
-    old = ((load().get("blends", {}).get(project_name(scene)) or {}).get("levels", {}).get(name) or {}).get("particles") or {}
+    data = load()
+    old = ((data.get("blends", {}).get(project_name(scene)) or {}).get("levels", {}).get(name) or {}).get("particles") or {}
+    tops = table_sizes(data)
     out = []
-    for kind, n, floor, top, setting in (("parts", np_, PART_FLOOR, PART_MAX, "part_start"),
-                                         ("groups", ng, GROUP_FLOOR, GROUP_MAX, "group_start")):
-        used = _ranges(scene, name, kind)
+    for kind, n, floor, top, setting in (("parts", np_, PART_FLOOR, tops[0], "part_start"),
+                                         ("groups", ng, GROUP_FLOOR, tops[1], "group_start")):
+        # (this export's ids set by hand and part file blocks: particles_export, also when the .blend has no name;
+        # this .blend's recorded ones then left out: they are the last export's)
+        used = _ranges(scene, name, kind, data=data, mine="blocks" not in CURRENT)
+        used += [(i, 1, "an id set by hand") for i in CURRENT.get("fixed", {}).get(kind, ())]
+        used += [(b[kind][0], b[kind][1], f"part file {f}") for f, b in CURRENT.get("blocks", {}).items()]
         want = int(getattr(st, setting, 0) or 0) if st is not None else 0
         if want:
             clash = next((l for b, c, l in used if want < b + c and b < want + n), None)
             if clash or want + n > top or want < floor:
                 raise RuntimeError(f"level {name}: its {kind} ids {want}-{want + n - 1} "
-                                   + (f"overlap level {clash}'s" if clash else
-                                      f"must be {floor}-{top - 1}") + " (Level Settings > Others)")
+                                   + (f"overlap {clash}'s" if clash else
+                                      f"must be {floor}-{top - 1} (table size: Level > Project Settings)")
+                                   + " (Level Settings > Others)")
             out.append(want)
             continue
         prev = old.get(kind)
@@ -373,6 +487,95 @@ def particle_bases(scene, col, need):
 
 
 _LAST_PARTICLES: dict = {}               # the ranges given at this export (its record)
+CURRENT: dict = {}                       # particles_export at this export: {"fixed": {kind: ids}, "blocks": {file: ..}}
+
+
+def file_blocks(scene, needs, data=None, fixed=None, mine=True):
+    """{file: {"parts": [start, n], "groups": [start, n]}} for this .blend's part files (needs: {file: (parts,
+    groups)}): each keeps its block of the last export while that is still free and big enough, else gets the
+    lowest free one; the project's levels, the other files' blocks (every .blend's) and the ids set by hand are
+    avoided, and the files given here avoid each other. mine=False: this .blend's recorded blocks / set ids aren't
+    avoided (the files given are all of them, fixed its set ids). Raises when one doesn't fit."""
+    data = data or load()
+    me = project_name(scene)
+    old = ((data.get("blends") or {}).get(me) or {}).get("part_files") or {}
+    tops = table_sizes(data)
+    out = {}
+    for fname, need in needs.items():
+        rec = {}
+        for k, (kind, floor, top) in enumerate((("parts", PART_FLOOR, tops[0]), ("groups", GROUP_FLOOR, tops[1]))):
+            n = int(need[k])
+            used = _ranges(scene, None, kind, skip_file=(me, fname), data=data, mine=mine)
+            used += [(b[kind][0], b[kind][1], f"part file {f}") for f, b in out.items()]
+            used += [(i, 1, "an id set by hand") for i in ((fixed or {}).get(kind) or ())]
+            prev = (old.get(fname) or {}).get(kind) if isinstance(old.get(fname), dict) else None
+            if isinstance(prev, list) and len(prev) == 2 and _free(int(prev[0]), n, used, floor, top) == int(prev[0]):
+                rec[kind] = [int(prev[0]), n]
+                continue
+            s = _free(floor, n, used, floor, top)
+            if s is None:
+                raise RuntimeError(f"part file {fname}: no {n} free particle {kind} ids left in the project "
+                                   f"(table size {top}: Level > Project Settings)")
+            rec[kind] = [s, n]
+        out[fname] = rec
+    return out
+
+
+def fixed_id_clashes(scene, fixed, data=None):
+    """Ids set by hand on this .blend's groups / particles (fixed: {"parts": {id: what}, "groups": {id: what}})
+    that the game uses, are past the table, or fall in another .blend's levels / part files / set ids (or the user
+    section's levels). [text]"""
+    data = data or load()
+    me = project_name(scene)
+    tops = table_sizes(data)
+    out = []
+    for kind, floor, top in (("parts", PART_FLOOR, tops[0]), ("groups", GROUP_FLOOR, tops[1])):
+        other = {k: v for k, v in data.items() if k != "blends"}
+        other["blends"] = {k: v for k, v in (data.get("blends") or {}).items() if k != me}
+        used = _ranges(scene, None, kind, data=other)
+        word = "particle" if kind == "parts" else "group"
+        for i, what in sorted((fixed.get(kind) or {}).items()):
+            if i < floor:
+                out.append(f"{what}: {word} id {i} is one of the game's (free: {floor}-{top - 1})")
+            elif i >= top:
+                out.append(f"{what}: {word} id {i} is past the table ({top}; Level > Project Settings)")
+            else:
+                hit = next((l for b, c, l in used if b <= i < b + c), None)
+                if hit:
+                    out.append(f"{what}: {word} id {i} is also used by {hit}")
+    return out
+
+
+def record_particles(scene, blocks, groups, fixed):
+    """This .blend's part file blocks, group names and ids set by hand, in its section (other .blends avoid /
+    check them). Nothing written when unchanged or the .blend has no name."""
+    me = project_name(scene)
+    if not me:
+        return None
+    sec = (load().get("blends") or {}).get(me) or {}
+    want = {"part_files": blocks, "part_groups": sorted(groups),
+            "part_fixed_ids": {k: sorted(v) for k, v in fixed.items()}}
+    none = not blocks and not groups and not any(fixed.values())
+    if all(sec.get(k) == v for k, v in want.items()) or (none and not any(k in sec for k in want)):
+        return None                       # (unchanged; a .blend without particles gets no empty keys)
+
+    def fn(s):
+        s.update(want)
+        return s
+    return update_section(me, fn)
+
+
+def other_part_names(scene, data=None):
+    """({group name: .blend}, {part file name: .blend}) of the other .blends (their last exports)."""
+    g, f = {}, {}
+    for owner, sec in others(scene, data).items():
+        if owner == "user":
+            continue
+        for n in sec.get("part_groups") or []:
+            g[n] = owner
+        for n in sec.get("part_files") or {}:
+            f[n] = owner
+    return g, f
 
 
 def record_level(scene, name, record):
@@ -381,6 +584,7 @@ def record_level(scene, name, record):
     if not me:
         return None
     adopt_renamed(scene)
+    _drop_stale_actors(scene)             # (before blend_section rewrites its custom actors)
 
     def fn(sec):
         sec = blend_section(scene, sec)
@@ -394,6 +598,7 @@ def record_blend(scene):
     me = project_name(scene)
     if me:
         adopt_renamed(scene)
+        _drop_stale_actors(scene)         # (before blend_section rewrites its custom actors)
     return update_section(me, lambda sec: blend_section(scene, sec)) if me else None
 
 
@@ -553,6 +758,40 @@ class OG_OT_ProjectOpen(bpy.types.Operator):
         return bpy.ops.og.open_file(filepath=str(p))
 
 
+class OG_OT_ProjectPartTables(bpy.types.Operator):
+    """The sizes of the game's particle id tables (*part-id-table*, *part-group-id-table*): ids go up to the size
+    - 1. Only bigger than the game's (3584 / 1024) when your engine's tables were enlarged. Saved in the project
+    file's "user" section (every .blend of the project uses them)"""
+    bl_idname = "og.project_part_tables"
+    bl_label = "Particle Id Tables"
+    parts: bpy.props.IntProperty(name="Particle id table size", min=PART_FLOOR + 1, max=1 << 20, default=PART_MAX,
+                                 description="*part-id-table*'s size (the game's: 3584)")
+    groups: bpy.props.IntProperty(name="Group id table size", min=GROUP_FLOOR + 1, max=1 << 20, default=GROUP_MAX,
+                                  description="*part-group-id-table*'s size (the game's: 1024)")
+
+    def invoke(self, ctx, event):
+        if path() is None:
+            self.report({"ERROR"}, "No OpenGOAL data folder set")
+            return {"CANCELLED"}
+        self.parts, self.groups = table_sizes()
+        return ctx.window_manager.invoke_props_dialog(self, width=340)
+
+    def draw(self, ctx):
+        l = self.layout
+        l.prop(self, "parts")
+        l.prop(self, "groups")
+        g = l.column(); g.enabled = False; g.scale_y = 0.7
+        g.label(text="Bigger only if your engine's tables are bigger:", icon="INFO")
+        g.label(text="change *part-id-table* / *part-group-id-table* in", icon="BLANK1")
+        g.label(text="engine/gfx/sprite/sparticle/sparticle-launcher.gc to match", icon="BLANK1")
+
+    def execute(self, ctx):
+        if set_table_sizes(self.parts, self.groups) is None:
+            self.report({"ERROR"}, "The project file couldn't be written")
+            return {"CANCELLED"}
+        return {"FINISHED"}
+
+
 _DRAW: dict = {}
 
 
@@ -581,9 +820,17 @@ def draw(layout, scene):
     if data.get("found", {}).get("levels") or data.get("found", {}).get("custom_actors"):
         r = layout.row(); r.alert = True
         r.label(text="Unclaimed levels / actors in \"found\" (open the file)", icon="ERROR")
+    tp, tg = table_sizes(data)
+    r = layout.row(align=True)
+    r.label(text=f"Particle id tables: {tp} particles, {tg} groups"
+                 + ("" if (tp, tg) == (PART_MAX, GROUP_MAX) else " (enlarged)"), icon="PARTICLES")
+    r.operator("og.project_part_tables", text="", icon="PREFERENCES")
+    if (tp, tg) != (PART_MAX, GROUP_MAX):
+        g = layout.column(); g.enabled = False; g.scale_y = 0.7
+        g.label(text="Change *part-id-table* / *part-group-id-table* in sparticle-launcher.gc to match", icon="INFO")
     r = layout.row(align=True)
     r.operator("og.project_scan", icon="VIEWZOOM")
     r.operator("og.project_open", icon="TEXT")
 
 
-CLASSES = (OG_OT_ProjectScan, OG_OT_ProjectOpen)
+CLASSES = (OG_OT_ProjectScan, OG_OT_ProjectOpen, OG_OT_ProjectPartTables)

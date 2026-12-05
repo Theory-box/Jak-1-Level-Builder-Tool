@@ -40,6 +40,7 @@ def _files(name):
     d = _levels_dir() / name
     out = [d / f"{name}.jsonc", d / f"{name}.glb"] + (sorted(d.glob("*.gd")) if d.exists() else [])
     out.append(_goal_src() / "levels" / name / f"{name}-obs.gc")
+    out.append(_goal_src() / "levels" / name / f"{name}-part.gc")      # (the level part file: its particles)
     return [p for p in out if p.exists()]
 
 

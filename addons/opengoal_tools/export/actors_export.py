@@ -608,19 +608,34 @@ def register(name, gen_mesh=False):
     patch(gp, [line], '(group-list "all-code"', f"{name} build-actor")
 
 
-def unregister_missing(scene):
+def unregister_missing(scene, before=None, skip=()):
     """Drop the build lines (and own files) of custom actors this .blend had at its last export and no longer
     has (renamed / removed), unless another .blend of the project has one of that name. Only this .blend's
-    own former actors (its og-project.jsonc section) go: game.gp is shared by the whole project."""
+    own former actors (its og-project.jsonc section) go: game.gp is shared by the whole project.
+    Called before its section is rewritten (custom actor export, level export, a former name's section dropped).
+    before: the former actors (default: its section's); skip: sections not counted as other .blends' (a former
+    name's, being dropped)."""
     from .. import custom_actors as CA
     from .. import project_file as PF
     me = PF.project_name(scene)
     p = PF.path()
     if not me or p is None or not p.exists():
         return []
-    before = set((PF.load().get("blends", {}).get(me) or {}).get("custom_actors") or {})
-    now = {CA.clean(a.name) for a in scene.og_custom_actors}
-    stale = before - now - set(PF._others_safe(scene)["custom_actors"])
+    if before is None:
+        before = (PF.load().get("blends", {}).get(me) or {}).get("custom_actors") or {}
+    before = set(before)
+    # (the .blend's other scenes under the same name still have theirs: their levels need the lines)
+    now = {CA.clean(a.name) for sc in PF.blend_scenes(scene) for a in getattr(sc, "og_custom_actors", ())}
+    try:
+        oth = PF.others(scene)
+    except Exception:
+        oth = {}
+    taken = set()
+    for k, sec in oth.items():
+        if k not in skip:
+            v = sec.get("custom_actors") or {}
+            taken |= set(v if isinstance(v, (dict, list)) else [])
+    stale = before - now - taken
     if not stale:
         return []
     import re as _re
@@ -782,12 +797,29 @@ def _def_actor(a, n, b, art, anims):
     return f"(def-actor {n}{kw} :bounds (0 0 0 {_f(b)}) :art ({' '.join(art)}))"
 
 
+_COPIES: dict = {}       # while level_code writes a level's code: its copies of game groups {game group: copy name}
+
+
 def _life(a):
-    """The actor's idle / dying particles and sounds (checked: '' when none or not usable)."""
+    """The actor's idle / dying particles (GOAL for the group: a game group's constant, a .blend group looked up
+    by name) and sounds (checked: '' when none or not usable)."""
     from .. import custom_actors as CA
     ip, isnd, dp, dsnd = (getattr(a, p) for p in CA.life_props(a))
-    return {"ipart": ip if ip.startswith("group-") else "", "isnd": isnd.strip() if sound_ok(isnd) else "",
-            "dpart": dp if dp.startswith("group-") else "", "dsnd": dsnd.strip() if sound_ok(dsnd) else ""}
+    return {"ipart": part_ref(a, ip), "isnd": isnd.strip() if sound_ok(isnd) else "",
+            "dpart": part_ref(a, dp), "dsnd": dsnd.strip() if sound_ok(dsnd) else ""}
+
+
+def part_ref(a, g):
+    """GOAL for a particle group picked on a custom actor: a .blend group looked up by name, the level's copy of a
+    game group, or the game group's constant; '' when none."""
+    mine = getattr(a.id_data, "og_part_groups", None) or {}
+    if g and g in mine:
+        from .particles_export import group_expr
+        return group_expr(g)
+    if g in _COPIES and a.code_place == "LEVEL":     # (the level's copy of a game group: level_code)
+        from .particles_export import group_expr
+        return group_expr(_COPIES[g])
+    return g if g and g.startswith("group-") else ""
 
 
 def _life_init(a, me="this"):
@@ -802,12 +834,33 @@ def _life_init(a, me="this"):
     return out
 
 
+def follows_rotation(a):
+    """Its idle particles turn with it (Idle & Death > Follow actor rotation, with idle particles)."""
+    return bool(getattr(a, "part_follow_rot", False)) and bool(_life(a)["ipart"])
+
+
+def part_spawn(a, me="self"):
+    """GOAL spawning its idle particles once (a frame): at its root, turned by its rotation when it follows it
+    (lt-part-spawn-rotated, levels/level-tools/lt-part-rotate.gc)."""
+    if follows_rotation(a):
+        return f"(lt-part-spawn-rotated (-> {me} part) {me})"
+    return f"(spawn (-> {me} part) (-> {me} root trans))"
+
+
+def part_extern(a):
+    """[the define-extern its code needs for part_spawn] ([] when it doesn't follow its rotation)."""
+    if not follows_rotation(a):
+        return []
+    from .level_tools import PART_ROTATE_EXTERN
+    return [PART_ROTATE_EXTERN]
+
+
 def _life_tick(a, me="self", ind="      "):
     """Each frame: its idle particles and sound."""
     lf = _life(a)
     out = []
     if lf["ipart"]:
-        out.append(f"{ind}(if (nonzero? (-> {me} part)) (spawn (-> {me} part) (-> {me} root trans)))")
+        out.append(f"{ind}(if (nonzero? (-> {me} part)) {part_spawn(a, me)})")
     if lf["isnd"]:
         out.append(f"{ind}(if (nonzero? (-> {me} sound)) (update! (-> {me} sound)))")
     return out
@@ -1214,7 +1267,7 @@ def collectable_gc(scene, a):
                 f"        (if (< (vector-vector-distance (-> self root trans) (target-pos 0)) (meters 1.2)) (go {n}-collected)))"]
     out += ["      (if (nonzero? (-> self sound)) (update! (-> self sound)))"]
     if lf["ipart"]:
-        out += ["      (if (nonzero? (-> self part)) (spawn (-> self part) (-> self root trans)))"]
+        out += [f"      (if (nonzero? (-> self part)) {part_spawn(a)})"]
     out[-1] += ")"
     out += ["  :code", "    (behavior ()"]
     out += _idle_loop(a, idle) if idle else ["      (loop (suspend)))"]
@@ -1363,11 +1416,16 @@ def collectable_gc(scene, a):
 def level_part_objects(scene, objs):
     """Level particle files (.o) the placed custom actors' particle groups need."""
     from .. import custom_actors as CA
+    from .particles_export import game_copies, ca_copies_ok
+    gc = game_copies(scene, objs)
+    copied = gc.names if gc is not None else {}
     out = []
     for n in level_models(scene, objs):
         a = CA.actor_by_name(scene, n)
         if a is not None and a.template in CA.LIFE:
             for g in (getattr(a, p) for p in CA.part_props(a)):
+                if g in copied and ca_copies_ok(a):
+                    continue                      # (the level's copy: in its code)
                 pf = CA.part_file(g) if g else ""
                 if pf and f"{pf}.o" not in out:
                     out.append(f"{pf}.o")
@@ -1515,8 +1573,8 @@ def button_gc(scene, a):
     snd = a.button_press_sound.strip() if sound_ok(a.button_press_sound) else ""
     snd_l = [f'(sound-play "{snd}")'] if snd else []
     own_snd = snd != "silo-button"                           # (else the game's states play it)
-    ppart = a.button_press_part if a.button_press_part.startswith("group-") else ""
-    dpart = a.button_down_part if a.button_down_part.startswith("group-") else ""
+    ppart = part_ref(a, a.button_press_part)          # (.blend groups / the level's copies too)
+    dpart = part_ref(a, a.button_down_part)
     dsnd = a.button_down_sound.strip() if sound_ok(a.button_down_sound) else ""
     down_fx = bool(dpart or dsnd)
     fields = ["  ((down-part  sparticle-launch-control)", "   (down-sound ambient-sound)))"] if down_fx else ["  ())"]
@@ -1759,12 +1817,14 @@ def platform_gc(scene, a):
             out += ["  (the-as sparticle-launch-group 0))"]
         if lf["isnd"]:
             out += [f"(defmethod baseplat-method-26 ((this {n}))"] + _life_init(a)[-1:] + ["  (none))"]
-    if lf["isnd"]:
-        # (baseplat-method-20: each frame, plat-post / plat-idle)
+    if lf["isnd"] or follows_rotation(a):
+        # (baseplat-method-20: each frame, plat-post / plat-idle; the game's spawns the particles unturned)
         out += [f"(defmethod baseplat-method-20 ((this {n}))",
-                f"  ((method-of-type {'plat-eco' if blue else 'plat'} baseplat-method-20) this)",
-                "  (if (nonzero? (-> this sound)) (update! (-> this sound)))",
-                "  (none))"]
+                f"  (if (nonzero? (-> this part)) {part_spawn(a, 'this')})" if follows_rotation(a) else
+                f"  ((method-of-type {'plat-eco' if blue else 'plat'} baseplat-method-20) this)"]
+        if lf["isnd"]:
+            out += ["  (if (nonzero? (-> this sound)) (update! (-> this sound)))"]
+        out += ["  (none))"]
     out += [f"(defmethod baseplat-method-24 ((this {n}))"]
     out += _collide_lines(prims, b, ride=True, a=a, extra_kind="blue-eco-suck" if blue else "")
     out += ["  (if (-> this entity) (nav-mesh-connect this (-> this root) (the-as nav-control #f)))",
@@ -2014,7 +2074,12 @@ def bridge_gc(scene, a):
 
 def actor_gc(scene, a):
     """The custom actor's GOAL for a level's -obs.gc: Basic actor (deftype <name>, def-actor, states,
-    init) or Platform (platform_gc)."""
+    init) or Platform (platform_gc); led by the define-extern its idle particles need when they follow its
+    rotation."""
+    return part_extern(a) + _actor_gc(scene, a)
+
+
+def _actor_gc(scene, a):
     from .. import custom_actors as CA
     if a.template == "platform":
         return platform_gc(scene, a)
@@ -2223,14 +2288,21 @@ def level_code(scene, objs):
     acts = [CA.actor_by_name(scene, n) for n in level_models(scene, objs)]
     # collectables first (a crate's custom contents is spawned by the crate's code)
     acts.sort(key=lambda a: a is None or a.template != "collectable")
-    for a in acts:
-        if a is None or a.template not in CA.CODED:
-            continue
-        if a.code_place == "OWN":
-            write_always(scene, a)            # (its file: the level's DGO lists lt-ca-<name>.o)
-        elif a.code_place != "ALWAYS":
-            out += actor_code(scene, a)
-    return out                       # (Camera animations: pov.skel_lines defines their skeleton group)
+    from .particles_export import game_copies
+    gc = game_copies(scene, objs)
+    _COPIES.clear()
+    _COPIES.update(gc.names if gc is not None else {})
+    try:
+        for a in acts:
+            if a is None or a.template not in CA.CODED:
+                continue
+            if a.code_place == "OWN":
+                write_always(scene, a)            # (its file: the level's DGO lists lt-ca-<name>.o)
+            elif a.code_place != "ALWAYS":
+                out += actor_code(scene, a)
+    finally:
+        _COPIES.clear()
+    return out                      # (Camera animations: pov.skel_lines defines their skeleton group)
 
 
 # ── levels ────────────────────────────────────────────────────────────────
