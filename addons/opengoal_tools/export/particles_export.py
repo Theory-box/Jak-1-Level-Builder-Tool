@@ -134,6 +134,110 @@ def gd_objects(scene, objs=None, name=None):
     return out
 
 
+# ── levels loaded together (a "with its levels" file shared by two of them) ────
+#
+# A "with its levels" file is in the .gd of each level using it: each level's heap defines its groups again. When one
+# level unloads, the engine unlinks the groups defined in its heap: the other level's spawners may point at freed
+# memory. Only a warning (two such levels may never be loaded at the same time): give each its own file, or set the
+# file to Always loaded.
+
+def level_neighbours(name, boundaries=(), spawns=()):
+    """(names, pairs) of a level: the levels its load boundaries (load / display / force-vis) and continue points name
+    (its own name left out), and the pairs of other levels one of them names together (both loaded then). boundaries:
+    collect_load_boundaries' dicts, spawns: collect_spawns' (only their level keys are read)."""
+    def lv(v):
+        v = str(v or "").strip()
+        return name if v == "self" else ("" if v in ("", "none", "#f", "custom") else v)
+    sets = []
+    for b in boundaries:
+        for d in ("fwd", "bwd"):
+            cmd = b.get(f"{d}_cmd")
+            if cmd == "load":
+                sets.append({lv(b.get(f"{d}_lev0")), lv(b.get(f"{d}_lev1"))})
+            elif cmd in ("display", "force-vis"):
+                sets.append({lv(b.get(f"{d}_lev0"))})
+    for s in spawns:
+        sets.append({lv(s.get("cp_lev0")), lv(s.get("cp_lev1"))})
+    names, pairs = set(), set()
+    for s in sets:
+        o = sorted(s - {name, ""})
+        names.update(o)
+        if len(o) == 2:
+            pairs.add(tuple(o))
+    return sorted(names), [list(p) for p in sorted(pairs)]
+
+
+def _links(objs):
+    """(boundaries, spawns) of a level's objects with only the level keys (light: for checks, any level of the .blend;
+    collect_load_boundaries / collect_spawns read the active level's and much more)."""
+    from .scene import _cp_level_value
+    bs, sp = [], []
+    for o in objs:
+        if o.type == "MESH" and o.name.startswith("LOADBND_"):
+            b = {}
+            for d in ("fwd", "bwd"):
+                b[f"{d}_cmd"] = str(getattr(o, f"og_lb_{d}_cmd", "none") or "none")
+                for i in (0, 1):
+                    b[f"{d}_lev{i}"] = _cp_level_value(o, f"og_lb_{d}_lev{i}", f"og_lb_{d}_lev{i}_custom")
+            bs.append(b)
+        elif o.type == "EMPTY" and o.name.startswith("CHECKPOINT_") and not o.name.endswith("_CAM"):
+            sp.append({"cp_lev0": _cp_level_value(o, "og_cp_lev0", "og_cp_lev0_custom"),
+                       "cp_lev1": _cp_level_value(o, "og_cp_lev1", "og_cp_lev1_custom")})
+    return bs, sp
+
+
+def loaded_together(scene, level_objs, data=None):
+    """{frozenset((a, b))} of the levels that can be loaded at the same time: one's boundary / continue point names the
+    other, or one names both. This .blend's levels from the scene (level_objs: {name: objects}: newer than their
+    records), the other .blends' (and the user section's) from their og-project.jsonc records ("neighbours",
+    "load_pairs")."""
+    out = set()
+    for ln, objs in level_objs.items():
+        names, pairs = level_neighbours(ln, *_links(objs))
+        out.update(frozenset((ln, n)) for n in names)
+        out.update(frozenset(p) for p in pairs)
+    try:
+        from ..project_file import others
+        oth = others(scene, data)
+    except Exception:
+        oth = {}
+    for sec in oth.values():
+        for ln, r in (sec.get("levels") or {}).items():
+            if ln in level_objs or not isinstance(r, dict):
+                continue
+            out.update(frozenset((ln, n)) for n in (r.get("neighbours") or []) if isinstance(n, str) and n != ln)
+            out.update(frozenset(p) for p in (r.get("load_pairs") or [])
+                       if isinstance(p, list) and len(p) == 2 and p[0] != p[1])
+    return out
+
+
+def shared_message(fname, a, b):
+    return (f"Part file '{fname}' is used by levels {a} and {b}, which can be loaded together: when one unloads, the "
+            f"other's particles break. Give each level its own part file (recommended), or set the file to Always "
+            f"loaded.")
+
+
+def shared_file_warnings(scene, data=None, uses=None):
+    """[(file, level a, level b, text)]: "with its levels" part files used by two levels of the .blend that can be
+    loaded together (loaded_together). uses: {level: its "with its levels" files} when already known (the export)."""
+    from itertools import combinations
+    if not len(getattr(scene, "og_part_files", ())) or not len(getattr(scene, "og_part_groups", ())):
+        return []
+    from ..collections import _all_level_collections, _level_objects, level_name
+    level_objs = {level_name(c): _level_objects(scene, c) for c in _all_level_collections(scene)}
+    if uses is None:
+        uses = {ln: level_files(scene, objs) for ln, objs in level_objs.items()}
+    by_file = {}
+    for ln, fs in uses.items():
+        for f in fs:
+            by_file.setdefault(f, []).append(ln)
+    if not any(len(v) > 1 for v in by_file.values()):
+        return []                                  # (no shared file: the boundaries aren't read)
+    together = loaded_together(scene, level_objs, data)
+    return [(f, a, b, shared_message(f, a, b)) for f, lvs in sorted(by_file.items())
+            for a, b in combinations(sorted(lvs), 2) if frozenset((a, b)) in together]
+
+
 # ── the level part file (levels/<level>/<level>-part.gc) ──────────────────────
 
 # the game's object names <x>-part.o outside the game's level folders' own names (a level named x would clash)
@@ -464,6 +568,12 @@ def export_particles(scene):
         uses[ln] = level_files(sc, objs)
         used_files.update(uses[ln])
         level_none[ln] = [n for n in names if not (groups[n].file and groups[n].file in files)]
+    # (a shared "with its levels" file in two levels loaded together: a warning, not blocking)
+    try:
+        for _f, _a, _b, t in shared_file_warnings(sc, data, uses):
+            log(f"WARNING: [particles] {t}")
+    except Exception as e:
+        log(f"[particles] shared part files not checked: {e}")
     write = [f for f in files if any(g.file == f.name for g in groups)
              and (f.loading == "ALWAYS" or f.name in used_files)]
     none_groups = [groups[n] for n in level_none.get(aname, [])]

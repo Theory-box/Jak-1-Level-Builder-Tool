@@ -2010,9 +2010,7 @@ class OG_OT_CaExport(bpy.types.Operator):
                 done += 1
         if done:
             from .project_file import record_blend
-            from .export.actors_export import unregister_missing
-            unregister_missing(sc)            # (its former actors' build lines; before the section changes)
-            record_blend(sc)                  # (its custom actors in the project file)
+            record_blend(sc)                  # (its custom actors in the project file; its former actors' build lines go first)
         if errs:
             self.report({"ERROR"}, "; ".join(errs[:3]))
             return {"CANCELLED"} if not done else {"FINISHED"}

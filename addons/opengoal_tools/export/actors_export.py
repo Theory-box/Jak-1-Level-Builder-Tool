@@ -604,19 +604,34 @@ def register(name, gen_mesh=False):
     patch(gp, [line], '(group-list "all-code"', f"{name} build-actor")
 
 
-def unregister_missing(scene):
+def unregister_missing(scene, before=None, skip=()):
     """Drop the build lines (and own files) of custom actors this .blend had at its last export and no longer
     has (renamed / removed), unless another .blend of the project has one of that name. Only this .blend's
-    own former actors (its og-project.jsonc section) go: game.gp is shared by the whole project."""
+    own former actors (its og-project.jsonc section) go: game.gp is shared by the whole project.
+    Called before its section is rewritten (custom actor export, level export, a former name's section dropped).
+    before: the former actors (default: its section's); skip: sections not counted as other .blends' (a former
+    name's, being dropped)."""
     from .. import custom_actors as CA
     from .. import project_file as PF
     me = PF.project_name(scene)
     p = PF.path()
     if not me or p is None or not p.exists():
         return []
-    before = set((PF.load().get("blends", {}).get(me) or {}).get("custom_actors") or {})
-    now = {CA.clean(a.name) for a in scene.og_custom_actors}
-    stale = before - now - set(PF._others_safe(scene)["custom_actors"])
+    if before is None:
+        before = (PF.load().get("blends", {}).get(me) or {}).get("custom_actors") or {}
+    before = set(before)
+    # (the .blend's other scenes under the same name still have theirs: their levels need the lines)
+    now = {CA.clean(a.name) for sc in PF.blend_scenes(scene) for a in getattr(sc, "og_custom_actors", ())}
+    try:
+        oth = PF.others(scene)
+    except Exception:
+        oth = {}
+    taken = set()
+    for k, sec in oth.items():
+        if k not in skip:
+            v = sec.get("custom_actors") or {}
+            taken |= set(v if isinstance(v, (dict, list)) else [])
+    stale = before - now - taken
     if not stale:
         return []
     import re as _re

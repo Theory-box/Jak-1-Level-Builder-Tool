@@ -456,6 +456,29 @@ def draw_checks(l, checks):
         r.label(text=text, icon="ERROR" if red else "INFO")
 
 
+def shared_warnings(sc, fname):
+    """The warnings of a "with its levels" part file used by two levels loaded together (particles_export.
+    shared_file_warnings: cached until the scene changes, the boundaries / project file aren't read on every draw)."""
+    st = scene_index(sc)
+    w = st.get("shared")
+    if w is None:
+        from .export import particles_export as PE
+        try:
+            w = PE.shared_file_warnings(sc)
+        except Exception:
+            w = []
+        st["shared"] = w
+    return [t for f, _a, _b, t in w if f == fname]
+
+
+def _warn(l, text, width=60):
+    """A warning (not red: the build goes on), wrapped over a few lines."""
+    import textwrap
+    c = l.column(align=True)
+    for k, line in enumerate(textwrap.wrap(text, width)):
+        c.label(text=line, icon="ERROR" if k == 0 else "BLANK1")
+
+
 def item_summary(it):
     bits = [n for n, prop in (("3D", "is_3d"), ("dead", "start_dead"), ("burst", "launch_asap"),
                               ("bit1", "bit1"), ("bit6", "bit6")) if getattr(it, prop)]
@@ -1472,6 +1495,9 @@ class OG_PT_PartFile(_Tab, bpy.types.Panel):
             _grey(b, "Only written while a level of this .blend uses one of its groups", "BLANK1")
         from .export import particles_export as PE
         draw_checks(l, [(t, True) for t in PE.file_problems(sc, f)])
+        if f.loading == "LEVEL":
+            for t in shared_warnings(sc, f.name):
+                _warn(l, t)
         if not ng:
             _grey(l, "No groups yet: add one here, or set a group's File to this one")
 

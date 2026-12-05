@@ -456,6 +456,20 @@ def check_particle_files(scene):
          for f, lvl in sorted(seen.items())]
 
 
+def check_shared_part_files(scene):
+    """A "with its levels" part file of this .blend used by this level and a level that can be loaded with it
+    (a boundary / continue point names it): unloading one unlinks the groups the other uses. A warning: the
+    build goes on."""
+    from .collections import _active_level_col, level_name
+    from .export.particles_export import shared_file_warnings
+    me = level_name(_active_level_col(scene))
+    try:
+        w = shared_file_warnings(scene)
+    except Exception:
+        return []
+    return [_issue("WARNING", t, None) for _f, a, b, t in w if me in (a, b)]
+
+
 def check_stray_geometry(scene):
     """Only the Geometry collection is exported to the level GLB."""
     from .collections import _active_level_col
@@ -571,6 +585,7 @@ _REGISTERED_CHECKS = [
     check_texture_sources,
     check_sound_banks,
     check_particle_files,
+    check_shared_part_files,
     check_stray_geometry,
     check_scene_summary,   # always last
 ]

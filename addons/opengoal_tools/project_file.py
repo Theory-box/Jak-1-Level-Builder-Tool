@@ -182,6 +182,12 @@ def _log(msg):
 
 # ── this .blend's section ────────────────────────────────────────────────────
 
+def blend_scenes(scene):
+    """The scene, then the .blend's other scenes with the same name in the project (they share its section)."""
+    me = project_name(scene)
+    return [scene] + [s for s in bpy.data.scenes if s != scene and me and project_name(s) == me]
+
+
 def blend_section(scene, sec=None):
     """This .blend's blend-wide part (custom actors, moods, mood functions, oceans, tasks); its levels'
     records are kept (each is set by its level's export)."""
@@ -192,10 +198,11 @@ def blend_section(scene, sec=None):
     mine = {level_name(c) for c in _all_level_collections(scene)}
     sec["levels"] = {k: v for k, v in (sec.get("levels") or {}).items() if k in mine}
     ca = {}
-    for a in getattr(scene, "og_custom_actors", ()):
+    # (the .blend's other scenes under the same name too: their actors' build lines are this section's)
+    for a in [a for s in blend_scenes(scene) for a in getattr(s, "og_custom_actors", ())]:
         from .custom_actors import clean as _c, actor_parent
         n = _c(a.name)
-        if n:
+        if n and n not in ca:
             ca[n] = {"template": a.template, "parent": actor_parent(a) or "process-drawable",
                      "code": a.code_place, "glb": f"custom_assets/jak1/models/custom_levels/{n}.glb"}
     sec["custom_actors"] = ca
@@ -213,16 +220,25 @@ def blend_section(scene, sec=None):
 
 
 def level_record(scene, name, actors=(), spawns=(), boundaries=(), navmesh=()):
-    """A level's record from its export (index, nick, actor ids, checkpoints, load boundaries, nav-mesh
-    actors, its folders)."""
+    """A level's record from its export (index, nick, actor ids, checkpoints, load boundaries, the levels they
+    load ("neighbours", "load_pairs": particles_export.level_neighbours), nav-mesh actors, its folders)."""
     from .collections import _active_level_col, _resolve_vis_nick
     col = _active_level_col(scene)
     base = int(col.get("og_base_id", 10000)) if col is not None else 10000
+    boundaries = list(boundaries)
+    # (the levels its boundaries / continue points load: other .blends check which levels can be loaded together)
+    try:
+        from .export.particles_export import level_neighbours
+        nb, pairs = level_neighbours(name, boundaries, spawns)
+    except Exception:
+        nb, pairs = [], []
     return {"index": int(col.get("og_level_index", 100)) if col is not None else 100,
             "nick": _resolve_vis_nick(col) if col is not None else "",
             "base_aid": base, "aid_count": len(actors),
             "continue_points": [s.get("name") for s in spawns if isinstance(s, dict) and s.get("name")],
-            "load_boundaries": len(list(boundaries)),
+            "load_boundaries": len(boundaries),
+            "neighbours": nb,
+            **({"load_pairs": pairs} if pairs else {}),
             "nav_mesh_actors": [aid for aid, _m in navmesh],
             "custom_actors": _placed_custom(scene),
             "pov_groups": _pov_groups(scene),
@@ -284,9 +300,22 @@ def adopt_renamed(scene):
     for k in old:
         _remove_group_files(k)
         _remove_part_files(((load().get("blends") or {}).get(k) or {}).get("part_files") or {})
+        # (its custom actors this .blend no longer has: their build lines would stay, claimed by no section)
+        _drop_stale_actors(scene, ((load().get("blends") or {}).get(k) or {}).get("custom_actors") or {}, old)
         update_section(k, lambda sec: None)
         _log(f"[project] '{k}' was this .blend's old name: its files removed, its section dropped")
     return old
+
+
+def _drop_stale_actors(scene, before=None, skip=()):
+    """The build lines of this .blend's former custom actors (actors_export.unregister_missing): before its section's
+    custom_actors is rewritten, else a removed actor's line stays in game.gp, claimed by no section."""
+    try:
+        from .export.actors_export import unregister_missing
+        return unregister_missing(scene, before, skip)
+    except Exception as e:
+        _log(f"[project] former custom actors' build lines not checked: {e}")
+        return []
 
 
 def _pov_groups(scene):
@@ -555,6 +584,7 @@ def record_level(scene, name, record):
     if not me:
         return None
     adopt_renamed(scene)
+    _drop_stale_actors(scene)             # (before blend_section rewrites its custom actors)
 
     def fn(sec):
         sec = blend_section(scene, sec)
@@ -568,6 +598,7 @@ def record_blend(scene):
     me = project_name(scene)
     if me:
         adopt_renamed(scene)
+        _drop_stale_actors(scene)         # (before blend_section rewrites its custom actors)
     return update_section(me, lambda sec: blend_section(scene, sec)) if me else None
 
 
