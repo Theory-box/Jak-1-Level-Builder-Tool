@@ -507,6 +507,11 @@ class OGCustomActor(bpy.types.PropertyGroup):
     idle_sound: StringProperty(name="Idle sound", default="", description="A looping sound while it is there")
     die_part: StringProperty(name="Dying particles", default="")
     die_sound: StringProperty(name="Dying sound", default="")
+    part_follow_rot: BoolProperty(name="Follow actor rotation", default=False,
+                                  description="Its idle particles turn with it (placed rotation, and when its code "
+                                              "turns it): launch offsets, velocities and accelerations but the "
+                                              "global ones (the game's launch rotation, lt-part-spawn-rotated). "
+                                              "Dying / collect particles are launched unturned")
     use_sync: BoolProperty(name="Sync", default=False, update=_db_changed,
                            description="Placed ones get a Sync setting: the idle animation's speed (1: as made) "
                                        "and phase (0-1: where it starts, to play copies in or out of step)")
@@ -1916,8 +1921,18 @@ def part_items():
     return _PARTS
 
 
+def blend_part_items(scene):
+    """(group, label, '') of this .blend's part groups (OpenGOAL Particles tab; their code: its part file / the
+    level's code)."""
+    return [(g.name, f"{g.name}  (this .blend{': ' + g.file if g.file else ''})", "")
+            for g in getattr(scene, "og_part_groups", ())]
+
+
 def _part_enum(self, ctx):
-    items = [("__none", "(none)", "", 0)] + [(g, lab, pf, i + 1) for i, (g, lab, pf) in enumerate(part_items())]
+    game = part_items()
+    have = {g for g, _l, _p in game}
+    mine = [x for x in blend_part_items(ctx.scene) if x[0] not in have]
+    items = [("__none", "(none)", "", 0)] + [(g, lab, pf, i + 1) for i, (g, lab, pf) in enumerate(mine + game)]
     _PART_ENUM[:] = items
     return _PART_ENUM
 
@@ -1926,7 +1941,8 @@ _PART_ENUM: list = []
 
 
 class OG_OT_CaPickPart(bpy.types.Operator):
-    """Pick a particle group (the game's eco ones, or a level particle file's: that file is loaded with the level)"""
+    """Pick a particle group (this .blend's: OpenGOAL Particles tab; the game's eco ones; or a level particle
+    file's: that file is loaded with the level)"""
     bl_idname = "og.ca_pick_part"
     bl_label = "Pick Particles"
     bl_property = "group"
@@ -2075,9 +2091,7 @@ class OG_OT_CaExport(bpy.types.Operator):
                 done += 1
         if done:
             from .project_file import record_blend
-            from .export.actors_export import unregister_missing
-            unregister_missing(sc)            # (its former actors' build lines; before the section changes)
-            record_blend(sc)                  # (its custom actors in the project file)
+            record_blend(sc)                  # (its custom actors in the project file; its former actors' build lines go first)
         if errs:
             self.report({"ERROR"}, "; ".join(errs[:3]))
             return {"CANCELLED"} if not done else {"FINISHED"}
@@ -2538,6 +2552,8 @@ class OG_PT_CaLife(_Tab, bpy.types.Panel):
         if a.template in IDLE_ANIM and a.armature is not None:
             box.prop_search(a, "idle_anim", a, "anims", icon="NLA")
         part_row(box, a, ip, "Particles")
+        if getattr(a, ip):
+            box.prop(a, "part_follow_rot")
         sound_row(box, a, isnd, "Sound")
         if a.template in SYNCED:
             box.prop(a, "use_sync")

@@ -133,24 +133,6 @@ Each particle actor should get a new "preview particle" in its settings as well 
 
 # Others
 ## Custom Actor additions
-### Export settings
-Export settings should probably be editable, or at least they should be changed a bit. At least to include "apply modifier", otherwise, a mesh with an "auto smooth" does not get his sharp edges. Which are pretty important for actor lighting and environement.
-
-Having to setup each actor's export settings wouldn't be ideal so maybe the few settings we might want to give to people should be in "build settings"
-### Light baking
-Light baking on custom actors is a bit different, as actors get lighten up by mood after. the baked light is usually there to generate things more like ambient occlusion and coloring some parts as wanted. So the light baking for actors should have slightly different options:
-- A checkbox to use the scene light/world (off by default) with explaination that it'll bake only AO while it's off.
-- Two select button, one would select all models part of the selected actor, the other select all models of all actors. To bake them all at once
-- Settings taken or not from the level light baking:
-  - All "bakes options"
-  - No "time of day" menu
-  - No "Color quantisation" menu
-- A "copy color from" with a name of an attribute (checkbox with a text input) 
-  - so that you can color a mesh on a specificly named attribute then the light baking will apply the colored attribute onto the baked pass.
-  - It applies the Hue and Saturation of the color attribute and then keep the "value" of the baked pass
-  - It'd only apply if the checkbox is on and if there's actually a color attribute of the exact same name. If the name is empty it also doesn't apply anything
-  - This pass would be done before the "apply effect after bake" pass
-  - This option should also be present in the normal level light baking options
 ### Buttons
 - More ways to select what activate the button:
   - Punch (for a button on a wall)
@@ -163,11 +145,64 @@ Light baking on custom actors is a bit different, as actors get lighten up by mo
 
 ---
 
+## Navmesh utilities to link actors
+In the object setting when selecting an navmesh
+- Add all selected to active navmesh button
+  - Show a list of all the actors that can connect (both nav actors as well as any actor that can have a navmesh actor to be avoided)
+  - Allow you to remove actors in that list or move an actor to the top slot (top slot will get the direct link to the navmesh while other get linked to that actor, unless one already is linked)
+  - If already has one linked, all other actors gets connected via navmesh actor link. If not, one get normally linked and other get link to that actor
+- Find all actors on the navmesh
+  - Scan close by actors from the navmesh itself to see any actor that could interact with it (both navenemies but also other actors that need )
+  - Has a value to select how far away from the navmesh the scan will search through for actors. Default to 5 meters
+
+---
+
+## Exported object file name
+Being able to change the <level-name>-obs.gc file name in settings. In case users have made their own -obs file and don't want it to be overwritten by the addon. Leave it blank for the auto name. Put the setting in level > settings > others.
+And also a warning under that if the addon detect an -obs file it'll overwrite that it didn't write itself.
+
+---
+
+## Path utilities to link actors
+Same as the navmesh utility described above. Shows when any curve is selected, even if it's not a path yet. In the object settings in a "path" submenu. The same way navmesh show on any mesh even if they haven't been converted yet.
+Then have all the same settings as the navmesh utilities described above but for path and linked path-actors.
+
+---
+
 ## Scale mod-base options
+Let's have multiple settings for exporting scale, can be in the developer tools > addon settings. Mod-base has a built in feature already for scaling process-drawables in `entity.gc` to scale any actors with a `scale-override` res-lump.
+So let's have these settings:
+- Scale export:
+  - Only on supported actors 
+    - actors that do use the scale in their own code would be the only one that get their scale exported
+    - default if using a main release or jak-project dev
+  - Export as scale-override 
+    - Still use scale for the supported actors 
+    - any other actor with scaling get it exported as a scale-override
+    - default if using mod-base
+  - Export as scale on all
+    - current way it works
+
+---
+
+## Nav-sphere button to add all selected at once
+Under the New and add empty button, also show a button "add all selected" and under a list of which sphere will be added. This should list both the nav-sphere already made with the addon as well as other empties that aren't set to being an actor or another addon use.
+
+---
+
+## Geometry auto-sort
+Geometry that's already in a geometry collection shouldn't be moved to inside the "solid" collection, people that have their own setup in geometry will have it mess up by that.
+The collection it moves meshes should simply be changed to the main "geometry" collection so it should solves the issue without having to create a special case.
+
+---
+
+## Level auto switching
+Setting in developer tools > addon settings. Make the current level auto switch when selecting an actor/checkpoint/load-boundary/geometry/etc that's part of a different level. Make the setting off by default.
 
 ---
 
 ## Visual overlay for 1 to 1 rendering
+(this section is under construction)
 
 ---
 

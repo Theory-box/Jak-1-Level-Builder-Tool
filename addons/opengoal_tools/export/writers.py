@@ -701,11 +701,18 @@ def write_gd(name, ags, code_deps, tpages=None, scene=None, extras_ags=None):
     inc_go  = [f'  "{f}"' for f in _incl["gd"] if not f.endswith(".o") and f not in _have]
     if inc_o or inc_go:
         log(f"  [include] .gd: +{len(inc_o) + len(inc_go)} file(s)")
+    # this .blend's part files loaded with the level (OpenGOAL Particles tab: lt-part-<file>.o), then the level's
+    # own part file (<name>-part.o: its no-file groups, its copies of the game's groups)
+    _part_o = []
+    if scene is not None:
+        from .particles_export import gd_objects as _pgd
+        _part_o = [f'  "{o}"' for o in _pgd(scene, name=name)]
     # <name>-obs.o links after the actor code: its generated types (e.g. a
     # generated battlecontroller) need their parent type already loaded.
     files = (
         code_o
         + ([f'  "{name}-nav.o"'] if _nav_gc_path(name).exists() else [])
+        + _part_o
         + [f'  "{name}-obs.o"']
         + inc_o
         + level_tpages
@@ -1124,11 +1131,13 @@ def patch_game_gp(name, code_deps=None, scene=None):
         from . import battlecontroller as _bc
         if _bc.generated_types(_level_objects(scene)):
             _obs_deps += ' "battlecontroller" "pov-camera"'
+    from .particles_export import level_part_path as _lpp
     correct_block = (
         f'(build-custom-level "{name}")\n'
         f'(custom-level-cgo "{dgo}" "{name}/{nick}.gd")\n'
         f'(goal-src "levels/{name}/{name}-obs.gc" {_obs_deps})\n'
         + (f'(goal-src "levels/{name}/{name}-nav.gc" {_nav_gc_deps()})\n' if _nav_gc_path(name).exists() else "")
+        + (f'(goal-src "levels/{name}/{name}-part.gc" "process-drawable")\n' if _lpp(name).exists() else "")
         + extra_goal_src
     )
 

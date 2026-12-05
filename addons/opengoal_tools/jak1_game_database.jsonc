@@ -5429,6 +5429,10 @@
   ],
 
   // ── Actors ──────────────────────────────────────────────────────
+  // "particles" (optional, on each actor record, never inherited from a parent): the game groups the actor's own
+  // code launches while it idles, shown by the particle preview only (Selected actor / All in level / its Actor
+  // Settings box; nothing exported). A list of group names ("group-part-vent-blue-active") or
+  // {"group": name, "offset": [x, y, z]}: Blender meters from the actor (Z up), not turned with it. See db.actor_particles.
   "Actors": [
     {
       "etype": "babak",
@@ -8118,7 +8122,7 @@
       "parent": "process-drawable",
       "shape": "SPHERE",
       "is_prop": true,
-      "description": "Spawns a vanilla particle group (waterfalls, steam, torches, bubbles, moths ...) at its position, optionally with a sound. Pick the vanilla particle file (its code is added to the level) and a group from it; every vanilla group uses the always-loaded 'effects' textures, so they work with any texture source. Rotation has no effect. Reacts to 'stop / 'start (e.g. from a warp gate switch). Some splash / drip groups cut off at vanilla heights.",
+      "description": "Spawns a vanilla particle group (waterfalls, steam, torches, bubbles, moths ...) at its position, optionally with a sound. Pick the vanilla particle file (its code is added to the level) and a group from it; every vanilla group uses the always-loaded 'effects' textures, so they work with any texture source. Rotation has no effect unless Follow actor rotation is on. Reacts to 'stop / 'start (e.g. from a warp gate switch). Some splash / drip groups cut off at vanilla heights.",
       "reacts_to": [
         "stop",
         "start"
@@ -8323,6 +8327,11 @@
                   "label": "Custom (your own particle file)",
                   "etype_from": "og_part_custom_etype",
                   "code_from": "og_part_custom_file"
+                },
+                {
+                  "value": "blend",
+                  "id": "blend",
+                  "label": "This .blend's particles (OpenGOAL Particles tab)"
                 }
               ]
             },
@@ -10079,6 +10088,33 @@
               }
             },
             {
+              "key": "og_part_blend_group",
+              "label": "Particle group",
+              "type": "enum",
+              "default": "",
+              "choices": "BlendPartGroups",
+              "dropdown": true,
+              "spawn_pick": true,
+              "visible_if": {
+                "og_part_file": "blend"
+              },
+              "export_if_visible": true,
+              "write_if": "if_non_empty",
+              "lump": {
+                "key": "art-name",
+                "type": "string"
+              },
+              "note": "A part group of this .blend (OpenGOAL Particles tab): its part file is loaded with the level (or always), a group in no part file is copied into the level's part file."
+            },
+            {
+              "key": "og_part_follow_rot",
+              "label": "Follow actor rotation",
+              "type": "bool",
+              "default": false,
+              "edited_when": "part-spawner-rot",
+              "note": "The particles turn with the actor: their launch offsets, velocities and accelerations (not the ones using the global acceleration, like gravity) are rotated by its rotation, the game's own launch rotation (sp-rotate-system). Exports as the edited part-spawner subtypes/part-spawner-rot.gc. Not with Custom particles of another etype, or GOAL Code: Vanilla."
+            },
+            {
               "key": "og_part_sound",
               "label": "Sound",
               "type": "enum",
@@ -11695,14 +11731,18 @@
         {"panel": "game-task", "description": "Only with Options > Eco blocked: the eco stays hidden until this task is complete."},
         {"panel": "fact-options", "fields": [{"key": "og_fop_eco_blocked", "show-field": true, "highlight": true, "note": "Hidden and can't be collected until its game task is complete."}]}
       ],
-      "code": "collectables.o"
+      "code": "collectables.o",
+      "particles": [{"group": "group-eco-green", "offset": [0.0, 0.0, 0.8]}]
     },
     {
       "etype": "ecovent",
-      "label": "Eco Vent (Green)", 
+      "label": "Eco Vent (Green)",
       "category": "Pickups",
       "parent": "vent",
       "code": "collectables.o",
+      "particles": [{"field": "og_crate_pickup", "default": "eco-green",
+                     "groups": {"eco-green": "group-part-vent-green-active", "eco-blue": "group-part-vent-blue-active",
+                                "eco-red": "group-part-vent-red-active", "eco-yellow": "group-part-vent-yellow-active"}}],
       "panels": [
         {
           "panel": "custom-fields",
@@ -15076,6 +15116,7 @@
         {"panel": "fact-options", "fields": [{"key": "og_fop_eco_blocked", "show-field": true, "highlight": true, "note": "Hidden and can't be collected until its game task is complete."}]}
       ],
       "code": "collectables.o",
+      "particles": [{"group": "group-eco-green-pill", "offset": [0.0, 0.0, 0.8]}],
       "shape": "PLAIN_AXES"
     },
     {
@@ -15083,42 +15124,48 @@
       "label": "Eco (Blue)",
       "category": "Pickups",
       "parent": "eco",
-      "code": "collectables.o"
+      "code": "collectables.o",
+      "particles": [{"group": "group-eco-blue", "offset": [0.0, 0.0, 0.8]}]
     },
     {
       "etype": "ventblue",
       "label": "Eco Vent (Blue)",
       "category": "Pickups",
       "parent": "vent",
-      "code": "collectables.o"
+      "code": "collectables.o",
+      "particles": ["group-part-vent-blue-active"]
     },
     {
       "etype": "ventred",
       "label": "Eco Vent (Red)",
       "category": "Pickups",
       "parent": "vent",
-      "code": "collectables.o"
+      "code": "collectables.o",
+      "particles": ["group-part-vent-red-active"]
     },
     {
       "etype": "ventyellow",
       "label": "Eco Vent (Yellow)",
       "category": "Pickups",
       "parent": "vent",
-      "code": "collectables.o"
+      "code": "collectables.o",
+      "particles": ["group-part-vent-yellow-active"]
     },
     {
       "etype": "eco-red",
       "label": "Eco (Red)",
       "category": "Pickups",
       "parent": "eco",
-      "code": "collectables.o"
+      "code": "collectables.o",
+      "particles": [{"group": "group-eco-red", "offset": [0.0, 0.0, 0.8]}]
     },
     {
       "etype": "eco-yellow",
       "label": "Eco (Yellow)",
       "category": "Pickups",
       "parent": "eco",
-      "code": "collectables.o"
+      "code": "collectables.o",
+      "particles": [{"group": "group-eco-yellow", "offset": [0.0, 0.0, 0.8]}]
     },
     {
       "etype": "ecoventrock",
