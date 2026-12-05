@@ -185,6 +185,11 @@ So let's have these settings:
 
 ---
 
+## Nav-sphere button to add all selected at once
+Under the New and add empty button, also show a button "add all selected" and under a list of which sphere will be added. This should list both the nav-sphere already made with the addon as well as other empties that aren't set to being an actor or another addon use.
+
+---
+
 ## Geometry auto-sort
 Geometry that's already in a geometry collection shouldn't be moved to inside the "solid" collection, people that have their own setup in geometry will have it mess up by that.
 The collection it moves meshes should simply be changed to the main "geometry" collection so it should solves the issue without having to create a special case.
