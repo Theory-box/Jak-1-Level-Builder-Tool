@@ -592,6 +592,8 @@ class OG_PT_DevTools(Panel):
             nick = _effective_nick(scene, name)   # same name write_gd uses
             self._btn(col2, f"{nick}.gd",  "FILE_SCRIPT", str(ldir / f"{nick}.gd"), is_file=True)
             self._btn(col2, f"{name}-obs.gc",     "FILE_SCRIPT", str(goal_level / f"{name}-obs.gc"), is_file=True)
+            if (goal_level / f"{name}-part.gc").exists():
+                self._btn(col2, f"{name}-part.gc", "FILE_SCRIPT", str(goal_level / f"{name}-part.gc"), is_file=True)
 
         layout.separator(factor=0.3)
         col3 = layout.column(align=True)

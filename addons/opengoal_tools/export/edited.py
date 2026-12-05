@@ -138,8 +138,25 @@ def resolve(o, etype):
         return None
     if sel == "vanilla":
         sel = ""
-    fid = sel or _variant_id(o, etype) or default_id(etype)
+    fid = sel or option_id(o, etype) or _variant_id(o, etype) or default_id(etype)
     return files().get(fid) if fid else None
+
+
+def option_id(o, etype):
+    """The edited file an option of the actor turns on (a bool field with "edited_when": "<stem>", e.g. the
+    Particle Spawner's Follow actor rotation), as an id, or None. Not when its variant exports another etype
+    (the Custom particles' own type)."""
+    from .. import db
+    get = db.prop_getter(o)
+    for f in db.inherited_fields(etype):
+        stem = f.get("edited_when")
+        if not stem or not get(f.get("key"), db.field_default(f, etype)):
+            continue
+        var = db.actor_variant(etype, get)
+        if var.get("etype_from") and str(get(var["etype_from"], "") or "").strip() not in ("", etype):
+            return None
+        return f"addon:{stem}"
+    return None
 
 
 def _variant_id(o, etype):
@@ -183,17 +200,19 @@ def used(scene, objects):
     return out
 
 
-def gc_lines(scene, pfx, objects):
-    """GOAL of the level's obs-placed edited files (__TYPE__ = <level>-<stem>)."""
-    lines = []
+def particle_layout(scene, objects):
+    """The level's own particle ids, one allocation (Level Settings range / a free block): its obs-placed edited
+    files' __PART_n__ / __GROUP_n__ first, then this .blend's groups in no part file (nu), then its copies of the
+    game's groups (gc; Developer Tools > Game particles: Copy). The edited files go in the -obs (gc_lines), nu and
+    gc in the level's part file (particles_export.write_level_part). -> {"recs", "nu", "gc", "p0", "g0",
+    "after_edited": (particle, group) ids the edited files take}."""
     recs = list(used(scene, objects).values())
     need = particle_needs(recs)
-    # this .blend's particle groups in no part file (OpenGOAL Particles tab): the level's ids too (one allocation)
+    after = need
     from .particles_export import none_unit, game_copies
     nu = none_unit(scene, objects)
     if nu is not None:
         need = (need[0] + nu.need[0], need[1] + nu.need[1])
-    # the game's groups it uses, copied (Developer Tools > Game particles: Copy)
     gc = game_copies(scene, objects)
     if gc is not None and not gc.groups:
         gc = None
@@ -203,9 +222,25 @@ def gc_lines(scene, pfx, objects):
     if need != (0, 0):
         from ..project_file import particle_bases
         from ..collections import _active_level_col
-        p0, g0 = particle_bases(scene, _active_level_col(scene), need)
+        try:
+            p0, g0 = particle_bases(scene, _active_level_col(scene), need)
+        except RuntimeError as e:
+            if gc is None:
+                raise
+            raise RuntimeError(f"{e}. {gc.need[0]} particle / {gc.need[1]} group ids of them are the level's copies "
+                               f"of the game's groups: Developer Tools > Build Settings > Game particles > "
+                               f"\"Include the game's -part files\" needs none (or raise the id table sizes: "
+                               f"Level > Project Settings)") from None
+    return {"recs": recs, "nu": nu, "gc": gc, "p0": p0, "g0": g0, "after_edited": after}
+
+
+def gc_lines(scene, pfx, objects):
+    """GOAL of the level's obs-placed edited files (__TYPE__ = <level>-<stem>)."""
+    lines = []
+    lay = particle_layout(scene, objects)
+    p0, g0 = lay["p0"], lay["g0"]
     po = go = 0
-    for r in recs:
+    for r in lay["recs"]:
         if place(scene, r) != "obs":
             continue
         text = r["path"].read_text(encoding="utf-8").replace("__TYPE__", f"{pfx}-{r['stem']}")
@@ -215,16 +250,6 @@ def gc_lines(scene, pfx, objects):
             po += r.get("parts", 0)
             go += r.get("groups", 0)
         lines += [""] + text.rstrip("\n").split("\n")
-    if nu is not None:
-        body = nu.lines(p0 + po, g0 + go)
-        if nu.errors:
-            raise RuntimeError(f"Particles: {nu.label}: " + "; ".join(nu.errors[:4]))
-        lines += ["", ";; --- this .blend's particle groups in no part file (OpenGOAL Particles tab) ---"] + body
-        po += nu.need[0]
-        go += nu.need[1]
-    if gc is not None:
-        lines += ["", ";; --- the game's particle groups this level uses, copied (no -part.o for them; "
-                      "named <level>-<group>) ---"] + gc.lines(p0 + po, g0 + go)
     return lines
 
 

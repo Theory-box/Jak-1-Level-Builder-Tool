@@ -5,8 +5,13 @@ Where each group's code goes (its part file's Loaded setting):
   .gd (before <level>-obs.o) of every level of the .blend using one of its groups. Written only while a level uses
   it; the levels share it (same ids).
 - "Always loaded" (ALWAYS): the same file in GAME.CGO (game.gp + dgos/game.gd, like the moods).
-- no part file: copied into the -obs.gc of each level using it, with ids from the level's own range (edited.gc_lines:
-  one allocation with the edited actors' particles).
+- no part file: copied into the level part file (below) of each level using it, with ids from the level's own range
+  (edited.particle_layout: one allocation with the edited actors' particles).
+
+The level part file goal_src/jak1/levels/<level>/<level>-part.gc (write_level_part): the level's own particles, out of
+its -obs.gc (kept readable): this .blend's groups in no part file and the copies of the game's groups. Built by
+game.gp (the level's block, like its -obs.gc / -nav.gc) and listed in its .gd before <level>-obs.o; written only when
+the level has some, removed otherwise.
 Each part file has its own id block (og-project.jsonc: this .blend's "part_files": {name: {"loading", "parts":
 [start, n], "groups": [start, n]}}), kept while free and big enough; the levels' ranges, the other .blends' blocks and
 the ids set by hand avoid each other. The table sizes are the project's (Level > Project Settings).
@@ -20,8 +25,8 @@ Commands (func / birth-func) whose code isn't always loaded are copied into the 
 particles their code launches ((-> *part-id-table* N)) are this .blend's particle named N (renumbered), else the export
 stops. Commands using other code that isn't loaded can't be copied (command_info).
 
-The game's groups a level uses (Developer Tools > Game particles: Copy): copies in the level's code instead of the
-game's -part.o files (GameCopies, below).
+The game's groups a level uses (Developer Tools > Game particles: Copy, the default): copies in the level part file
+instead of the game's -part.o files (GameCopies, below).
 
 Auto bounds: the group simulated 600 frames (particles_preview, seeded), a sphere around every particle position +
 size; cached on the group until it changes.
@@ -115,14 +120,77 @@ def level_files(scene, objs):
     return sorted(out)
 
 
-def gd_objects(scene, objs=None):
-    """The .gd lines' objects for the level's part files (before <level>-obs.o)."""
-    if not len(getattr(scene, "og_part_groups", ())):
-        return []
-    if objs is None:
-        from ..collections import _level_objects
-        objs = _level_objects(scene)
-    return [f"{stem(f)}.o" for f in level_files(scene, objs)]
+def gd_objects(scene, objs=None, name=None):
+    """The .gd lines' objects for the level's part files (before <level>-obs.o): this .blend's "with its levels"
+    files, then the level part file <name>-part.o when it is written (write_level_part)."""
+    out = []
+    if len(getattr(scene, "og_part_groups", ())):
+        if objs is None:
+            from ..collections import _level_objects
+            objs = _level_objects(scene)
+        out = [f"{stem(f)}.o" for f in level_files(scene, objs)]
+    if name and level_part_path(name).exists():
+        out.append(f"{name}-part.o")
+    return out
+
+
+# ── the level part file (levels/<level>/<level>-part.gc) ──────────────────────
+
+# the game's object names <x>-part.o outside the game's level folders' own names (a level named x would clash)
+GAME_PART_STEMS = {"target", "collectables", "weather", "progress", "flut", "racer", "robotboss", "sage-finalboss"}
+
+
+def level_part_path(name):
+    return _goal_src() / "levels" / name / f"{name}-part.gc"
+
+
+def level_part_lines(lay):
+    """GOAL of a level's own particles (edited.particle_layout): its groups in no part file, its copies of the
+    game's groups; [] when it has none."""
+    nu, gc = lay["nu"], lay["gc"]
+    p, g = lay["p0"] + lay["after_edited"][0], lay["g0"] + lay["after_edited"][1]
+    out = []
+    if nu is not None:
+        body = nu.lines(p, g)
+        if nu.errors:
+            raise RuntimeError(f"Particles: {nu.label}: " + "; ".join(nu.errors[:4]))
+        for t in nu.notes:
+            log(f"[particles] {nu.label}: {t}")
+        out += ["", ";; --- this .blend's particle groups in no part file (OpenGOAL Particles tab) ---"] + body
+        p += nu.need[0]
+        g += nu.need[1]
+    if gc is not None:
+        out += ["", ";; --- the game's particle groups this level uses, copied (Developer Tools > Build Settings > "
+                    "Game particles: no -part.o for them; named <level>-<group>) ---"] + gc.lines(p, g)
+    return out
+
+
+def write_level_part(name, scene):
+    """Write the level part file (only when changed; removed when the level has no own particles). Before the
+    level's .gd (it lists <name>-part.o when the file exists) and game.gp. Raises RuntimeError (a problem)."""
+    from ..export_filter import allowed
+    if not allowed("obs", scene):
+        return None
+    from ..collections import _level_objects
+    from .edited import particle_layout
+    p = level_part_path(name)
+    body = level_part_lines(particle_layout(scene, _level_objects(scene)))
+    if not body:
+        if p.exists():
+            p.unlink()
+            log(f"Removed {p} (no particles of its own)")
+        return None
+    if name in GAME_PART_STEMS:
+        raise RuntimeError(f"Particles: level '{name}': its part file {name}-part.gc would be named like the game's: "
+                           f"rename the level (or Developer Tools > Build Settings > Game particles: \"Include the "
+                           f"game's -part files\", when it has no groups in no part file)")
+    text = "\n".join([";;-*-Lisp-*-", "(in-package goal)",
+                      f";; {name}-part.gc -- the particles of level {name}, written by OpenGOAL Level Tools (loaded "
+                      f"with the level, before {name}-obs.o).",
+                      ";; Groups are found by name: (lookup-part-group-by-name \"<name>\")."] + body) + "\n"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    write_if_changed(p, text, skipped=f"Skipped {p} (unchanged)")
+    return p
 
 
 # ── names ──────────────────────────────────────────────────────────────────────
@@ -534,10 +602,11 @@ def _finish(sc, PF, old_files, written, rec, names, fixed_lists, uses, aname, me
 
 # ── the game's groups copied into the level (Developer Tools > Build Settings > Game particles) ──────────────
 #
-# "Copy only the used groups into the level": instead of the game's whole -part.o files (in the level's .gd for its
-# part-spawners' / custom actors' game groups), the level's code gets copies of just the groups it uses, with their
-# launcher chains and the commands they need (copied under <level>-game-<command>, their launched particles
-# renumbered), ids from the level's own range (one allocation with its edited actors' and no-file groups).
+# "Copy only the used groups into the level" (the default): instead of the game's whole -part.o files (in the level's
+# .gd for its part-spawners' / custom actors' game groups), the level part file gets copies of just the groups it
+# uses, with their launcher chains and the commands they need (copied under <level>-game-<command>, their launched
+# particles renumbered), ids from the level's own range (one allocation with its edited actors' and no-file groups).
+# A part-spawner on Custom particles (the user's own file + group) keeps that file as written: never copied.
 # A copy is named <level>-<group without group-> (not the game's name: the game's group stays usable by the vanilla
 # level loaded next to it); the part-spawner's art-name and the custom actor's code look it up by that name.
 # Only what the add-on writes is switched: part-spawners on a game file, and the custom actors whose code is
@@ -550,7 +619,8 @@ _GROUP_REF = re.compile(r"\*part-group-id-table\*|\(get-part-group\b")
 
 
 def copy_mode(scene):
-    return str(getattr(getattr(scene, "og_props", None), "og_game_particles", "FILES") or "FILES") == "COPY"
+    """Copy only the used groups (the default since the level part file: a .blend that never set it gets it too)."""
+    return str(getattr(getattr(scene, "og_props", None), "og_game_particles", "COPY") or "COPY") == "COPY"
 
 
 def copy_name(level, group):

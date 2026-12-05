@@ -276,7 +276,7 @@ class OGPartItem(bpy.types.PropertyGroup):
 
 def _file_items(self, ctx):
     sc = self.id_data
-    items = [("__none", "None", "In no part file: its code is copied into each level using it", "BLANK1", 0)]
+    items = [("__none", "None", "In no part file: its code is copied into the part file of each level using it (<level>-part.gc)", "BLANK1", 0)]
     items += [(f"F{i}", f.name, f"{f.name}.gc", "FILE_SCRIPT", i + 1) for i, f in enumerate(sc.og_part_files)]
     _FILE_ENUM[:] = items                             # (Blender keeps no copy of dynamic enum strings)
     return _FILE_ENUM

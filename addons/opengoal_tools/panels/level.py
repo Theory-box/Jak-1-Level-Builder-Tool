@@ -675,7 +675,7 @@ class OG_OT_CleanLevelFiles(Operator):
         # goal_src obs.gc — the one that causes stale compile errors; custom_assets files
         obs_gc = _goal_src() / "levels" / name / f"{name}-obs.gc"
         assets = _ldir(name)
-        out = [obs_gc, assets / f"{name}.jsonc", assets / f"{name}.glb"]
+        out = [obs_gc, obs_gc.with_name(f"{name}-part.gc"), assets / f"{name}.jsonc", assets / f"{name}.glb"]
         # .gd is named after the effective nick (override or auto) - remove any.
         if assets.exists():
             out += sorted(assets.glob("*.gd"))

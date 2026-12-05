@@ -470,14 +470,30 @@ def func_known(name):
             or name.startswith("check-drop-level-") or name in BIRTH_OK)
 
 
-class Sim:
-    """A part group running: Sim(record, seed, origin (game units)).step() advances one 60 fps frame."""
+def launch_quat(q):
+    """The quaternion sp-rotate-system turns launches by (4 x 1), from a game (x, y, z, w): w made positive
+    (lt-part-spawn-rotated negates the copy, keeps x y z under length 1), then recomputed from x, y, z like the game
+    (it doesn't keep w)."""
+    x, y, z, w = (float(v) for v in q)
+    if w < 0.0:
+        x, y, z = -x, -y, -z
+    s = x * x + y * y + z * z
+    if s > 0.999998:
+        k = math.sqrt(0.999998 / s)
+        x, y, z = k * x, k * y, k * z
+    return np.array([[x], [y], [z], [math.sqrt(max(0.0, 1.0 - x * x - y * y - z * z))]])
 
-    def __init__(self, rec, seed=1, origin=(0.0, 0.0, 0.0), cap=CAP):
+
+class Sim:
+    """A part group running: Sim(record, seed, origin (game units), quat).step() advances one 60 fps frame.
+    quat: the actor's rotation (game x, y, z, w) when its particles follow it (Follow actor rotation), else None."""
+
+    def __init__(self, rec, seed=1, origin=(0.0, 0.0, 0.0), cap=CAP, quat=None):
         self.name = rec.get("name", "")
         self.seed, self.cap = int(seed), int(cap)
         self.max_ckpt = MAX_CHECKPOINTS          # (All in level: fewer each, many sims at once)
         self.origin = np.array(origin, np.float64)
+        self.quat = launch_quat(quat) if quat is not None else None
         parts = rec.get("parts") or {}
         ids = sorted(parts)
         ctx = Ctx(ids)
@@ -722,8 +738,12 @@ class Sim:
         else:
             C[QW] = 1.0
         par = self._parent(parent) if parent >= 0 else None
+        q = None
         if par is not None and it.parent3d:    # sp-rotate-system: bound to a 3D particle, turned with it
             q = par[QX:QW + 1, None]
+        elif self.quat is not None and not it.start_dead:
+            q = self.quat                      # (Follow actor rotation: the group's own launch states)
+        if q is not None:
             C[X:Z + 1] = qrot(q, C[X:Z + 1])
             C[VX:VZ + 1] = qrot(q, C[VX:VZ + 1])
             ga = (flags & GLOBAL_ACC) == 0
@@ -1361,10 +1381,62 @@ def _art_fields(et):
     return hit
 
 
+def _custom_actor(et):
+    """The custom actor (OpenGOAL Actors tab) of a placed etype with idle particles, or None."""
+    sc = bpy.context.scene
+    if not et or sc is None or not len(getattr(sc, "og_custom_actors", ())):
+        return None
+    a = CA.actor_by_name(sc, et)
+    if a is None or a.template not in CA.LIFE:
+        return None
+    return a
+
+
+def custom_source(et):
+    """(group, kind) of a placed custom actor's idle particles (its code spawns them at its root), or None."""
+    a = _custom_actor(et)
+    g = str(getattr(a, CA.life_props(a)[0], "") or "").strip() if a is not None else ""
+    if not g or g == "NONE":
+        return None
+    if g in bpy.context.scene.og_part_groups:
+        return g, "blend"
+    return (g, "game") if g.startswith("group-") else None
+
+
+def follows_rotation(o):
+    """Its particles turn with it in the game (Follow actor rotation: a part-spawner's option -> its edited code
+    lt-part-spawner-rot, used unless its GOAL Code picks another; a custom actor's Idle & Death option)."""
+    from .collections import actor_etype
+    et = actor_etype(o) if o is not None else None
+    if not et:
+        return False
+    if _art_fields(et)[0]:
+        from .export import edited as _ed
+        oid = _ed.option_id(o, et)
+        if not oid:
+            return False
+        r = _ed.resolve(o, et)
+        return r is not None and r["id"] == oid
+    a = _custom_actor(et)
+    return a is not None and a.part_follow_rot and custom_source(et) is not None
+
+
+def game_quat(o):
+    """The object's rotation as the game's quaternion (x, y, z, w), as the export writes it (export/actors.py)."""
+    from .coords import R
+    q = (R @ o.matrix_world.to_3x3() @ R.transposed()).to_quaternion()
+    return (round(q.x, 6), round(q.y, 6), round(q.z, 6), round(q.w, 6))
+
+
+def actor_rot(o):
+    """The rotation an actor's particles turn by (game quaternion), or None (they don't follow it)."""
+    return game_quat(o) if o is not None and follows_rotation(o) else None
+
+
 def actor_source(o):
     """(group, kind) an actor launches: its art-name — part-spawner's group of the picked file ("game"), the
-    custom group name ("custom") or the group of this .blend ("blend"); None if it has none. Read from the
-    object's current values (follows every change)."""
+    custom group name ("custom") or the group of this .blend ("blend"); a custom actor's idle particles; None if
+    it has none. Read from the object's current values (follows every change)."""
     from .collections import actor_etype
     et = actor_etype(o) if o is not None else None
     if not et:
@@ -1372,7 +1444,7 @@ def actor_source(o):
     from . import db as _db
     arts, defaults = _art_fields(et)
     if not arts:
-        return None
+        return custom_source(et)
     get = _db.prop_getter(o)
     for k, d, vis, kind in arts:
         if any(not isinstance(v, str) or str(get(vk, defaults.get(vk))) != v for vk, v in vis.items()):
@@ -1390,10 +1462,11 @@ def actor_group(o):
 
 
 def is_particle_actor(o):
-    """An actor with an art-name group field (part-spawner), whether one is picked or not."""
+    """An actor with an art-name group field (part-spawner), whether one is picked or not; a custom actor with
+    idle particles."""
     from .collections import actor_etype
     et = actor_etype(o) if o is not None else None
-    return bool(et and _art_fields(et)[0])
+    return bool(et and (_art_fields(et)[0] or custom_source(et)))
 
 
 def _actor(ctx, pv):
@@ -1494,9 +1567,9 @@ def sync(ctx, allow_lib=False, force=False):
     if pv.source == "LEVEL":
         return _sync_level(ctx, pv, lib, force)
     who = ""
-    if pv.source == "ACTOR":                    # (the actor and its group as they are now: follows every change)
+    if pv.source == "ACTOR":                    # (the actor, its group and rotation as they are now: follows every change)
         o = _actor(ctx, pv)
-        who = (o.name, actor_source(o)) if o is not None else ""
+        who = (o.name, actor_source(o), actor_rot(o)) if o is not None else ""
     key = (CA._GEN[0], pv.source, pv.game_group, pv.actor, pv.seed, id(lib), who,
            ctx.scene.og_part_group_index if pv.source == "EDITOR" else -1)
     if key == _PV["key"] and not force:
@@ -1512,20 +1585,26 @@ def sync(ctx, allow_lib=False, force=False):
     except Exception as e:
         _PV["error"] = f"Can't read {r['label']}: {e}"
         return
-    sig = (signature(rec), pv.seed)
+    rot = actor_rot(bpy.data.objects.get(r["where"])) if r["where"] else None
+    sig = (signature(rec), pv.seed, rot)
     _PV["label"], _PV["src"] = r["label"], r["src"]
     _PV["where"] = r["where"]                  # (same group elsewhere: kept, drawn moved there)
     if sig == _PV["sig"] and _PV["sim"] is not None:
         return
-    old = _PV["sim"]
+    old, old_sig = _PV["sim"], _PV["sig"]
     t = time.perf_counter()
     org = _origin_now(ctx, r["where"])
-    sim = Sim(rec, seed=pv.seed, origin=_game_units(org))
+    sim = Sim(rec, seed=pv.seed, origin=_game_units(org), quat=rot)
     _PV["build_ms"] = (time.perf_counter() - t) * 1000.0
     _PV["sim"], _PV["sig"], _PV["origin"] = sim, sig, org
     _PV["gen"] += 1
     _PV["bkey"] = None
-    if _PV["playing"]:
+    turned = (old is not None and old_sig is not None and old_sig[:2] == sig[:2] and old.name == sim.name
+              and not isinstance(old, Multi))
+    if turned and old.frame and old.frame * max(_PV["step_ms"], 0.05) < 120.0:
+        # only the actor's rotation changed (Follow actor rotation): the same moment, turned (playing: goes on)
+        sim.seek(old.frame)
+    elif _PV["playing"]:
         _PV["f0"], _PV["t0"] = 0, time.perf_counter()
     elif old is not None and old.frame and old.name == sim.name:
         # paused on an edit: back to the same moment if that's quick (else frame 0)
@@ -1543,14 +1622,16 @@ def _rec_entry(rec):
 
 def _sync_level(ctx, pv, lib, force=False):
     """All in level: the level's particle actors read again on a scene change / every RESCAN_S; a simulation kept
-    while its group's record, the seed (and its height when it matters) are the same, else built again."""
+    while its group's record, the seed (its height when it matters, its rotation when its particles follow it) are
+    the same, else built again."""
     m = _PV["sim"] if isinstance(_PV["sim"], Multi) else None
     now = time.perf_counter()
     key = ("LEVEL", CA._GEN[0], pv.seed, id(lib))
     if not force and m is not None and key == _PV["key"] and now - _PV["scan_t"] < RESCAN_S:
         return
     sc = ctx.scene
-    found = tuple(level_actors(sc))
+    # (+ the rotation of the actors whose particles follow it: a turned one runs its own simulation)
+    found = tuple((n, g, k, actor_rot(bpy.data.objects.get(n))) for n, g, k in level_actors(sc))
     _PV["scan_t"] = now
     if not force and m is not None and key == _PV["key"] and found == m.who:
         return                                   # (same actors, same groups; their places: read when drawn)
@@ -1560,7 +1641,7 @@ def _sync_level(ctx, pv, lib, force=False):
         return
     t = time.perf_counter()
     recs, sims, users, problems = {}, {}, [], []
-    for name, grp, kind in found:
+    for name, grp, kind, rot in found:
         r = recs.get((grp, kind))
         if r is None:
             fn, err = _group_source(sc, lib, name, grp, kind)
@@ -1583,12 +1664,12 @@ def _sync_level(ctx, pv, lib, force=False):
         rec, sig, hdep = r
         o = bpy.data.objects.get(name)
         loc = np.array(o.matrix_world.translation, np.float64)
-        k = (sig, pv.seed, round(float(loc[2]), 4) if hdep else None)
+        k = (sig, pv.seed, round(float(loc[2]), 4) if hdep else None, rot)
         e = sims.get(k) or (m.sims.get(k) if m is not None else None)
         if e is None:
             fl = rec.get("flags") or []
             try:
-                sim = Sim(rec, seed=pv.seed, origin=_game_units(loc))
+                sim = Sim(rec, seed=pv.seed, origin=_game_units(loc), quat=rot)
             except Exception as ex:
                 problems.append(f"{name}: can't run {grp}: {ex}")
                 continue

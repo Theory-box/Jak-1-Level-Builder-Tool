@@ -20,7 +20,47 @@ LT_TASK_TRIGGER_GC = ";;-*-Lisp-*-\n(in-package goal)\n;; lt-task-trigger.gc -- 
 # name -> code; DEPS: the goal-src dependencies (lt-task-trigger uses lt-checkpoint's plane test)
 LT_NAV_MESH_GC = ';;-*-Lisp-*-\n(in-package goal)\n;; lt-nav-mesh.gc -- shared code of OpenGOAL Level Tools (written by the addon).\n;; custom-nav nav-meshes, the same way as The Forgotten Lands\' tfl-nav-mesh.gc:\n;; each level\'s <level>-nav.gc defines its meshes and adds them to\n;; *custom-nav-list*; an actor\'s \'custom-nav symbol lump picks one at birth.\n\n(define *custom-nav-list* \'())\n\n(defun custom-nav<-name ((nav-name symbol))\n  (dotimes (i (length *custom-nav-list*))\n    (let* ((map (the pair (ref *custom-nav-list* i)))\n           (name (the symbol (car map)))\n           (mesh (the symbol (cadr map))))\n      (when (= name nav-name)\n        (return (the nav-mesh (-> mesh value))))))\n  (the nav-mesh #f))\n\n(defun lt-custom-nav-setup ((e entity-actor))\n  "Called from entity-actor birth!: the actor\'s custom-nav mesh, then the nav login."\n  (let ((name (res-lump-struct e \'custom-nav symbol)))\n    (when name\n      (let ((nav (custom-nav<-name name)))\n        (cond\n          ((and nav (type-type? (-> (the basic nav) type) nav-mesh))\n           ;; the actor that sets spheres resets the mesh\'s old ones (like TFL)\n           (when (res-lump-struct e \'nav-mesh-sphere (inline-array nav-sphere))\n             (set! (-> nav static-sphere) (the (inline-array nav-sphere) 0))\n             (set! (-> nav static-sphere-count) 0))\n           (set! (-> e nav-mesh) nav)\n           (entity-nav-login e))\n          (else\n           (format 0 "ERROR: custom-nav ~A: no nav-mesh with that name (is its level\'s -nav.gc built?)~%" name))))))\n  (none))\n'
 
-FILES = {"lt-checkpoint": LT_CHECKPOINT_GC, "lt-task-trigger": LT_TASK_TRIGGER_GC, "lt-nav-mesh": LT_NAV_MESH_GC}
+LT_PART_ROTATE_GC = """;;-*-Lisp-*-
+(in-package goal)
+;; lt-part-rotate.gc -- shared code of OpenGOAL Level Tools (written by the addon).
+;; lt-part-spawn-rotated: a launch control's spawn with its launches turned by the process's rotation
+;; (Follow actor rotation: part-spawners, custom actors' idle particles).
+;; The game's launcher (sp-launch-particles-var) calls sp-rotate-system when the launch state's sprite3d slot holds
+;; a transformq: the launch offset, velocity and acceleration (not with use-global-acc) turned by its quaternion
+;; (w taken as positive). Jak 1 sets the slot only for the launchers a 3D particle binds. Here, during the spawn,
+;; the group's own launch states (not the start-dead ones: bound, they keep the game's) point at a copy of the root's
+;; quaternion (on the stack: cleared after, nothing kept across heap moves).
+;; sp-rotate-system recomputes w as sqrt(1 - x^2 - y^2 - z^2): the copy is made w >= 0 and its x y z kept under
+;; length 1 (a turn near 180 degrees, rounded in the entity, would give the square root of a negative: NaN).
+
+(defun lt-part-spawn-rotated ((ctl sparticle-launch-control) (proc process-drawable))
+  (let ((tq (new 'stack-no-clear 'transformq)))
+    (quaternion-copy! (-> tq quat) (-> proc root quat))
+    (if (< (-> tq quat w) 0.0)
+      (quaternion-negate! (-> tq quat) (-> tq quat)))
+    (let ((s (+ (* (-> tq quat x) (-> tq quat x)) (* (-> tq quat y) (-> tq quat y)) (* (-> tq quat z) (-> tq quat z)))))
+      (when (< 0.999998 s)
+        (let ((k (sqrtf (/ 0.999998 s))))
+          (set! (-> tq quat x) (* k (-> tq quat x)))
+          (set! (-> tq quat y) (* k (-> tq quat y)))
+          (set! (-> tq quat z) (* k (-> tq quat z))))))
+    (dotimes (i (-> ctl length))
+      (let ((s (-> ctl data i)))
+        (if (not (logtest? (-> s group-item flags) (sp-group-item-flag start-dead)))
+          (set! (-> s sprite3d) (the-as sprite-vec-data-3d tq)))))
+    (spawn ctl (-> proc root trans))
+    (dotimes (i (-> ctl length))
+      (let ((s (-> ctl data i)))
+        (if (= (-> s sprite3d) (the-as sprite-vec-data-3d tq))
+          (set! (-> s sprite3d) #f)))))
+  0)
+"""
+
+# how generated code calls it (lt-part-rotate is in GAME.CGO; the caller's file may compile first)
+PART_ROTATE_EXTERN = "(define-extern lt-part-spawn-rotated (function sparticle-launch-control process-drawable int))"
+
+FILES = {"lt-checkpoint": LT_CHECKPOINT_GC, "lt-task-trigger": LT_TASK_TRIGGER_GC, "lt-nav-mesh": LT_NAV_MESH_GC,
+         "lt-part-rotate": LT_PART_ROTATE_GC}
 DEPS = {"lt-task-trigger": ("process-drawable", "task-control", "lt-checkpoint"),
         "lt-nav-mesh": ("process-drawable",)}
 

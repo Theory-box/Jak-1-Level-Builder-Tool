@@ -1494,7 +1494,7 @@ class OG_PT_PartGroup(_Tab, bpy.types.Panel):
         l.prop(g, "name")
         l.prop(g, "file_pick")
         if not g.file:
-            _grey(l, "None: its code is copied into each level using it (the level's ids)")
+            _grey(l, "None: copied into each level using it (<level>-part.gc, the level's ids)")
         l.operator("og.part_place", icon="EMPTY_SINGLE_ARROW").group = g.name
         l.operator("og.part_export_text", icon="COPYDOWN").group = g.name
         if g.source:

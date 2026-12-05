@@ -453,6 +453,11 @@ class OGCustomActor(bpy.types.PropertyGroup):
     idle_sound: StringProperty(name="Idle sound", default="", description="A looping sound while it is there")
     die_part: StringProperty(name="Dying particles", default="")
     die_sound: StringProperty(name="Dying sound", default="")
+    part_follow_rot: BoolProperty(name="Follow actor rotation", default=False,
+                                  description="Its idle particles turn with it (placed rotation, and when its code "
+                                              "turns it): launch offsets, velocities and accelerations but the "
+                                              "global ones (the game's launch rotation, lt-part-spawn-rotated). "
+                                              "Dying / collect particles are launched unturned")
     use_sync: BoolProperty(name="Sync", default=False, update=_db_changed,
                            description="Placed ones get a Sync setting: the idle animation's speed (1: as made) "
                                        "and phase (0-1: where it starts, to play copies in or out of step)")
@@ -2455,6 +2460,8 @@ class OG_PT_CaLife(_Tab, bpy.types.Panel):
         if a.template in IDLE_ANIM and a.armature is not None:
             box.prop_search(a, "idle_anim", a, "anims", icon="NLA")
         part_row(box, a, ip, "Particles")
+        if getattr(a, ip):
+            box.prop(a, "part_follow_rot")
         sound_row(box, a, isnd, "Sound")
         if a.template in SYNCED:
             box.prop(a, "use_sync")

@@ -616,11 +616,12 @@ class OGProperties(PropertyGroup):
                 "The level's .gd lists the game's whole particle files (-part.o) its part-spawners' / custom actors' "
                 "game groups are in (the way it always was)"),
                ("COPY", "Copy only the used groups into the level",
-                "The level's code gets copies of just the game's groups it uses (named <level>-<group>, ids from the "
-                "level's particle range): no -part.o for them, and no clash with the vanilla level loaded next to "
-                "it. Custom actors with their code in their own file / always loaded, or their own code text, keep "
-                "the game's files")],
-        default="FILES",
+                "The level's own part file (<level>-part.gc, loaded before its -obs) gets copies of just the game's "
+                "groups it uses (named <level>-<group>, ids from the level's particle range): no -part.o for them, "
+                "and no clash with the vanilla level loaded next to it. Custom actors with their code in their own "
+                "file / always loaded, or their own code text, and Custom particles part-spawners keep their files "
+                "(the default)")],
+        default="COPY",
         description="How a level gets the game's particle groups its part-spawners / custom actors use",
     )
     og_ignore_game_gd: BoolProperty(

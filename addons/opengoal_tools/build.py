@@ -829,6 +829,8 @@ def write_level_files(name, scene, depsgraph=None, state=None, navmesh=True):
     _trig = cam_actors + trigger_actors + aggro_actors + custom_actors + collect_task_triggers(scene)
     write_jsonc(name, actors, ambients, _trig, base_id, scene=scene)
     write_nav_gc(name, scene)          # custom-nav system: the level's -nav.gc
+    from .export.particles_export import write_level_part
+    write_level_part(name, scene)      # the level's own particles: <level>-part.gc (before the .gd lists it)
     write_gd(name, ags, code_deps, tpages, scene=scene, extras_ags=extras)
     navmesh_actors = _collect_navmesh_actors(scene)
     _lv_objs = _level_objects(scene)
@@ -1018,15 +1020,18 @@ def write_quick_files(name, scene, depsgraph=None, state=None):
     custom_actors = collect_custom_triggers(scene)
     write_jsonc(name, actors, ambients, cam_actors + trigger_actors + aggro_actors + custom_actors + collect_task_triggers(scene), base_id, scene=scene)
     write_nav_gc(name, scene)
+    from .export.particles_export import write_level_part, level_part_path as _lpp
+    write_level_part(name, scene)
     write_gd(name, ags, code_deps, tpages, scene=scene, extras_ags=extras)
-    # (the .gd lists <level>-nav.o when the -nav.gc exists: game.gp's goal-src line for it must follow,
-    # else (mi) can't build the DGO; only this level's game.gp block is rewritten, only then)
+    # (the .gd lists <level>-nav.o / <level>-part.o when the -nav.gc / -part.gc exists: game.gp's goal-src line for
+    # it must follow, else (mi) can't build the DGO; only this level's game.gp block is rewritten, only then)
     from .export.navmesh import nav_gc_path as _ngp
     try:
         _gp = _game_gp().read_text(encoding="utf-8", errors="replace")
     except OSError:
         _gp = None
-    if _gp is not None and _ngp(name).exists() != (f'(goal-src "levels/{name}/{name}-nav.gc"' in _gp):
+    if _gp is not None and (_ngp(name).exists() != (f'(goal-src "levels/{name}/{name}-nav.gc"' in _gp)
+                            or _lpp(name).exists() != (f'(goal-src "levels/{name}/{name}-part.gc"' in _gp)):
         patch_game_gp(name, code_deps, scene=scene)
     _lv_objs = _level_objects(scene)
     from .export.level_tools import ensure_level_tools
