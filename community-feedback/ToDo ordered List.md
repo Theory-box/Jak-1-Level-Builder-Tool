@@ -170,16 +170,29 @@ Then have all the same settings as the navmesh utilities described above but for
 ---
 
 ## Scale mod-base options
-
----
-
-## Visual overlay for 1 to 1 rendering
+Let's have multiple settings for exporting scale, can be in the developer tools > addon settings. Mod-base has a built in feature already for scaling process-drawables in `entity.gc` to scale any actors with a `scale-override` res-lump.
+So let's have these settings:
+- Scale export:
+  - Only on supported actors 
+    - actors that do use the scale in their own code would be the only one that get their scale exported
+    - default if using a main release or jak-project dev
+  - Export as scale-override 
+    - Still use scale for the supported actors 
+    - any other actor with scaling get it exported as a scale-override
+    - default if using mod-base
+  - Export as scale on all
+    - current way it works
 
 ---
 
 ## Geometry auto-sort
 Geometry that's already in a geometry collection shouldn't be moved to inside the "solid" collection, people that have their own setup in geometry will have it mess up by that.
 The collection it moves meshes should simply be changed to the main "geometry" collection so it should solves the issue without having to create a special case.
+
+---
+
+## Visual overlay for 1 to 1 rendering
+(this section is under construction)
 
 ---
 
