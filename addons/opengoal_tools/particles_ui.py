@@ -1297,7 +1297,7 @@ def value_hint(s):
     if f.startswith("rotvel-") and u == "DEGREES":
         return f"= {v * 300:.3g} deg/s"
     if f.startswith("accel-") and u == "METERS":
-        return f"= {v * 3600:.3g} m/s2"
+        return f"= {v * 18000:.3g} m/s2"      # (added to the per-tick velocity once a frame: × 60 × 300)
     if f.startswith("fade-"):
         return f"= {v * 300:.3g} per second"
     if f == "num":
