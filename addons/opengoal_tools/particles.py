@@ -687,7 +687,7 @@ def particle_from_game(scene, lib, pid):
 
 
 def group_from_game(scene, lib, name):
-    """A vanilla group with its whole particle chain (the group gets id 0 and its vanilla name, made unique).
+    """A vanilla group with its whole particle chain (the group gets id 0 and its vanilla name + "-copied").
     -> (group, particles added, launcher ids no source defines)"""
     rec = lib.groups[name]
     pids = list(lib.chain(name))
@@ -710,7 +710,11 @@ def group_from_game(scene, lib, name):
         pass
     added = sum(particle_from_game(scene, lib, pid)[1] for pid in pids)
     g = scene.og_part_groups.add()
-    _set_name(g, unique(scene.og_part_groups, clean(name) or "group-new", g))
+    # (Kuitar: <name>-copied, then -copied1, -copied2 ...: the game's own name would clash with its group)
+    names = {x.name for x in scene.og_part_groups if x.as_pointer() != g.as_pointer()}
+    base = (clean(name) or "group-new") + "-copied"
+    _set_name(g, base if base not in names else
+              next(f"{base}{k}" for k in itertools.count(1) if f"{base}{k}" not in names))
     g.source = rec["file"]
     keys = rec["keys"]
     for n in keys.get("flags") or []:
