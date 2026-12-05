@@ -11740,7 +11740,9 @@
       "category": "Pickups",
       "parent": "vent",
       "code": "collectables.o",
-      "particles": ["group-part-vent-blue-active"],
+      "particles": [{"field": "og_crate_pickup", "default": "eco-green",
+                     "groups": {"eco-green": "group-part-vent-green-active", "eco-blue": "group-part-vent-blue-active",
+                                "eco-red": "group-part-vent-red-active", "eco-yellow": "group-part-vent-yellow-active"}}],
       "panels": [
         {
           "panel": "custom-fields",

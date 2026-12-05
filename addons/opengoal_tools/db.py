@@ -711,19 +711,31 @@ def actor_particles(etype: str) -> tuple:
     exported). Read from the actor's own record only (never a parent's: the
     groups differ per actor). Items: a group name, or {"group": name,
     "offset": [x, y, z]} in Blender meters from the actor (Z up, not turned
-    with it). -> ((group, (x, y, z)), ...), cached; bad items skipped."""
+    with it), or one picked by a field: {"field": key, "default": value,
+    "groups": {value: group}, "offset": ...} (ecovent: its eco type).
+    -> ((group or {value: group}, (x, y, z), field, default), ...), cached; bad items skipped."""
     def build():
         out = []
         for it in (find_actor(etype) or {}).get("particles") or []:
-            g, off = (it, None) if isinstance(it, str) else (
-                (it.get("group"), it.get("offset")) if isinstance(it, dict) else (None, None))
-            if not isinstance(g, str) or not g.strip():
+            field = default = None
+            if isinstance(it, str):
+                g, off = it, None
+            elif isinstance(it, dict) and isinstance(it.get("groups"), dict) and it.get("field"):
+                g = {str(k): v.strip() for k, v in it["groups"].items() if isinstance(v, str) and v.strip()}
+                off, field, default = it.get("offset"), str(it["field"]), it.get("default")
+                if not g:
+                    continue
+            elif isinstance(it, dict):
+                g, off = it.get("group"), it.get("offset")
+            else:
+                continue
+            if not isinstance(g, dict) and (not isinstance(g, str) or not g.strip()):
                 continue
             try:
                 xyz = tuple(float(v) for v in (off or ()))
             except (TypeError, ValueError):
                 xyz = ()
-            out.append((g.strip(), (xyz + (0.0, 0.0, 0.0))[:3]))
+            out.append((g if isinstance(g, dict) else g.strip(), (xyz + (0.0, 0.0, 0.0))[:3], field, default))
         return tuple(out)
     return _cached("particles", etype, build)
 

@@ -1515,7 +1515,14 @@ def db_sources(o):
     if not et or _art_fields(et)[0] or custom_source(et):
         return []
     from . import db as _db
-    return [(g, "game", off) for g, off in _db.actor_particles(et)]
+    out = []
+    for g, off, field, default in _db.actor_particles(et):
+        if isinstance(g, dict):                 # (picked by a field: the ecovent's eco type)
+            g = g.get(str(o.get(field, default)))
+            if not g:
+                continue
+        out.append((g, "game", off))
+    return out
 
 
 def actor_sources(o):
