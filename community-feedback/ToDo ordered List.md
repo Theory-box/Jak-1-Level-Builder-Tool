@@ -158,7 +158,7 @@ In the object setting when selecting an navmesh
 ---
 
 ## Exported object file name
-Being able to change the <level-name>-obs.gc file name in settings. In case users have made their own -obs file and don't want it to be overwritten by the addon. Leave it blank for the auto name. 
+Being able to change the <level-name>-obs.gc file name in settings. In case users have made their own -obs file and don't want it to be overwritten by the addon. Leave it blank for the auto name. Put the setting in level > settings > others.
 And also a warning under that if the addon detect an -obs file it'll overwrite that it didn't write itself.
 
 ---
@@ -193,6 +193,11 @@ Under the New and add empty button, also show a button "add all selected" and un
 ## Geometry auto-sort
 Geometry that's already in a geometry collection shouldn't be moved to inside the "solid" collection, people that have their own setup in geometry will have it mess up by that.
 The collection it moves meshes should simply be changed to the main "geometry" collection so it should solves the issue without having to create a special case.
+
+---
+
+## Level auto switching
+Setting in developer tools > addon settings. Make the current level auto switch when selecting an actor/checkpoint/load-boundary/geometry/etc that's part of a different level. Make the setting off by default.
 
 ---
 
