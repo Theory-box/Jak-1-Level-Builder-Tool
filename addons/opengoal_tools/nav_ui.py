@@ -262,6 +262,7 @@ def draw_nav_spheres(layout, nm):
         r.prop(s, "obj", text="")
         if s.obj is not None:
             r.label(text=f"r {s.obj.empty_display_size * max(s.obj.scale):.2f} m")
+            r.operator("og.select_and_frame", text="", icon="RESTRICT_SELECT_OFF").obj_name = s.obj.name
         op = r.operator("og.nav_sphere_remove", text="", icon="X"); op.mesh = nm.name; op.index = i
         from .operators.links import bin_button
         bin_button(r, [s.obj], "og.nav_sphere_remove", "nav-sphere", mesh=nm.name, index=i)
