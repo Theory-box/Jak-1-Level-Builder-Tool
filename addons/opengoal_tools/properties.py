@@ -608,6 +608,11 @@ class OGProperties(PropertyGroup):
         ],
         default="AUTO",
     )
+    og_auto_switch_level: BoolProperty(
+        name="Switch level on selection", default=False,
+        description="Selecting an actor, checkpoint, load boundary, geometry ... of another level makes that "
+                    "level the active one",
+    )
     og_cam_show_flags: BoolProperty(name="Camera flags", default=False)
     og_navmesh_system: EnumProperty(
         name="Nav-mesh system",

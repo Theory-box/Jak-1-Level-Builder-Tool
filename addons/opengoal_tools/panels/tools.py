@@ -529,6 +529,11 @@ class OG_PT_DevTools(Panel):
 
         layout.separator()
 
+        layout.label(text="Levels", icon="SCENE_DATA")
+        layout.box().prop(props, "og_auto_switch_level")
+
+        layout.separator()
+
         # Build — what goes into the level's .gd / .jsonc
         layout.label(text="Build Settings", icon="MODIFIER")
         box = layout.box()
