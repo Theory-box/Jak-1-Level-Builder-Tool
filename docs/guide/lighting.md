@@ -65,6 +65,9 @@ meshes with an emissive material.
 > Baking sets the scene's render engine to Cycles and its samples to the Sample Count. It doesn't switch them
 > back afterwards.
 
+Custom actors' models have their own bake, with its own settings: **OpenGOAL Actors › Light Baking** (see
+[Custom actors](custom-actors.md#light-baking)).
+
 ## Bake options
 
 Open **Bake options** (② in the Light Baking screenshot). They apply to the next bake; existing bakes don't change.
@@ -80,6 +83,7 @@ Open **Bake options** (② in the Light Baking screenshot). They apply to the ne
 | **Light curve** | off | Remaps the baked light with a curve, see below. |
 | **Auto blur** | off | Smooths the bake by averaging neighbouring colours, see below. |
 | **Ignore vertex colours in materials** | on | While baking light, the materials' Color Attribute nodes are unplugged. They read colour layers: a black layer would bake black, alpha 0 makes the surface see-through (also black). Turn off if your vertex colours or transparency should affect the bake. |
+| **Copy colour from** + attribute name | off | After the bake: meshes with a colour attribute of that exact name take its hue and saturation, and the bake gives the brightness (paint the colours in that attribute, the bake shades them). The bake's own tint is replaced: grey (white, black …) in the attribute gives a grey of the bake's brightness. Meshes without it keep the bake. Done on every baked layer (each time of day). Keep **Ignore vertex colours in materials** on if a material shows that attribute. |
 | **Apply effects** | off | After the bake, each mesh's [Effects After Bake](#effects-after-bake) run in order. |
 | **Automatically copy lighting to** | off | Last step of every bake: the meshes of the chosen collection (rendered or not, sub-collections too) get the lighting of the level's other geometry, like [Copy Vertex Lighting from Closest](#copy-vertex-lighting-from-closest). Handy for grass and plants. Its **Search** and **Max distance** are the same settings as that tool's. |
 
@@ -101,7 +105,7 @@ you also get **Keep sharp edges** (on: no mixing across edges marked sharp or fl
 sharp** with an **Angle** (default 30°): edges sharper than the angle count as sharp too.
 
 The order of post-processing is: emit, light curve, blur, [palette fixes](#color-quantisation) (if **Apply after
-every bake** is on), alpha, then Effects After Bake and the automatic lighting copy.
+every bake** is on), Copy colour from, alpha, then Effects After Bake and the automatic lighting copy.
 
 ## Time of day
 
@@ -254,8 +258,8 @@ screenshot).
    mesh, starting with the options you used last for that effect.
 2. The panel shows the **active** mesh's list. Each effect has an on / off checkbox, up / down arrows (effects
    run top to bottom) and **X** to remove it.
-3. Turn on **Apply effects** in the [Bake options](#bake-options). If it's off, the panel warns you and has a
-   **Turn on Apply effects** checkbox.
+3. Turn on **Apply effects** in the [Bake options](#bake-options) (a custom actor's mesh: the one in **OpenGOAL
+   Actors › Light Baking**). If it's off, the panel warns you and has a **Turn on Apply effects** checkbox.
 4. **Overwrite time of day** (at the bottom of each effect): pick the time of day layers it runs on with the 8
    buttons (0-7). They start from each time's **Apply effects after bake**; the plain `BakedLight` layer always
    gets the effect.

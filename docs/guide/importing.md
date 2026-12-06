@@ -171,7 +171,7 @@ spawned it. Its lumps are read back into the actor's settings, so you can edit t
 - known settings fill their fields (task, crate contents, options, enums, distances ...),
 - a `path` (and `pathb` ...) becomes a curve linked as the actor's path, with its smooth / knot setup,
 - a `vol` (for actors that use a volume) becomes a `VOL_` mesh linked to the actor,
-- scale is set on the empty when the actor reads scale,
+- scale (`scale`, or mod-base's `scale-override`) is set on the empty,
 - links to other actors (`alt-actor`, `next-actor` ...) are set when the target is imported too or is already in the
   scene,
 - everything else becomes a **Custom Lumps** row, so a re-export writes the same lumps.

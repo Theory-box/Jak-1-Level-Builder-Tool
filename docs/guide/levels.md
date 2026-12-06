@@ -30,11 +30,14 @@ of the project; a **Level Index** another level uses, and a **Vis Nickname** lon
 
 - The drop-down at the top of the **Level** tab (① in the Level screenshot) picks the **active level**. Almost
   everything in the sidebar works on the active level: new objects go into its collections, the settings below are
-  its settings, **Export & Compile** builds it. Switching also makes it Blender's active collection.
+  its settings, **Export & Compile** builds it. Switching also makes it Blender's active collection. With
+  **Switch level on selection** on ([Developer Tools › Addon Settings › Levels](developer-tools.md#levels), off by
+  default), selecting an object of another level makes that level the active one.
 - **Build & Play › All levels** exports every level of the file and compiles once (see [Build & Play](build-and-play.md)).
 - Each level needs its own name, **Level Index** and vis nickname. The add-on picks free ones for new levels and
   shows a red warning in **Settings** if two levels clash.
 - Each level has its own checkpoints (named `CHECKPOINT_<nick>_start` so two levels can both have a "start").
+  Changing the nickname renames them (see [Level flow](level-flow.md#checkpoints-continue-points)).
 - Levels next to each other can load each other with load boundaries: see
   [Level flow](level-flow.md#load-boundaries).
 
@@ -79,7 +82,7 @@ At the top:
 |---|---|
 | **Name** | The level's name in the game files. Lowercase, dashes for spaces, 10 characters at most (longer names are cut, with a red warning). |
 | **Menu Name** | The level's name in the game's menus, used for its custom tasks. Blank: the level name. The search button picks an existing game text. See [Tasks](tasks.md). |
-| **Vis Nickname** | The 3-letter nickname used for the level's DGO / vis files. Blank: the first 3 letters of the name (without dashes). Must be different for every level. |
+| **Vis Nickname** | The 3-letter nickname used for the level's DGO / vis files. Blank: the first 3 letters of the name (without dashes). Must be different for every level. Changing it renames the level's `CHECKPOINT_<nick>_…` objects. |
 | **Level Index** | The level's number in the game's level list. Must not clash with vanilla levels or other custom levels: use 100 or more. |
 
 The grey line under them shows the **ISO** name (the DGO file name: the name without dashes, in capitals, 8
@@ -118,8 +121,9 @@ letters) and the **Effective Nick**.
 
 | Field | What it does |
 |---|---|
+| **Object File Name** | The name of the GOAL file the add-on writes for the level, in `goal_src/jak1/levels/<level>/` (see [-obs.gc](glossary.md)). Blank (default): `<level>-obs`. The name is used everywhere the file is: the level's `.gd`, `game.gp`, **Clean Files**, the clean-up after a rename and **Quick Open**. Set it when you have your own `<level>-obs.gc`, so the add-on never writes over it; add your file to the build with **Always Include** (below). A name that is another file of the level (`<level>`, `<level>-part`, `<level>-nav`) isn't used (a red line says so). See [Your own object file](#your-own-object-file). |
 | **Bounding Sphere** | An empty (sphere) whose position and size are the level's bounding sphere. The game uses it to find the level you are nearest to, which blends the mood and sky between levels. Empty: computed from the checkpoints. |
-| **First particle id** / **First particle group id** | Where the level's own particle ids start (race rings and edited actors define their particles from them). **0** (default): a free block above the game's (ids 2969-3583, groups 709-1023), the same as at the last export while it stays free. The ranges are kept in the [project file](#the-project-file), so levels of this and other .blends get different ones. A set id that overlaps another level's or is out of range stops the export. |
+| **First particle id** / **First particle group id** | Where the level's own particle ids start (race rings, edited actors, this .blend's groups in no part file and the copies of the game's groups, see [Particles](particles.md#ids-and-the-project-file)). **0** (default): a free block above the game's (ids 2969-3583, groups 709-1023, or up to the project's table sizes), the same as at the last export while it stays free. The ranges are kept in the [project file](#the-project-file), so levels of this and other .blends get different ones. A set id that overlaps another level's or is out of range stops the export. |
 | **Base Actor ID** | The first actor ID of the level. Must be different for every custom level (to avoid "ghost" actors). New levels get the highest one + 1000. |
 | **Level nick in actor names** | Exported actor names start with the vis nickname (`<nick>-babak-0`) so they can't clash with vanilla actors or other loaded levels. On by default. |
 | **Commands** | **Load Commands** and **Alt Load Commands**: commands run when the level loads, one per row without the brackets (`special "med-res-level-1" #t`). **Priority**: which of two loaded levels is the main one (lower wins; vanilla 100). **Wait For Load**: show the level only when it is fully loaded. |
@@ -142,6 +146,19 @@ with these keys, all optional:
 Under the picker the panel shows a summary of what the text adds, or its errors. For your own GOAL code see
 [Edited actors & GOAL code](edited-actors-and-goal-code.md).
 
+#### Your own object file
+
+The add-on writes `<level>-obs.gc` at every export, so a file of that name you wrote yourself would be lost. If the
+file the export would write exists and wasn't written by the add-on (it has no *auto-generated by OpenGOAL Level
+Tools* line at the top), **Others** shows a red warning: *<file>.gc wasn't written by the addon: exporting
+overwrites it. Give the addon's file another name*. An export that overwrites it also says so in the system
+console. To keep
+your file:
+
+1. Type another name in **Object File Name** (for example `my-level-gen`). The add-on writes that file instead.
+2. Add your own file to the build with **Always Include**: its `.o` in `gd` (`"my-level-obs.o"`) and its
+   `game.gp` line in `goal_src` (`["levels/my-level/my-level-obs.gc", "process-drawable"]`).
+
 ## Project Settings
 
 **Level › Settings › Project Settings** (⑤ in the Level screenshot) is for the whole .blend, not the active level.
@@ -162,7 +179,8 @@ Play are explained in [Build & Play](build-and-play.md).
 
 Several .blend files can build levels into the same OpenGOAL install (the **project**). The add-on keeps track of
 them in `og-project.jsonc`, in the install's data folder: one section per .blend with its levels (index, vis
-nickname, actor ids, checkpoints, load boundaries, nav-mesh actors, particle ids), custom actors, moods, mood
+nickname, actor ids, checkpoints, load boundaries, nav-mesh actors, particle ids), part files (their id blocks), part
+group names, custom actors, moods, mood
 functions, oceans and tasks. Each export updates its own .blend's section and never changes the others. A `"user"`
 section is yours (levels or custom actors made without the add-on, notes): the add-on reads it and never writes it.
 
@@ -172,6 +190,7 @@ The box at the bottom of **Project Settings**:
 |---|---|
 | **Name in project** | This .blend's name in the project file, and in the files named after it (`lt-moods-<name>` ...). Blank: the .blend's file name. |
 | Grey lines | The file in use, and the other .blends of the project with their levels. |
+| **Particle id tables: N particles, M groups** | The sizes of the game's particle id tables (3584 / 1024). The settings button changes them for every .blend of the project (saved in the project file's `"user"` section). Only make them bigger if your engine's tables are: change `*part-id-table*` / `*part-group-id-table*` in `engine/gfx/sprite/sparticle/sparticle-launcher.gc` to match. See [Particles](particles.md#ids-and-the-project-file). |
 | **Scan Project** | Writes this .blend's section now, and lists in `"found"` the custom levels and custom actors on the install that no section claims (a red line then says so). Move them to `"user"` or remove them. |
 | **Open Project File** | Opens `og-project.jsonc` in your text editor. |
 
@@ -190,12 +209,18 @@ With it, the rest of the project is kept safe:
 ## Collections
 
 **Level › Collections** has one button, **Sort & Clean**: it moves every object of the level into the sub-collection
-it belongs in (meshes to Geometry › Solid, `VOL_` meshes to Triggers, actors to Spawnables by category, checkpoints
+it belongs in (meshes to Geometry, `VOL_` meshes to Triggers, actors to Spawnables by category, checkpoints
 to Spawns, waypoints to Waypoints, sound emitters to Sound Emitters, cameras to Cameras, path curves to Paths,
 nav-meshes to NavMeshes). Then it removes orphan previews, empty collections and unused data. Objects it can't place
 stay where they are and are listed in a warning. It only takes objects out of the level's own collections (an object
 also in another level or in a collection of yours stays there too), and only removes the add-on's empty
 sub-collections, not yours. The collections are described in [The interface](interface.md).
+
+Meshes go into the level's **Geometry** collection itself; a mesh already anywhere inside **Geometry** (in **Solid**
+or a folder of your own) stays where it is. Only plain level geometry goes there: ocean map grids, custom actors'
+meshes, preview meshes and the other meshes the add-on uses for something else stay where they are (the list is in
+[Geometry](geometry.md#what-isnt-moved-into-geometry)). `VOL_` meshes and nav-meshes still go to Triggers and
+NavMeshes.
 
 ### Disable Export
 

@@ -33,7 +33,7 @@ For small changes to your own level, **Quick Level Export** is faster (see below
 | **Boot into spawn (mod-base)** | mod-base only. See [Start checkpoint](#start-checkpoint). On other OpenGOAL kinds it's greyed out with the reason under it. |
 | **Boot** (④) | How the game starts: **Debug Mode**, **Debug Mode (attached debugger)** or **Retail Mode**. See [Boot modes](#boot-modes). |
 | **GLB Export Settings** | Opens the glTF exporter of the level's Geometry collection (**Properties › Collection › Exporters**). Draco compression and the other glTF options are set there. |
-| **Move to Geometry** | Only shown when some of the level's meshes are outside the Geometry collection (they aren't exported). Moves them to **Geometry › Solid**. |
+| **Move to Geometry** | Only shown when some of the level's meshes are outside the Geometry collection (they aren't exported). Moves them to **Geometry**. Meshes the add-on uses for something else (ocean grids, custom actors' meshes ...) aren't counted or moved, see [Geometry](geometry.md#what-isnt-moved-into-geometry). |
 
 If the panel says **Missing paths — open Developer Tools**, the add-on can't find `gk`, `goalc` or `game.gp`. See [Install](install.md#point-the-add-on-at-opengoal).
 
@@ -42,7 +42,7 @@ If the panel says **Missing paths — open Developer Tools**, the add-on can't f
 An export writes the level's own files:
 
 - `custom_assets/jak1/levels/<level>/`: `<level>.glb` (geometry and collision), `<level>.jsonc` (actors, cameras, settings) and `<nick>.gd` (the list of files the level loads)
-- `goal_src/jak1/levels/<level>/<level>-obs.gc`: the level's generated GOAL code
+- `goal_src/jak1/levels/<level>/<level>-obs.gc`: the level's generated GOAL code (named after **Object File Name** when it is set, see [Levels](levels.md#others))
 
 and, for **Export & Compile**, the level's entries in shared files: `game.gp`, `engine/level/level-info.gc` (level settings and checkpoints), `engine/level/load-boundary-data.gc`, `engine/entity/entity.gc` (nav-meshes) and, if you made [custom tasks](tasks.md), the task files. Each file is only written when its content changed. Only the level's own entries are replaced: the other levels', also those of your other .blend files, stay (see [The project file](levels.md#the-project-file)).
 

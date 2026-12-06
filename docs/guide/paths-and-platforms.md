@@ -86,6 +86,31 @@ If several actors use the same curve, the Path panel warns "N other actor(s) als
 
 You can also set this by hand: every actor with a Path panel has the link slot **path-actor** ("Use the path of ...") under [Entity Links](actors.md#entity-links).
 
+### Link Actors (from the curve)
+
+Select any curve (a path already or not) and open **Object Settings › Path**. It lists the actors whose path uses
+the curve (the magnifier selects and frames one), or says *Not the path of any actor yet*. Its **Link Actors**
+sub-menu gives the curve to several actors in one click, shared the way above:
+
+1. Select the actors, then shift-click the curve last so it is the active object. Or click **Find Actors On It**.
+2. The list shows the selected actors that take a path. Each row says what will happen:
+   - **direct link** (pin): the curve becomes this actor's path (its path list is replaced by just this curve, and
+     the curve goes to the **Paths** collection), or it already is,
+   - **already linked**: its path is already just this curve, or it has a `path-actor` link to such an actor,
+   - **path-actor → ...**: its path list is emptied and it gets a `path-actor` link to the actor with the direct link.
+3. The arrow on a row puts that actor in the top slot: it gets the direct link. **X** leaves an actor out (it
+   deselects it).
+4. Click **Add All Selected (N)**. Ctrl+Z undoes it.
+
+The direct link goes to the actor whose path is already just this curve (the top slot if several), else to the top
+slot. Actors with extra paths (**Add Path**) don't get a `path-actor` link, because it would replace all their paths:
+the message bar lists them as kept.
+
+**Find Actors On It** selects the level's actors that take a path and whose origin is within the distance next to it
+(**5 m** by default) of the curve, deselects everything else and keeps the curve active.
+
+Nav-meshes have the same tools: [Enemies & nav-meshes](enemies-and-navmesh.md#link-many-actors-at-once-link-actors).
+
 ## Sync
 
 Platforms and other actors that travel along a path on a timer have **Actor Settings › Sync**:

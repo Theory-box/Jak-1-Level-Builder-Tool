@@ -59,7 +59,7 @@ The message bar lists what was connected. Turn the preference off in **Edit › 
 
 Each actor is drawn as an empty with a shape and colour from the add-on's database (cube for platforms, sphere for most others, and so on). The colour shows the category. Custom types are small and yellow-green. A placed custom actor (OpenGOAL Actors tab) shows its own model as its preview, and its settings are those of its template ([Custom actors](custom-actors.md#templates)). Some actors whose rotation matters also show their axes. Some actors can only be turned around certain axes, and Blender locks the others for you.
 
-You can move, rotate and scale the empty like any object. The empty's scale is exported for actors that read it, and whenever it isn't 1.
+You can move, rotate and scale the empty like any object. When it isn't 1, the empty's scale is exported for the actors whose code reads it, and on mod-base for any actor (as `scale-override`). **Developer Tools › Addon Settings › Build Settings › Scale export** changes this ([Developer Tools](developer-tools.md#build-settings)).
 
 ### Preview models
 
@@ -125,6 +125,19 @@ Which sub-panels you see depends on the actor. The ones about this actor alone c
 | **Options** | The actor's option flags | below |
 | **Entity Links** | Links to other actors | below |
 | **Visibility** | Draw distance | below |
+
+### Particle Spawner
+
+A Particle Spawner (`part-spawner`) plays a particle group at its place. Its **Particle file** is one of the game's
+level particle files (then pick its **Particle group**), **Custom** (your own file and group), or **This .blend's
+particles (OpenGOAL Particles tab)**: a part group of this .blend (see [Particles](particles.md)).
+
+- **Follow actor rotation**: the particles turn with the actor (their start offsets, velocities and accelerations,
+  not the ones using the global acceleration like gravity). It exports as the edited part-spawner
+  `subtypes/part-spawner-rot.gc`; not with Custom particles of another etype, or GOAL Code: Vanilla.
+- **Preview particle** (a box at the bottom of Actor Settings): **Play** / **Pause** / **Stop** preview its group at
+  its place in the viewport (see [Particles › Previewing](particles.md#previewing)). Actors that launch the game's
+  particles from their own code (eco vents, eco blobs) get it too.
 
 ## Entity Links
 

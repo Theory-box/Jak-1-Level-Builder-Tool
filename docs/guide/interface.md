@@ -16,7 +16,7 @@ The panels are listed top to bottom; the numbers match the sidebar screenshot.
 | ② | **Level** | Pick the active level at the top. Sub-panels: **Level Manager** (**Add Level**, **Assign Existing**), **Settings** (name, sound and music, visuals, gameplay, project settings), **Collections** and **Level Audit**. | [Levels](levels.md) |
 | ③ | **Spawn Objects** | One searchable list of everything you can place: actors, checkpoints, cameras, volumes, sounds and more, sorted into category tiles. New objects go to the 3D cursor. | [Actors](actors.md) |
 | ④ | **Object Controls** | Works on the whole selection: **Frame**, **Duplicate**, **Delete**, a summary of what's selected, tools to affect the selection such as **Set to Floor**, **Convert Entities** and the **Vertex Colors** tools. | [Object Controls](object-controls.md), [Lighting](lighting.md#vertex-colors-tools) |
-| ⑤ | **Object Settings** | The settings of the active object. For an actor: **Actor Settings** (with sub-panels such as **Path**, **Entity Links**, **Crate**…), **Custom Lumps** and **GOAL Code**. Other objects (checkpoints, cameras, volumes, meshes) show their own settings. | [Actors](actors.md) |
+| ⑤ | **Object Settings** | The settings of the active object. For an actor: **Actor Settings** (with sub-panels such as **Path**, **Entity Links**, **Crate**…), **Custom Lumps** and **GOAL Code**. Other objects (checkpoints, cameras, volumes, meshes, curves) show their own settings. | [Actors](actors.md) |
 | ⑥ | **Light Baking** | Bake Cycles lighting into the meshes' vertex colours, with bake options, time of day and colour quantisation. | [Lighting](lighting.md) |
 | — | **Oceans** | Your own ocean maps: a grid mesh of water / no water cells and colours. | [Oceans](oceans.md) |
 | — | **Moods** | Your own moods and mood functions: fog, actor light, time of day, effects. | [Moods](moods.md) |
@@ -27,6 +27,10 @@ The panels are listed top to bottom; the numbers match the sidebar screenshot.
 A second sidebar tab, **OpenGOAL Actors** (next to **OpenGOAL**), is for your own actors: the list of the .blend's
 custom actors, their **Settings**, a panel for their template (Platform, Nav Enemy, Door …), **Collision**, **Idle &
 Death**, **Exploder Joints**, **Animations** and **Build Settings**. See [Custom actors](custom-actors.md).
+
+A third tab, **OpenGOAL Particles**, is for your own particle effects: a **Preview** panel, the .blend's part files and
+part groups, a group's **Parts**, the **Particles** list and the particle editor (**Particle Settings**). See
+[Particles](particles.md).
 
 Most panels start closed. Click a panel's header to open it. The **?** on the right of the main panels' headers (and
 of larger features such as **Path**, **NavMesh**, **Camera Settings** or **GOAL Code**) opens that part of this guide in
@@ -40,7 +44,7 @@ A level is a top-level collection in the Outliner (① in the Outliner screensho
 
 | Collection | What goes in it |
 |---|---|
-| **Geometry** ② | The level's 3D model: every mesh in here and in its sub-collections is exported as the level's `.glb`. The add-on puts loose meshes in **Geometry › Solid**. |
+| **Geometry** ② | The level's 3D model: every mesh in here and in its sub-collections is exported as the level's `.glb`. **Move to Geometry** and **Sort & Clean** put loose meshes in **Geometry** itself. |
 | **Spawnables** ③ | Actors, sorted by type: **Enemies** (bosses too), **Platforms**, **Props & Objects**, **NPCs**, **Pickups**. |
 | **Waypoints** ④ | The waypoint empties of actors' paths, and launchers' destinations (`DEST_`). |
 | **Paths** | Curves used as paths. |

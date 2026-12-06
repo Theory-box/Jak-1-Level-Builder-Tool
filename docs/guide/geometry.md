@@ -15,19 +15,33 @@ add-on makes it with the level, and it is the only place level meshes are export
 - A sub-collection ticked in **Level › Collections › Disable Export** is left out, with everything in it.
 - Meshes elsewhere in the level are **not** exported. **Build & Play** shows a red box
   *N mesh(es) outside Geometry aren't exported* with a **Move to Geometry** button that moves them into
-  **Geometry › Solid**. **Level › Collections › Sort & Clean** does the same for the whole level.
+  **Geometry**. **Level › Collections › Sort & Clean** does the same for the whole level.
 - Helper meshes are never level geometry, wherever they are: `VOL_` volumes, `NAVMESH_` nav-meshes, `LOADBND_` load
   boundaries, water and checkpoint volumes, meshes parented to an actor, and **Export As** meshes (below).
 
+### What isn't moved into Geometry
+
+**Move to Geometry**, **Sort & Clean** and **Unmark as NavMesh** only move plain level geometry. These meshes stay
+where they are:
+
+- ocean map grids ([Oceans](oceans.md)), custom actors' models and collision meshes ([Custom actors](custom-actors.md)),
+- preview meshes and ghosts,
+- `VOL_`, `CPVOL_`, `WATER_`, `LOADBND_` and `NAVMESH_` meshes, and meshes linked as a volume,
+- **Export As** meshes, meshes parented to an actor or an armature,
+- meshes in the level's **Ocean**, **Preview Meshes**, **Time of Day**, **Export As** or **Custom Actors**
+  collections, or in a collection ticked in **Disable Export** (and anything inside those),
+- meshes that aren't in the level's collections.
+
 ### Sub-collections
 
-**Solid** is where new and sorted meshes go. You can add more collections inside **Geometry** to keep things tidy.
-The names don't change anything: the export treats every collection in Geometry the same way, and the
-**Collision** panel (below) decides whether a mesh is drawn, collides, or both. A common setup:
+Sorted and moved meshes go into **Geometry** itself; a mesh already in a collection inside **Geometry** stays there.
+You can add collections inside **Geometry** to keep things tidy. The names don't change anything: the export treats
+every collection in Geometry the same way, and the **Collision** panel (below) decides whether a mesh is drawn,
+collides, or both. A common setup:
 
 | Collection | Holds | How to set it up |
 |---|---|---|
-| **Solid** | meshes that are drawn and collide | nothing to do (the default) |
+| **Solid** | meshes that are drawn and collide | nothing to do (the default collision) |
 | **Collision Only** | invisible walls, simplified floors | tick **Invisible** on the meshes (or their material) |
 | **Visual Only** | decoration Jak walks through | tick **Apply Collision Properties** and **ignore** |
 | **Reference** | blockouts, imported reference models | tick it in **Disable Export** so it isn't exported |

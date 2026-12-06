@@ -33,6 +33,7 @@ GUIDE = {
     "OG_PT_actor_navmesh": ("enemies-and-navmesh", "nav-meshes"),
     "OG_PT_navmesh_info": ("enemies-and-navmesh", "nav-meshes"),
     "OG_PT_selected_navmesh_tag": ("enemies-and-navmesh", "nav-meshes"),
+    "OG_PT_selected_path_curve": ("paths-and-platforms", "link-actors-from-the-curve"),
     "OG_PT_actor_nav_behaviour": ("enemies-and-navmesh", "nav-behaviour-waking-up-and-aggro"),
     "OG_PT_actor_battlecontroller": ("enemies-and-navmesh", "battle-controller-ambushes"),
     "OG_PT_actor_platform": ("paths-and-platforms", "platforms"),
@@ -59,6 +60,14 @@ GUIDE = {
     "OG_PT_ca_life": ("custom-actors", "idle--death"),
     "OG_PT_ca_exploder": ("custom-actors", "exploder-joints"),
     "OG_PT_ca_build": ("custom-actors", "build-settings"),
+    # the OpenGOAL Particles tab
+    "OG_PT_part_preview": ("particles", "previewing"),
+    "OG_PT_part_lists": ("particles", "part-files--groups"),
+    "OG_PT_part_file": ("particles", "part-file"),
+    "OG_PT_part_group": ("particles", "part-group"),
+    "OG_PT_part_items": ("particles", "parts"),
+    "OG_PT_part_particles": ("particles", "particles-1"),      # (the "### Particles" heading: # Particles is first)
+    "OG_PT_part_particle": ("particles", "particle-settings"),
 }
 
 

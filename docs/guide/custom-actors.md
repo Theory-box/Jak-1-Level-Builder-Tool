@@ -13,7 +13,8 @@ Custom actors belong to the .blend, not to a level: one custom actor can be plac
 
 - Each custom actor is a collection under **Custom Actors** in the Outliner (not part of any level, never exported
   as level geometry): `<name>` with `<name>.Model` (its meshes and armature), `<name>.Collision` (collision meshes
-  and spheres) and, for a camera, `<name>.Camera`.
+  and spheres) and, for a camera, `<name>.Camera`. A new `<name>.Collision` collection is off in renders (still
+  shown in the viewport).
 - **Export** writes the model as `custom_assets/jak1/models/custom_levels/<name>.glb` in your OpenGOAL data folder
   and adds a `(build-actor "<name>")` line to `game.gp`. GOALC then builds the art group `<name>-ag.go` from it.
 - A level that places one (an `ACTOR_<name>_…` empty) loads its model and `<name>-ag.go`, and its code (see
@@ -30,8 +31,8 @@ Without code (the **Art group** template) the game still shows the model, playin
 | **An armature** (optional) | Pick it in **Settings › Armature**. Without one, the model is one fixed joint. About **100 bones** at most. |
 | **Skinning** | Every mesh of the Model collection has an **Armature** modifier using that armature, every vertex is weighted to a bone, and at most **3 bones per vertex** (the game keeps 3). |
 | **Animations** | Each **NLA track** of the armature is one animation (see [Animations](#animations)). Only bones may be animated: an animated armature object or mesh object crashes the build. |
-| **Colours** | A texture, or a colour attribute (the active one is exported). Plain material colours are ignored: the model comes out white. |
-| **Modifiers** | Only the Armature modifier is used: apply the others (Mirror, Subdivision …) before exporting. |
+| **Colours** | A texture, or a colour attribute (the active one is exported; [Light Baking](#light-baking) can bake one). Plain material colours are ignored: the model comes out white. |
+| **Modifiers** | **Build Settings › Apply modifiers** (on by default): the models export with their modifiers applied (Smooth by Angle's sharp edges, Mirror, Bevel …); the Armature modifier stays the skinning. Off: only the Armature modifier is used. |
 | **Collision meshes** | Simple, closed meshes, 255 vertices each at most, faces pointing outward (collision is one-sided). |
 
 > **The bone index fix.** OpenGOAL 0.3.6 and later bind each vertex to the bone before its own (an upstream bug:
@@ -92,7 +93,7 @@ Each NLA track of the armature is one animation. The list follows the tracks (ne
 | Tick | Export this animation or not. |
 | Name | The track's name (renaming it renames the track). In game the animation is `<name>-<track>-ja`. |
 | **idle** | Marks the first exported animation: the one a placed actor plays unless another is picked. |
-| Length | In seconds, counting 60 frames a second (the game's rate). Work at 60 fps so Blender's playback matches. |
+| Length | In seconds, at the scene's frame rate (Output Properties › Format › Frame Rate). The model file stores the keys in seconds, so the game plays the animation as long as Blender does. |
 | Number | **Blend (s)**: seconds blending from the previous animation into this one when the actor switches to it (0: at once). |
 | ⏮ / ▶ / pencil | **To First Frame**, **Play Animation** (this track alone; again to pause), **Edit Animation** (tweak mode on its strip, the scene's frame range set to it; again, or **Stop Editing**, to stop). |
 | **+** | **Add Animation**: a new NLA track holding one of the actions that animate this armature's bones. |
@@ -129,19 +130,26 @@ follow a bone (**Follows**). The panel shows its radius.
 **Nav sphere**: keeps nav enemies on the same nav mesh out of the actor. **Auto** (3/4 of the main sphere's radius,
 the game's default), **Manual** (**Add the Nav Sphere**: only its radius counts, the game centres it on the main
 sphere), **None** (nav enemies walk through it). A placed one needs a nav mesh for this: its **NavMesh** settings or a
-`nav-mesh-actor` link (see [Enemies & nav-meshes](enemies-and-navmesh.md)).
+`nav-mesh-actor` link (see [Enemies & nav-meshes](enemies-and-navmesh.md)). A Nav enemy has no nav sphere settings:
+the panel shows its **Nav radius** (Nav Enemy panel), which is its nav sphere.
 
 > After changing the collision, export again: the Settings checks say **collision changed since the last export**.
 
 ### Idle & Death
 
-For Basic actor, Platform, Button, Crate, Door, Collectable and Rigid body.
+For Basic actor, Platform, Crate, Door, Collectable and Rigid body (a Button's idle, pressing and pressed: its
+[Button](#button) panel).
 
 **Idle**:
 - **Idle**: the animation it loops (empty: the first exported one). Basic, Platform, Crate, Collectable, Rigid body.
-  A door's animation is its open one (Door panel), a button's its press one (Button panel).
-- **Particles**: a particle group: the game's eco ones, or a level particle file's (that file is then loaded with
-  the level). On a Platform they replace its **Eco particles**.
+  A door's animation is its open one (Door panel).
+- **Particles**: a particle group: this .blend's (OpenGOAL Particles tab, listed first, see [Particles](particles.md)),
+  the game's eco ones, or a level particle file's (that file is then loaded with the level, or the group copied into
+  the level, see [Particles › Where the code goes](particles.md#where-the-code-goes)). On a Platform they replace its
+  **Eco particles**.
+- **Follow actor rotation** (with idle particles): the idle particles turn with the actor (its placed rotation, and
+  when its code turns it): their start offsets, velocities and accelerations, not the global ones. Dying / collect
+  particles are launched unturned.
 - **Sound**: a game sound looping while it is there.
 - **Sync** (Basic, Crate, Collectable): placed ones get a **Sync** setting: the idle animation's speed (1: as made)
   and phase (0-1: where it starts, to play copies in or out of step).
@@ -149,10 +157,12 @@ For Basic actor, Platform, Button, Crate, Door, Collectable and Rigid body.
 **Dying** (**Collected** for a collectable): an **Animation** played once, **Particles** and a **Sound**. Basic actor:
 when a collision **Breaks the actor** (or on `'explode`); Crate: when it breaks (before the game's break
 particles / sound); Collectable: when collected (then hidden); Rigid body: like the Basic actor.
+Dying particles are a one-shot effect: a group of this .blend uses its **Duration** and **Linger** (see
+[Particles](particles.md#part-group)).
 
 ### Exploder Joints
 
-Tick the panel's header to use it. Bones with `_explode` in their name (`arm_explode`, `lid_explode.001` …) fly
+Not for a Rope bridge (its code has no explode). Tick the panel's header to use it. Bones with `_explode` in their name (`arm_explode`, `lid_explode.001` …) fly
 apart when the actor explodes, using the game's joint-exploder. The panel lists the bones found.
 
 | Setting | What it does |
@@ -189,8 +199,26 @@ The box at the bottom of the template panel:
 
 ### Build Settings
 
-**Bone index fix** (see [What the model needs](#what-the-model-needs)). It applies to every custom actor of the
-.blend.
+**Bone index fix** (see [What the model needs](#what-the-model-needs)) and **Apply modifiers** (on by default: the
+models export with their modifiers applied; the Armature modifier stays the skinning). They apply to every custom
+actor of the .blend.
+
+### Light Baking
+
+Bakes light into the custom actors' models: the bake becomes the model's colour, exported with it (export the actor
+again after baking). It works like the level's [Light Baking](lighting.md#light-baking), with its own settings
+(shared by every custom actor of the .blend).
+
+| Control | What it does |
+|---|---|
+| **Use scene lights / world** | Off (default): only ambient occlusion. In game the mood lights the actor; the bake adds the shading of its corners and creases. On: bakes the scene's lights and world (and emissive materials), like the level's bake. |
+| **Select Actor's Models** / **All Actors' Models** | Selects the model meshes of the active custom actor / of every custom actor (hidden and unselectable ones are skipped). |
+| **Bake N Model Mesh(es)** | Bakes the selected meshes that are custom actors' models (other selected objects are left out). |
+| **Bake options** | The level's [Bake options](lighting.md#bake-options), with their own values and their own light curve: no Color Depth and no time of day (one `BakedLight` layer). **Sample Count** is the same setting as the level's. |
+
+**Apply effects** here runs the models' [Effects After Bake](lighting.md#effects-after-bake): a custom actor's mesh
+uses this one, not the level's (its Effects After Bake panel says **OpenGOAL Actors > Light Baking > Apply effects is
+off** when it is off).
 
 ## Templates
 
@@ -286,16 +314,35 @@ Collision: spheres or meshes are its body; Jak's attacks kill it. Ones set to **
 
 ### Button
 
-A floor button (a child of the game's `basebutton`). Pressed, it plays its press animation, then notifies.
+A button (a child of the game's `basebutton`). Pressed, it plays its pressing animation, then notifies.
 
-| Setting | What it does |
+**Pressed by** (any of them presses it; another actor's `'trigger` always does):
+
+| Setting | What presses it |
 |---|---|
-| **Press** | The press animation: up at its first frame, down at its last (empty: the first exported one). |
-| **Press speed** | Speed the press animation plays at (the game's buttons: 2). |
-| **Pressed by** | **Touch** (Jak walking onto it), **Flop** (Jak's ground pound, on by default, like the game's buttons), **Flut Flut** (Jak on the Flut Flut walking onto it). Another actor's `'trigger` always presses it. |
+| **Touch** | Jak walking onto it. |
+| **Flop** | Jak's ground pound (on by default, like the game's buttons). |
+| **Flut Flut** | Jak on the Flut Flut walking onto it. |
+| **Punch** | Jak's punch: a button on a wall. |
+| **Uppercut** | Jak's uppercut: a button on a ceiling. |
+| **Yellow eco** | A yellow eco shot: a button pressed from a distance. |
+| **Nav enemy** | A nav enemy walking onto it: one within **Nav enemy distance** (default 1.5 m) of its position (sideways, up to 2 m above or below). |
+| **Red eco** + **Flop / Punch / Uppercut / Spin** | The picked attacks press it only while Jak has red eco. Red eco + Flop: only a flop with red eco presses it (turn the plain **Flop** off, else any flop does). |
 
-It needs collision (what Jak flops on) and a press animation. Placed, it has the button settings: its timeout, the
-actor it notifies and its chain.
+Then three boxes, each with an animation, particles and a sound (the same pickers as the
+[Idle & Death](#idle--death) panel's):
+
+| Box | Animation | Particles | Sound |
+|---|---|---|---|
+| **Idle (up)** | Looped while it is up (empty: it stays at the pressing animation's first frame). | Spawned while it is up. | Looping while it is up. |
+| **Pressing** | The press animation: up at its first frame, down at its last (empty: the first exported one). Played back to go up again. **Press speed**: the speed it plays at (the game's buttons: 2). | Once, when it is pressed (a one-shot effect: a group of this .blend uses its **Duration** and **Linger**). | Played when it goes down or back up (default: the game's `silo-button`; none: silent). |
+| **Pressed (down)** | Looped while it is down (empty: it stays at the pressing animation's last frame). | Spawned while it is down. | Looping while it is down. |
+
+It needs collision (what Jak stands on / hits) and a pressing animation. Placed, it has the button settings: its
+timeout (it goes back up after it), the actor it notifies and its chain.
+
+> With **Nav enemy**, set **Nav sphere** to **None** (Collision panel): a button placed with a nav mesh link
+> otherwise makes the nav enemies walk around it, never onto it.
 
 ### Crate
 
@@ -466,7 +513,7 @@ The checks show in **Settings**. Red ones stop the export.
 | **Collision meshes: its Collision collection has no mesh** | Add a mesh to `<name>.Collision`, or untick **Collision meshes**. |
 | **collision '…' follows bone '…', which the armature doesn't have** | Pick another bone in its **Follows**. |
 | **collision '…' may have more than 255 vertices** | Simplify the collision mesh. |
-| **a … needs collision** (platform, nav enemy, button, crate, door, rigid body) | Add a sphere or a collision mesh. |
+| **a … needs collision** (platform, nav enemy, button, crate, door, rigid body) | Add a sphere or a collision mesh. A button's: what Jak stands on / hits to press it. |
 | **a button needs a press animation** / **a door needs an open animation** | Add one (an NLA track). |
 | **a nav enemy needs an armature** | Rig it. |
 | **head bone '…' isn't in the armature** | Pick an existing bone. |
@@ -492,6 +539,10 @@ Grey checks (it exports, but):
 | **Idle / Dying / Open animation '…' isn't exported** | Tick it in Animations, or pick another. |
 | **Dying: nothing destroys it** | Basic actor: add a collision that **Breaks the actor**, or Exploder Joints. |
 | **no way to press it** / **nothing opens it here** | Button / Door: only another actor's `'trigger` (or the placed settings) will. |
+| **Red eco: pick the attacks that press it with red eco** | Button: Red eco is on without an attack: tick Flop / Punch / Uppercut / Spin next to it. |
+| **… also on without red eco** | Button: that attack is also ticked in **Pressed by**, so it presses it without red eco too. Untick it there for red eco only. |
+| **Nav enemy: … set Nav sphere None** | Button: nav enemies walk around its nav sphere, never onto it: set **Nav sphere** to None (Collision panel). |
+| **Idle / Pressed animation '…' isn't exported** | Button: tick it in Animations, or pick another (it stays at the pressing animation's frame). |
 | **Exploder joints: no bone with '_explode'** / **export it again** / **N bones fly apart** | Name the bones, export again, or use fewer (the game's use about 10-20). |
 | **placed in N levels …: Code: Own file, always loaded** | See [Code](#code). |
 | **Nav sphere is Manual without its sphere** | **Add the Nav Sphere**. |
@@ -501,6 +552,9 @@ Grey checks (it exports, but):
 | **power cell / fly crates …** | Use a vanilla crate for those. |
 
 An export can also stop with:
+- **No OpenGOAL data folder at …: set the install in the add-on's preferences**: the data folder isn't set or is
+  wrong (no `goal_src/jak1` in it). Set it (see [Install](install.md#point-the-add-on-at-opengoal)), then export
+  again.
 - **'…' is in a collection excluded from the view layer**: include the collection.
 - **animation(s) … not exported (a muted or empty NLA track, or keys only on non-bones)**: fix or untick them.
 

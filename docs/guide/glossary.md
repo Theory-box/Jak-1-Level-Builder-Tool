@@ -8,7 +8,8 @@ Short definitions of the words OpenGOAL modding and this guide use, in alphabeti
 
 **-obs.gc** — The GOAL code file the add-on writes for each level, `goal_src/jak1/levels/<level>/<level>-obs.gc`.
 It holds the code of the level's triggers and edited actors and is compiled with the level. "obs" is the game's own
-name for a level's object code (`village-obs.gc` ...).
+name for a level's object code (`village-obs.gc` ...). **Level › Settings › Others › Object File Name** gives it
+another name ([Levels](levels.md#your-own-object-file)).
 
 **Actor / entity** — Something placed in a level that the game runs: an enemy, a platform, a crate, an NPC. In the
 game's files it's an *entity* (a record with a type, a position and lumps); when the level loads, each
@@ -129,6 +130,17 @@ and [Enemies & nav-meshes](enemies-and-navmesh.md#nav-spheres).
 
 **nREPL** — See *GOALC*.
 
+**Part file** — A file of particle groups the add-on writes from the OpenGOAL Particles tab,
+`levels/level-tools/lt-part-<name>.gc`: loaded with the levels that use its groups, or always (GAME.CGO). The game's
+own are its `-part.gc` files (`village1-part.gc` ...). A level's groups in no part file go in its own
+`<level>-part.gc`. See [Particles](particles.md).
+
+**Part group** — One particle effect (`defpartgroup`): a name, an id and a list of parts, each launching a particle.
+A Particle Spawner plays one by name. See [Particles](particles.md).
+
+**Particle / launcher** — The recipe of one kind of particle (`defpart`, called a *launcher* by the game): its specs.
+Several groups can launch the same one. See [Particles](particles.md).
+
 **PAT** — Surface attributes: what a collision face is (material such as stone or grass, mode such as ground or wall,
 and events such as deadly). On nav-mesh faces the PAT marks jump and special areas (the **NAV Walk / NAV Jump /
 NAV Special** materials). See [Geometry](geometry.md).
@@ -148,6 +160,9 @@ the released game. See [Build & Play](build-and-play.md).
 
 **Sound bank** — A set of sounds a level loads. A level loads `common` plus up to two banks; a sound from another bank
 stays silent. See [Audio](audio.md).
+
+**Spec** — One field a particle sets (`:init-specs`): `:scale-x`, `:vel-y`, `:timer` ... A field it doesn't set is 0.
+Values can be fixed, random, stepped or a copy of another field. See [Particles](particles.md#spec-reference).
 
 **Task / game-task** — A goal the game tracks: each power cell and scout fly belongs to one (`game-task` values such as
 `jungle-eggtop`). Actors that give a cell need a task. The add-on can also make custom tasks. See [Tasks](tasks.md).
