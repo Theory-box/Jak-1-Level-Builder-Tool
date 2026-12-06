@@ -15,7 +15,7 @@ from bpy.types import Panel, Operator
 from pathlib import Path
 from ..data import VERTEX_EXPORT_TYPES
 from ..collections import (
-    _active_level_col, _link_object_to_sub_collection, _COL_PATH_EXPORT_AS, _COL_PATH_GEO_SOLID,
+    _active_level_col, _link_object_to_sub_collection, _COL_PATH_EXPORT_AS, _COL_PATH_GEO,
 )
 from ..export import _lname, _ldir, _goal_src, _level_info, _game_gp, _entity_gc
 from ..export.writers import _effective_nick
@@ -243,7 +243,7 @@ class OG_OT_GlbExportSettings(Operator):
 
 class OG_OT_MoveToGeometry(Operator):
     """Move the level's meshes that are outside the Geometry collection into
-    Geometry / Solid so they are exported"""
+    Geometry so they are exported"""
     bl_idname  = "og.move_to_geometry"
     bl_label   = "Move to Geometry"
     bl_options = {"REGISTER", "UNDO"}
@@ -253,7 +253,7 @@ class OG_OT_MoveToGeometry(Operator):
         level_col = _active_level_col(ctx.scene)
         objs = stray_meshes(level_col)
         for o in objs:
-            _link_object_to_sub_collection(ctx.scene, o, *_COL_PATH_GEO_SOLID)
+            _link_object_to_sub_collection(ctx.scene, o, *_COL_PATH_GEO)
         self.report({"INFO"}, f"Moved {len(objs)} mesh(es) to Geometry")
         return {"FINISHED"}
 

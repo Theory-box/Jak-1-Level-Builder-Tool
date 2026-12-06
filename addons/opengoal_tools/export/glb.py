@@ -14,7 +14,7 @@ from ..collections import level_name
 import bpy
 from ..collections import (
     _ensure_sub_collection, _recursive_col_objects, _col_is_no_export,
-    _classify_object, _COL_PATH_GEO_SOLID, _COL_PATH_EXPORT_AS,
+    _classify_object, _COL_PATH_GEO, _COL_PATH_EXPORT_AS,
 )
 
 GLTF_HANDLER = "IO_FH_gltf2"
@@ -87,7 +87,7 @@ def stray_meshes(level_col):
                 or o.get("og_vertex_export_etype") or (export_as and o.name in export_as.all_objects)
                 or (o.parent is not None and o.parent.name.startswith("ACTOR_"))):
             continue
-        if _classify_object(o) == _COL_PATH_GEO_SOLID:
+        if _classify_object(o) == _COL_PATH_GEO:
             out.append(o)
     return out
 

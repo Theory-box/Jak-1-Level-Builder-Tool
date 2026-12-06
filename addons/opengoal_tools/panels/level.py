@@ -383,7 +383,7 @@ class OG_OT_SortLevelObjects(Operator):
       - In a sub-collection but the wrong one (e.g. a mesh in Spawnables)
 
     Classification rules:
-      MESH, not VOL_          → Geometry / Solid
+      MESH, not VOL_          → Geometry (its folders kept)
       VOL_                    → Triggers
       ACTOR_ empty            → Spawnables / (category)
       SPAWN_ / CHECKPOINT_    → Spawns
@@ -427,8 +427,9 @@ class OG_OT_SortLevelObjects(Operator):
             # Find where the object currently lives within the level
             target_col = _ensure_sub_collection(level_col, *target_path)
 
-            # Already in the right collection — skip
-            if obj.name in target_col.objects:
+            # Already in the right collection, or a folder of it (the user's own
+            # Geometry folders) — skip
+            if obj.name in target_col.all_objects:
                 continue
 
             # Link into target

@@ -17,6 +17,7 @@ _COL_PATH_CAMERAS             = ("Cameras",)
 _COL_PATH_SPAWNS              = ("Spawns",)
 _COL_PATH_SOUND_EMITTERS      = ("Sound Emitters",)
 _COL_PATH_WATER               = ("Water Volumes",)
+_COL_PATH_GEO                 = ("Geometry",)     # where sorted meshes go (their own folders in it are kept)
 _COL_PATH_GEO_SOLID           = ("Geometry", "Solid")
 _COL_PATH_GEO_COLLISION       = ("Geometry", "Collision Only")
 _COL_PATH_GEO_VISUAL          = ("Geometry", "Visual Only")
@@ -379,7 +380,7 @@ def _classify_object(obj):
     name = obj.name
     otype = obj.type
 
-    # ── Meshes → Geometry/Solid (default) ───────────────────────────────────
+    # ── Meshes → Geometry (default; any folder inside it is kept) ───────────
     # VOL_ meshes are trigger volumes — they live in Triggers, not Geometry
     # NAVMESH_ meshes live in NavMeshes
     # Preview/viz meshes (og_preview_mesh or og_waypoint_preview_mesh) are
@@ -393,7 +394,7 @@ def _classify_object(obj):
             return _COL_PATH_TRIGGERS
         if name.startswith("NAVMESH_") or obj.get("og_navmesh", False):
             return _COL_PATH_NAVMESHES
-        return _COL_PATH_GEO_SOLID
+        return _COL_PATH_GEO
 
     # ── Empties by name prefix ───────────────────────────────────────────────
     if otype == "EMPTY":
