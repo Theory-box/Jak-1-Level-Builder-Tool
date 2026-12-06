@@ -148,6 +148,75 @@ class OG_OT_NavSpherePick(bpy.types.Operator):
         return {"FINISHED"}
 
 
+_ADDON_PREFIXES = ("ACTOR_", "CHECKPOINT_", "AMBIENT_", "CAMERA_", "LOADBND_", "MOVIEPOS_", "VOL_", "CPVOL_")
+
+
+def _addon_empties(scene):
+    """Names of empties the addon uses that don't show it by name: custom
+    actors' objects (their spheres ...), actor fields pointing at an empty
+    (positions), level bounding spheres. A scene scan, done again only after
+    the scene changed."""
+    from .panels.selected import _scan_cached
+
+    def scan():
+        out = set()
+        for a in getattr(scene, "og_custom_actors", ()):
+            if a.collection is not None:
+                out.update(o.name for o in a.collection.all_objects)
+        for o in scene.objects:
+            if o.name.startswith("ACTOR_"):
+                out.update(v for k, v in o.items() if k.startswith("og_") and isinstance(v, str))
+        for c in bpy.data.collections:
+            bs = getattr(getattr(c, "og_level", None), "bsphere", None) if c.get("og_is_level") else None
+            if bs is not None:
+                out.add(bs.name)
+        return out
+    return _scan_cached(("addon_empties", scene.name), scan)
+
+
+def is_free_empty(o, scene):
+    """A nav-sphere made by the addon, or an empty that isn't an actor or
+    another addon helper (waypoint, camera, checkpoint, position ...)."""
+    if o.type != "EMPTY":
+        return False
+    if o.name.startswith("NAVSPHERE_"):
+        return True
+    from .collections import is_waypoint
+    if o.name.startswith(_ADDON_PREFIXES) or is_waypoint(o.name) or o.name.endswith(("_CAM", "_preview")):
+        return False
+    if o.instance_type == "COLLECTION" or any(k.startswith("og_") for k in o.keys()):
+        return False
+    if o.parent is not None and o.parent.name.startswith("ACTOR_"):
+        return False
+    return o.name not in _addon_empties(scene)
+
+
+def sphere_candidates(ctx, nm):
+    """The selected empties Add All Selected would add to nm's nav-spheres."""
+    have = {s.obj for s in nm.og_nav_spheres if s.obj is not None}
+    return sorted((o for o in ctx.selected_objects if o not in have and is_free_empty(o, ctx.scene)),
+                  key=lambda o: o.name)
+
+
+class OG_OT_NavSphereAddSelected(bpy.types.Operator):
+    """Add the selected empties as nav-spheres of this nav-mesh: nav-spheres and empties that aren't
+an actor or another addon helper (the list under the button)"""
+    bl_idname = "og.nav_sphere_add_selected"
+    bl_label = "Add All Selected"
+    bl_options = {"REGISTER", "UNDO"}
+    mesh: StringProperty()
+
+    def execute(self, ctx):
+        nm = bpy.data.objects.get(self.mesh)
+        if nm is None:
+            return {"CANCELLED"}
+        cands = sphere_candidates(ctx, nm)
+        for e in cands:
+            nm.og_nav_spheres.add().obj = e
+        self.report({"INFO"}, f"Added {len(cands)} nav-sphere(s) to {nm.name}")
+        return {"FINISHED"}
+
+
 class OG_OT_NavSphereRemove(bpy.types.Operator):
     """Remove this nav-sphere from the nav-mesh (the empty stays)"""
     bl_idname = "og.nav_sphere_remove"
@@ -199,6 +268,15 @@ def draw_nav_spheres(layout, nm):
     r = body.row(align=True)
     r.operator("og.nav_sphere_add", text="New", icon="ADD").mesh = nm.name
     r.operator("og.nav_sphere_pick", text="Add Empty", icon="VIEWZOOM").mesh = nm.name
+    cands = sphere_candidates(bpy.context, nm)
+    r = body.row(); r.enabled = bool(cands)
+    r.operator("og.nav_sphere_add_selected", text=f"Add All Selected ({len(cands)})", icon="ADD").mesh = nm.name
+    if cands:
+        col = body.column(align=True); col.scale_y = 0.8
+        for e in cands[:8]:
+            col.label(text=f"  {e.name}   r {e.empty_display_size * max(e.scale):.2f} m", icon="SPHERE")
+        if len(cands) > 8:
+            col.label(text=f"  … and {len(cands) - 8} more")
     h = body.row(); h.enabled = False; h.scale_y = 0.7
     h.label(text="Areas this mesh's enemies steer around (radius = size x scale)")
 
@@ -435,7 +513,7 @@ def draw_nav_generate(layout, obj):
         h.label(text="Select faces first")
 
 
-CLASSES = (OGNavSphere, OGNavGenSettings, OG_OT_NavFromFaces, OG_OT_NavReduce, OG_OT_NavMaterials, OG_OT_NavWire, OG_OT_NavSphereAdd, OG_OT_NavSpherePick, OG_OT_NavSphereRemove)
+CLASSES = (OGNavSphere, OGNavGenSettings, OG_OT_NavFromFaces, OG_OT_NavReduce, OG_OT_NavMaterials, OG_OT_NavWire, OG_OT_NavSphereAdd, OG_OT_NavSpherePick, OG_OT_NavSphereAddSelected, OG_OT_NavSphereRemove)
 
 
 def register_props():
