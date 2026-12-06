@@ -240,6 +240,21 @@ class OG_PT_LevelSettings(Panel):
         head.label(text="Others", icon="PREFERENCES")
         if body is not None:
             others = body
+            from ..export.paths import obs_stem, obs_not_ours, obs_taken, clean_obs_name
+            body.prop(s, "obs_name", placeholder=f"{name}-obs")
+            stem = obs_stem(name, col)
+            if clean_obs_name(s.obs_name) in obs_taken(name):
+                w = body.row(); w.alert = True
+                w.label(text=f"{clean_obs_name(s.obs_name)}.gc is another file of the level: {stem}.gc is used",
+                        icon="ERROR")
+            elif s.obs_name.strip() and clean_obs_name(s.obs_name) != s.obs_name.strip():
+                h = body.row(); h.enabled = False; h.scale_y = 0.7
+                h.label(text=f"Written as {stem}.gc", icon="INFO")
+            bad = obs_not_ours(name, col)
+            if bad:
+                w = body.column(align=True); w.alert = True
+                w.label(text=f"{stem}.gc wasn't written by the addon:", icon="ERROR")
+                w.label(text="exporting overwrites it. Give the addon's file another name", icon="BLANK1")
             body.prop(s, "bsphere")
             r = body.row(align=True)
             r.prop(s, "part_start"); r.prop(s, "group_start")
@@ -673,7 +688,8 @@ class OG_OT_CleanLevelFiles(Operator):
     @staticmethod
     def targets(name):
         # goal_src obs.gc — the one that causes stale compile errors; custom_assets files
-        obs_gc = _goal_src() / "levels" / name / f"{name}-obs.gc"
+        from ..export.paths import obs_stem
+        obs_gc = _goal_src() / "levels" / name / f"{obs_stem(name)}.gc"
         assets = _ldir(name)
         out = [obs_gc, obs_gc.with_name(f"{name}-part.gc"), assets / f"{name}.jsonc", assets / f"{name}.glb"]
         # .gd is named after the effective nick (override or auto) - remove any.

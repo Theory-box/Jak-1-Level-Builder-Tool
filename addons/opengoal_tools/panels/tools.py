@@ -591,7 +591,10 @@ class OG_PT_DevTools(Panel):
             self._btn(col2, f"{name}.glb",        "FILE_3D",     str(ldir / f"{name}.glb"),   is_file=True)
             nick = _effective_nick(scene, name)   # same name write_gd uses
             self._btn(col2, f"{nick}.gd",  "FILE_SCRIPT", str(ldir / f"{nick}.gd"), is_file=True)
-            self._btn(col2, f"{name}-obs.gc",     "FILE_SCRIPT", str(goal_level / f"{name}-obs.gc"), is_file=True)
+            from ..export.paths import obs_stem
+            lc = _active_level_col(scene) if scene is not None else None
+            obs = obs_stem(name, lc) if lc is not None else f"{name}-obs"     # (no file lookup per redraw)
+            self._btn(col2, f"{obs}.gc",     "FILE_SCRIPT", str(goal_level / f"{obs}.gc"), is_file=True)
             if (goal_level / f"{name}-part.gc").exists():
                 self._btn(col2, f"{name}-part.gc", "FILE_SCRIPT", str(goal_level / f"{name}-part.gc"), is_file=True)
 
