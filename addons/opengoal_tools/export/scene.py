@@ -297,6 +297,16 @@ def camera_system(scene) -> str:
     return "builtin" if builtin_cameras_supported() else "legacy"
 
 
+def scale_mode(scene) -> str:
+    """"SUPPORTED", "OVERRIDE" or "ALL" (Developer Tools > Scale export). Auto:
+    OVERRIDE when this OpenGOAL's entity.gc reads 'scale-override (mod-base)."""
+    choice = getattr(getattr(scene, "og_props", None), "og_scale_export", "AUTO")
+    if choice != "AUTO":
+        return choice
+    from ..versions import feature_status
+    return "OVERRIDE" if feature_status("scale_override")[0] is True else "SUPPORTED"
+
+
 def _cam_vols_by_role(level_objs):
     """cam_name -> {"vol": [vol_obj...], "pvol": [...], "cutoutvol": [...]}"""
     out = {}

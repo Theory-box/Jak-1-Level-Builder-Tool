@@ -229,6 +229,8 @@ def collect_actors(scene, depsgraph=None):
                 vol_by_target.setdefault(_tn, _v)
     from .navmesh import nav_actor_lumps
     _nav_lumps = nav_actor_lumps(scene, str(_get_level_prop(scene, "og_level_name", "") or ""))
+    from .scene import scale_mode
+    _scale_mode = scale_mode(scene)
     for o in _canonical_actor_objects(scene, objects=level_objs):
         p = o.name.split("_", 2)
         etype, uid = p[1], p[2]
@@ -504,12 +506,11 @@ def collect_actors(scene, depsgraph=None):
         # keep using the DB actor's etype via _db_etype.
         if "options" in lump and "options" not in _protected_keys:
             lump["options"] = _schema_db.options_enum_lump(lump["options"])
-        # Scale panel: the empty's Blender scale -> 'scale' lump.
-        if "scale" not in _protected_keys:
-            _sc = _schema_db.scale_lump(etype, o.matrix_world.to_scale())
-            if _sc:
-                lump["scale"] = _sc
-                log(f"  [scale] {o.name}  {_sc[1:4]}")
+        # Scale panel: the empty's Blender scale -> 'scale' / 'scale-override' lump.
+        _sc = _schema_db.scale_lump(etype, o.matrix_world.to_scale(), _scale_mode)
+        if _sc and _sc[0] not in _protected_keys:
+            lump[_sc[0]] = _sc[1]
+            log(f"  [{_sc[0]}] {o.name}  {_sc[1][1:4]}")
         # Battlecontroller camera variants (export/battlecontroller.py)
         _out_etype = _variant.get("etype") or etype
         # A variant may take its etype / extra code file from text fields

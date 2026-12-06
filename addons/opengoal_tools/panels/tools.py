@@ -546,6 +546,12 @@ class OG_PT_DevTools(Panel):
                         else "This OpenGOAL predates built-in cameras (needs v0.3.4+)"),
                   icon="CHECKMARK" if builtin_cameras_supported() else "INFO")
         sub.label(text=f"Exporting cameras as: {camera_system(ctx.scene)}")
+        box.prop(props, "og_scale_export")
+        if props.og_scale_export == "AUTO":
+            from ..export.scene import scale_mode
+            sub = box.column(); sub.scale_y = 0.8
+            sub.label(text={"OVERRIDE": "Exporting scale as scale-override (mod-base)",
+                            "SUPPORTED": "Exporting scale only on supported actors"}[scale_mode(ctx.scene)])
         from ..export_filter import draw as _draw_filter
         _draw_filter(box, ctx.scene)
 

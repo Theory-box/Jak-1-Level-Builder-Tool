@@ -38,6 +38,11 @@ FEATURES = {
         "release": False, "jak-project": False, "mod-base": True,
         "probe": "task_max_enum",
     },
+    "scale_override": {
+        "label": "Scale any actor (scale-override, mod-base)",
+        "release": False, "jak-project": False, "mod-base": True,
+        "probe": "scale_override",
+    },
     "time_of_day": {
         "label": "Time of day",
         "release": "0.3.8", "jak-project": "d04ac9d", "mod-base": "3a0aadf",
@@ -231,15 +236,19 @@ def _probe(name):
         if mod_settings_path().exists():
             return True
         return None if by_hand else False
-    if name == "task_max_enum":
+    files = {"task_max_enum": (("engine", "game", "game-info.gc"), "(the int (game-task max))"),
+             # (mod-base: process-drawable-from-entity! scales any actor with this lump)
+             "scale_override": (("engine", "entity", "entity.gc"), "'scale-override")}
+    if name in files:
         from .paths_core import data
-        p = data() / "goal_src" / "jak1" / "engine" / "game" / "game-info.gc"
+        parts, text = files[name]
+        p = data() / "goal_src" / "jak1" / Path(*parts)
         try:
             mt = p.stat().st_mtime_ns          # read again only when the file changed
         except OSError:
             return None
         return _cached(("probe", name, str(p), mt),
-                       lambda: "(the int (game-task max))" in p.read_text(encoding="utf-8", errors="replace"))
+                       lambda: text in p.read_text(encoding="utf-8", errors="replace"))
     return None
 
 

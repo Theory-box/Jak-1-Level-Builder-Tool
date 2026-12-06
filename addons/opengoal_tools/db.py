@@ -537,19 +537,38 @@ def options_enum_lump(value):
     return ["enum-int32", "(fact-options " + " ".join(names) + ")"]
 
 
-def scale_lump(etype: str, scale_xyz):
-    """'scale' lump for an actor from its Blender scale (x, y, z), or None.
+def scale_supported(etype: str) -> bool:
+    """The actor's own code reads its 'scale lump: an actor (or a parent below
+    process-drawable, the root that gives every drawn actor the panel) lists
+    the "scale" panel itself."""
+    def build():
+        if not panel_exports(etype, "scale"):
+            return False
+        recs = list(parent_chain(etype)) + ([find_actor(etype)] if find_actor(etype) else [])
+        return any(r.get("etype") != "process-drawable" and any(e.get("panel") == "scale" for e in _record_panels(r))
+                   for r in recs)
+    return _cached("scale_supported", etype, build)
+
+
+def scale_lump(etype: str, scale_xyz, mode: str = "ALL"):
+    """(lump key, value) for an actor from its Blender scale (x, y, z), or None.
     Game axes: (x, z, y) — Blender Z is up. Written when the "scale" panel is
     exported and the scale isn't 1, or always with the panel's "always"
     option. 4 floats [x, y, z, 1]: vector readers (citb-plat) use all of them,
-    float readers (eco-door, orbit-plat, sharkey) the first."""
+    float readers (eco-door, orbit-plat, sharkey) the first.
+    mode (Developer Tools > Scale export): "ALL" 'scale on every drawn actor,
+    "SUPPORTED" only on actors whose code reads it, "OVERRIDE" those plus
+    'scale-override on the others (mod-base scales any actor with it)."""
     if not panel_exports(etype, "scale"):
+        return None
+    own = mode == "ALL" or scale_supported(etype)
+    if not own and mode != "OVERRIDE":
         return None
     sx, sy, sz = (round(float(v), 4) for v in scale_xyz)
     default = all(abs(v - 1.0) < 1e-4 for v in (sx, sy, sz))
-    if default and not panel_option(etype, "scale", "always", False):
+    if default and not (own and panel_option(etype, "scale", "always", False)):
         return None
-    return ["float", sx, sz, sy, 1.0]
+    return ("scale" if own else "scale-override"), ["float", sx, sz, sy, 1.0]
 
 
 def field_drivers(etype: str) -> list[tuple[dict, dict]]:

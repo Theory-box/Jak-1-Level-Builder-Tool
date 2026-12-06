@@ -595,6 +595,19 @@ class OGProperties(PropertyGroup):
         ],
         default="AUTO",
     )
+    og_scale_export: EnumProperty(
+        name="Scale export",
+        items=[
+            ("AUTO",      "Auto",              "As scale-override on mod-base (its entity.gc scales any actor with it), "
+                                               "else only on supported actors"),
+            ("SUPPORTED", "Supported actors",  "Only actors whose own code uses their scale get it (eco-door, citb-plat, "
+                                               "orbit-plat, sharkey ...)"),
+            ("OVERRIDE",  "As scale-override", "Supported actors get their scale, any other scaled actor a "
+                                               "scale-override (mod-base scales them)"),
+            ("ALL",       "Scale on all",      "Every scaled actor gets a scale (most of them ignore it)"),
+        ],
+        default="AUTO",
+    )
     og_cam_show_flags: BoolProperty(name="Camera flags", default=False)
     og_navmesh_system: EnumProperty(
         name="Nav-mesh system",
