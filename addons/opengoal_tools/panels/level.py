@@ -416,12 +416,18 @@ class OG_OT_SortLevelObjects(Operator):
         moved   = []
         skipped = []
         level_tree = [level_col] + list(level_col.children_recursive)
+        from ..collections import mesh_feature_use, _feature_cols, _COL_PATH_GEO
+        feature_cols = _feature_cols(level_col)
 
         for obj in all_objs:
             target_path = _classify_object(obj)
             if target_path is None:
                 if not _is_any_preview(obj):
                     skipped.append(obj.name)
+                continue
+            # meshes used by another feature (ocean grids, custom actors' meshes,
+            # Disable Export folders ...) stay where they are
+            if target_path == _COL_PATH_GEO and mesh_feature_use(obj, level_col, feature_cols):
                 continue
 
             # Find where the object currently lives within the level
