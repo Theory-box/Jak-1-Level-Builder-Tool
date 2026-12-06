@@ -54,8 +54,9 @@ group flag **unknown-bit-01**. A group's culling sphere (**Bounds**) is made 8 t
    first time, the add-on reads the game's particles from your OpenGOAL install (a few seconds). Type words of the
    name (`torch`, `steam` ...), pick a group and click **OK**. The group is added with all its particles; the
    particles are named by their game ids (`2292` ...).
-3. **Rename the group** (double-click its name, or **Part Group › Name**). Code finds groups by name, so a group named
-   like one of the game's can't be exported: a red line says so until you rename it.
+3. The copy is named `<game name>-copied` (then `-copied1`, `-copied2` ...): code finds groups by name, so it can't
+   keep the game's. Rename it if you like (double-click its name, or **Part Group › Name**); a name of one of the
+   game's groups gets a red line and can't be exported.
 4. Open the **Preview** panel (top of the tab), keep **Editor group**, click **Play**. The effect plays at the 3D
    cursor.
 5. Change it: select a part in **Parts** (its particle is selected in **Particles** too) and edit its specs in
@@ -118,7 +119,7 @@ groups of … (new groups go in it)"); clicking a group shows its settings.
 | **+** (files) | **Add Part File** (`my-part`). |
 | **−** (files) | Removes the part file. Its groups stay, in no part file. |
 | **+** (groups) | **Add Part Group** (`group-new`), in the marked part file if one is marked. |
-| Import icon | **Group From Game**: a copy of one of the game's groups with all its particles (also the game particles its commands launch). It goes in the marked part file if one is marked. A warning says when the game never defines one of its launchers. |
+| Import icon | **Group From Game**: a copy of one of the game's groups with all its particles (also the game particles its commands launch), named `<game name>-copied`. It goes in the marked part file if one is marked. A warning says when the game never defines one of its launchers. |
 | **−** (groups) | Removes the group. Its particles stay. |
 | Arrows | Move the row up / down. |
 
@@ -407,8 +408,8 @@ The **Preview** panel plays the game's particle code, rebuilt in the add-on, in 
 | **Play** / **Pause** / **Stop** | Play (or go on), pause (Play goes on from there), stop and clear it. |
 | **Editor group** | The part group last picked in the editor, at the 3D cursor. |
 | **Game group** | One of the game's groups: pick a **File** and a **Group** (needs **Read the Game's Particles**), at the 3D cursor. |
-| **Selected actor** | The selected particle actor's group (a Particle Spawner of any kind, a custom actor with idle particles), where it is placed. With no particle actor selected: the one previewed last. |
-| **All in level** | Every particle actor of the active level, each at its place. **Range (m)** (default 200): groups farther than this from the view aren't simulated or drawn (a preview-only cut; 0: no limit). |
+| **Selected actor** | The selected particle actor's group (a Particle Spawner of any kind, a custom actor with idle particles, or the game's own particles of an actor such as a vent or eco, below), where it is placed. With no particle actor selected: the one previewed last. |
+| **All in level** | Every particle actor of the active level (Particle Spawners, custom actors, vents, eco ...), each at its place. **Range (m)** (default 200): groups farther than this from the view aren't simulated or drawn (a preview-only cut; 0: no limit). |
 | **Frame** | The preview's frame: drag it to scrub (with its time in seconds). |
 | **Loop** | Starts again when a one-shot group is over, or every **Loop length (s)** (any group). 0: when the group is over; a continuous group never is (set a loop length), except with Random on (every 10 s). |
 | **Seed** / **Random** | The random numbers: the same seed plays the same way every time. **Random**: a new seed each time it loops. |
@@ -421,8 +422,15 @@ how many groups are waiting.
 An edit of the previewed group restarts it (paused: at the same frame when that is quick). The preview's settings
 aren't saved in the .blend, and opening a file stops it.
 
-**Preview particle.** A particle actor's **Object Settings** get a **Preview particle: `<group>`** box with **Play** /
-**Pause** / **Stop**: it previews that actor alone (the panel switches to **Selected actor**).
+**Preview particle.** A particle actor's **Actor Settings** (in **Object Settings**) get a **Preview particle:
+`<group>`** box with **Play** / **Pause** / **Stop**: it previews that actor alone (the panel switches to **Selected
+actor**).
+
+**The game's own particles of an actor.** Some actors launch particles from their own code: the eco vents (blue, red,
+yellow; the **Eco Vent** follows its **Pickup**, green by default) and the eco blobs and pills (shown 0.8 m above
+them). The database lists those groups (an actor's `"particles"`), so these actors are particle actors too: the
+preview shows them (Selected actor, All in level, and their **Preview particle** box: "The game's own particles of
+this actor"). This is a preview only: nothing more is exported for them.
 
 **Options › Show distortion** (off by default): distortion (heat wave) particles are drawn as a ring of their outer
 radius. Off: they aren't drawn.
@@ -463,6 +471,9 @@ A custom actor's **Idle & Death › Particles** pickers list this .blend's group
 then the game's. Its **Follow actor rotation** (with idle particles) turns its idle particles with it, like the
 spawner's; dying / collect particles are launched unturned. Dying particles are a one-shot effect: the group's
 **Duration** and **Linger** count. See [Custom actors](custom-actors.md#idle--death).
+
+A **Button**'s **Idle (up)**, **Pressing** and **Pressed (down)** particles use the same pickers (this .blend's groups
+first); its Pressing particles are a one-shot effect too. See [Custom actors › Button](custom-actors.md#button).
 
 ### Where the code goes
 
@@ -527,7 +538,7 @@ that part / particle doesn't work as is; grey: advice.
 
 | Check | Meaning / fix |
 |---|---|
-| **name '…' is a game group's: rename it (code finds groups by name)** | Rename the group (a Group From Game copy keeps the game's name). The export stops. |
+| **name '…' is a game group's: rename it (code finds groups by name)** | Rename the group. The export stops. |
 | **name '…' is also a group of '…' (another .blend of the project)** | Rename one. The export stops. |
 | **part file '…' is also one of '…' (another .blend of the project): rename it** | Part File panel. The export stops. |
 | **id N is one of the game's groups / particles (free: …)** / **is past the … table (…: Level > Project Settings)** / **is also set on another …** | Set it to 0 (auto) or a free id. The export stops. |
@@ -558,143 +569,3 @@ Nothing shows in game?
 - The group's **Bounds** (Manual) may be too small: it is culled while on screen. Try **Auto**.
 - An **Always loaded** part file changed: that is a full build.
 - A part file shared by two levels loaded together: see the warning in [Part File](#part-file).
-
----
-
-## Other pages to update at merge
-
-(Remove this section when this page becomes `docs/guide/particles.md`.)
-
-**docs/guide/README.md** — in the Part 2 table, after the **Moods** row, add:
-
-```
-| [Particles](particles.md) | The OpenGOAL Particles tab: your own particle groups (from the game's or from scratch), part files, the preview, Particle Spawners and custom actors |
-```
-
-**interface.md** — after the paragraph on the **OpenGOAL Actors** tab ("A second sidebar tab …"), add:
-
-```
-A third tab, **OpenGOAL Particles**, is for your own particle effects: a **Preview** panel, the .blend's part files and
-part groups, a group's **Parts**, the **Particles** list and the particle editor (**Particle Settings**). See
-[Particles](particles.md).
-```
-
-**actors.md** — after the table of "### Sub-panels of Actor Settings" (before "## Entity Links"), add:
-
-```
-### Particle Spawner
-
-A Particle Spawner (`part-spawner`) plays a particle group at its place. Its **Particle file** is one of the game's
-level particle files (then pick its **Particle group**), **Custom** (your own file and group), or **This .blend's
-particles (OpenGOAL Particles tab)**: a part group of this .blend (see [Particles](particles.md)).
-
-- **Follow actor rotation**: the particles turn with the actor (their start offsets, velocities and accelerations,
-  not the ones using the global acceleration like gravity). It exports as the edited part-spawner
-  `subtypes/part-spawner-rot.gc`; not with Custom particles of another etype, or GOAL Code: Vanilla.
-- **Preview particle** (a box at the bottom of Object Settings): **Play** / **Pause** / **Stop** preview its group at
-  its place in the viewport (see [Particles › Previewing](particles.md#previewing)).
-```
-
-**custom-actors.md** — in "### Idle & Death", replace the **Particles** bullet with:
-
-```
-- **Particles**: a particle group: this .blend's (OpenGOAL Particles tab, listed first, see [Particles](particles.md)),
-  the game's eco ones, or a level particle file's (that file is then loaded with the level, or the group copied into
-  the level, see [Particles › Where the code goes](particles.md#where-the-code-goes)). On a Platform they replace its
-  **Eco particles**.
-- **Follow actor rotation** (with idle particles): the idle particles turn with the actor (its placed rotation, and
-  when its code turns it): their start offsets, velocities and accelerations, not the global ones. Dying / collect
-  particles are launched unturned.
-```
-
-and after the **Dying** paragraph add: "Dying particles are a one-shot effect: a group of this .blend uses its
-**Duration** and **Linger** (see [Particles](particles.md#part-group))."
-
-**developer-tools.md** — in "### Build Settings", after the **Camera system** row, add:
-
-```
-| **Game particles** | Copy only the used groups into the level | How a level gets the game's particle groups its Particle Spawners / custom actors use. **Copy only the used groups into the level**: the level's own part file (`<level>-part.gc`, loaded before its -obs) gets copies of just those groups, named `<level>-<group>`, with ids from the level's particle range: no game `-part.o` for them, no clash with the vanilla level loaded next to it. Custom actors with their code in their own file / always loaded, or their own code text, and Custom particles spawners keep the game's files. **Include the game's -part files**: the level's .gd lists the game's whole particle files (the old way). See [Particles](particles.md#where-the-code-goes). |
-```
-
-**levels.md**
-- "### Others", the **First particle id** / **First particle group id** row: replace "(race rings and edited actors
-  define their particles from them)" with "(race rings, edited actors, this .blend's groups in no part file and the
-  copies of the game's groups, see [Particles](particles.md#ids-and-the-project-file))", and "(ids 2969-3583, groups
-  709-1023)" with "(ids 2969-3583, groups 709-1023, or up to the project's table sizes)".
-- "## Project Settings", after the checkpoint paragraph, add:
-
-```
-**Particle id tables: N particles, M groups** (the box at the bottom): the sizes of the game's particle id tables
-(3584 / 1024). The settings button changes them for every .blend of the project (saved in the project file's
-`"user"` section). Only make them bigger if your engine's tables are: change `*part-id-table*` /
-`*part-group-id-table*` in `engine/gfx/sprite/sparticle/sparticle-launcher.gc` to match. See
-[Particles](particles.md#ids-and-the-project-file).
-```
-
-- "### The project file", the list of what a section records: after "particle ids)" add "part files (their id
-  blocks), part group names".
-
-**troubleshooting.md**
-- "### Audit messages", **Sound, files, geometry, load boundaries** table, after the "Particle file … is also used by
-  vanilla …" row, add:
-
-```
-| ERROR **…: This .blend's particles, but no group picked: the level doesn't build with it.** / **…: no part group '…' in this .blend: the level doesn't build with it.** | Pick the Particle Spawner's **Particle group** (see [Particles](particles.md)). |
-| WARNING **Part file '…' is used by levels … and …, which can be loaded together: when one unloads, the other's particles break. Give each level its own part file (recommended), or set the file to Always loaded.** | See [Particles › Part File](particles.md#part-file). The build goes on. |
-```
-
-- "### Other warnings in the panels", before the last row, add:
-
-```
-| OpenGOAL Particles | Red and grey lines under **Part File**, **Part Group** and **Particle Settings** | See [Particles › Troubleshooting](particles.md#troubleshooting). |
-```
-
-- A new section before "## The game crashes" (after "## Custom actors"):
-
-```
-## Particles
-
-The **OpenGOAL Particles** tab checks each group and particle in its panels. Every check and its fix:
-[Particles › Troubleshooting](particles.md#troubleshooting).
-
-- A particle doesn't show: it needs `a` (alpha) and `timer`; the Particle Spawner needs **This .blend's particles**
-  and a group.
-- Particles break when a neighbour level unloads: a **With its levels** part file is used by both levels. Give each
-  level its own part file, or set it to **Always loaded**.
-```
-
-- "## Build errors" table, after the "no N free particle … ids left in the project" row, add:
-
-```
-| **Export failed: Particles: …: This .blend's particles, but no group picked** / **…: no part group '…' in this .blend** | A Particle Spawner of the level has no group, or one that is gone. | Pick its **Particle group**. |
-| **Export failed: Particles: the game's particles can't be read (…)** | The add-on reads the game's particles from the install's `goal_src`. | Check the paths (**Developer Tools › Paths**). |
-| **Export failed: Particles: group …: name '…' is a game group's: rename it (code finds groups by name)** / **… is also a group of '…' (another .blend of the project)** | Groups are found by name. | Rename the group ([Particles](particles.md#part-group)). |
-| **Export failed: Particles: part file '…' is also one of '…' (another .blend of the project): rename it** | Two .blends have a part file of that name. | Rename one. |
-| **Export failed: Particles: particle …: id N is also set on particle …** (groups too) / **… id N is one of the game's (free: …)** / **… is past the table (…; Level > Project Settings)** / **… is also used by …** | An id set by hand clashes. | Set it to 0 (auto) or a free id. |
-| **Export failed: Particles: particle …: its id (set by hand) would be defined in … and …: leave it automatic** | The particle is used by two part files (or a file and a level): one id can't be defined twice. | Set its **Id** to 0. |
-| **Export failed: Particles: …: particle …: command …: its code isn't in the game's source** / **its code wasn't read from …** / **its code uses … (…), which isn't loaded with it** | That command can't be copied with the particle code. | Use another command, or remove it. |
-| **Export failed: Particles: …: command … launches the game's particle N, which isn't loaded with this code: add it to the .blend (Particles > Import, or Group From Game copies it)** | The command's code launches a game particle by id. | Import that particle (**Import Game Particles**). |
-| **Export failed: Particles: …: particle '…' isn't here: the game's launcher N isn't loaded with it** | A part or next-launcher names a game launcher (a number) that isn't in the .blend nor always loaded. | Import it, or pick a particle of the .blend. |
-| **Export failed: Particles: part file …: no N free particle parts / groups ids left in the project (table size N: Level > Project Settings)** | The project's free ids are used up. | Remove unused levels / part files from `og-project.jsonc`, or (bigger engine tables only) raise the table sizes. |
-| **Export failed: …. N particle / M group ids of them are the level's copies of the game's groups: Developer Tools > Build Settings > Game particles > "Include the game's -part files" needs none (or raise the id table sizes: Level > Project Settings)** | The level's range is too small with the copies of the game's groups. | Switch **Game particles** to **Include the game's -part files**, or free ids. |
-| **Export failed: Particles: group …: its name is the level's copy of the game's …: rename it** / **level …: its copy of … would be named like the game's group …** | A copy `<level>-<group>` clashes with a group name. | Rename your group, or the level. |
-| **Export failed: Particles: level '…': its part file …-part.gc would be named like the game's: rename the level (or …)** | Levels named `target`, `collectables`, `weather`, `progress`, `flut`, `racer`, `robotboss`, `sage-finalboss` can't have a level part file. | Rename the level (or follow the message). |
-```
-
-**glossary.md** — add, in alphabetical order (the first three before **PAT**, the last after **Sound bank**):
-
-```
-**Part file** — A file of particle groups the add-on writes from the OpenGOAL Particles tab,
-`levels/level-tools/lt-part-<name>.gc`: loaded with the levels that use its groups, or always (GAME.CGO). The game's
-own are its `-part.gc` files (`village1-part.gc` ...). A level's groups in no part file go in its own
-`<level>-part.gc`. See [Particles](particles.md).
-
-**Part group** — One particle effect (`defpartgroup`): a name, an id and a list of parts, each launching a particle.
-A Particle Spawner plays one by name. See [Particles](particles.md).
-
-**Particle / launcher** — The recipe of one kind of particle (`defpart`, called a *launcher* by the game): its specs.
-Several groups can launch the same one. See [Particles](particles.md).
-
-**Spec** — One field a particle sets (`:init-specs`): `:scale-x`, `:vel-y`, `:timer` ... A field it doesn't set is 0.
-Values can be fixed, random, stepped or a copy of another field. See [Particles](particles.md#spec-reference).
-```

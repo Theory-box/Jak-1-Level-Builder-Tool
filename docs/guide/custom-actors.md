@@ -143,8 +143,13 @@ For Basic actor, Platform, Crate, Door, Collectable and Rigid body (a Button's i
 **Idle**:
 - **Idle**: the animation it loops (empty: the first exported one). Basic, Platform, Crate, Collectable, Rigid body.
   A door's animation is its open one (Door panel).
-- **Particles**: a particle group: the game's eco ones, or a level particle file's (that file is then loaded with
-  the level). On a Platform they replace its **Eco particles**.
+- **Particles**: a particle group: this .blend's (OpenGOAL Particles tab, listed first, see [Particles](particles.md)),
+  the game's eco ones, or a level particle file's (that file is then loaded with the level, or the group copied into
+  the level, see [Particles › Where the code goes](particles.md#where-the-code-goes)). On a Platform they replace its
+  **Eco particles**.
+- **Follow actor rotation** (with idle particles): the idle particles turn with the actor (its placed rotation, and
+  when its code turns it): their start offsets, velocities and accelerations, not the global ones. Dying / collect
+  particles are launched unturned.
 - **Sound**: a game sound looping while it is there.
 - **Sync** (Basic, Crate, Collectable): placed ones get a **Sync** setting: the idle animation's speed (1: as made)
   and phase (0-1: where it starts, to play copies in or out of step).
@@ -152,6 +157,8 @@ For Basic actor, Platform, Crate, Door, Collectable and Rigid body (a Button's i
 **Dying** (**Collected** for a collectable): an **Animation** played once, **Particles** and a **Sound**. Basic actor:
 when a collision **Breaks the actor** (or on `'explode`); Crate: when it breaks (before the game's break
 particles / sound); Collectable: when collected (then hidden); Rigid body: like the Basic actor.
+Dying particles are a one-shot effect: a group of this .blend uses its **Duration** and **Linger** (see
+[Particles](particles.md#part-group)).
 
 ### Exploder Joints
 
@@ -328,7 +335,7 @@ Then three boxes, each with an animation, particles and a sound (the same picker
 | Box | Animation | Particles | Sound |
 |---|---|---|---|
 | **Idle (up)** | Looped while it is up (empty: it stays at the pressing animation's first frame). | Spawned while it is up. | Looping while it is up. |
-| **Pressing** | The press animation: up at its first frame, down at its last (empty: the first exported one). Played back to go up again. **Press speed**: the speed it plays at (the game's buttons: 2). | Once, when it is pressed. | Played when it goes down or back up (default: the game's `silo-button`; none: silent). |
+| **Pressing** | The press animation: up at its first frame, down at its last (empty: the first exported one). Played back to go up again. **Press speed**: the speed it plays at (the game's buttons: 2). | Once, when it is pressed (a one-shot effect: a group of this .blend uses its **Duration** and **Linger**). | Played when it goes down or back up (default: the game's `silo-button`; none: silent). |
 | **Pressed (down)** | Looped while it is down (empty: it stays at the pressing animation's last frame). | Spawned while it is down. | Looping while it is down. |
 
 It needs collision (what Jak stands on / hits) and a pressing animation. Placed, it has the button settings: its

@@ -28,6 +28,10 @@ A second sidebar tab, **OpenGOAL Actors** (next to **OpenGOAL**), is for your ow
 custom actors, their **Settings**, a panel for their template (Platform, Nav Enemy, Door …), **Collision**, **Idle &
 Death**, **Exploder Joints**, **Animations** and **Build Settings**. See [Custom actors](custom-actors.md).
 
+A third tab, **OpenGOAL Particles**, is for your own particle effects: a **Preview** panel, the .blend's part files and
+part groups, a group's **Parts**, the **Particles** list and the particle editor (**Particle Settings**). See
+[Particles](particles.md).
+
 Most panels start closed. Click a panel's header to open it. The **?** on the right of the main panels' headers (and
 of larger features such as **Path**, **NavMesh**, **Camera Settings** or **GOAL Code**) opens that part of this guide in
 your browser.

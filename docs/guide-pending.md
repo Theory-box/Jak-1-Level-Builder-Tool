@@ -18,3 +18,4 @@ them below. When the release is made: merge `claude/guide-next`, check this list
 | Custom actors: export stops with no data folder | custom-actors.md (Checks and troubleshooting), troubleshooting.md (Custom actors) | none | yes |
 | Light baking: Copy colour from | lighting.md (Bake options) | none | yes |
 | Checkpoints follow the level's nickname | level-flow.md (Checkpoints), levels.md | none | yes |
+| Particle builder (OpenGOAL Particles tab) | particles.md (new), README.md (index), interface.md, actors.md (Particle Spawner), custom-actors.md (Idle & Death, Button), developer-tools.md (Build Settings › Game particles), levels.md (Others, Project Settings, The project file), troubleshooting.md (Audit messages, Other warnings, Particles, Build errors), glossary.md; ? buttons on the OpenGOAL Particles panels (guide_links.py) | none | yes |

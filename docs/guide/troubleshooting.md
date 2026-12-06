@@ -143,6 +143,8 @@ Run it before you share a level, and when the game crashes and you don't know wh
 |---|---|
 | WARNING **…: sound '…' is in the … sound bank, which this level doesn't load (…). Set it as one of the level's sound banks or it won't play.** | Load the bank (**Level › Settings › Sound & Music**). |
 | INFO **Particle file … is also used by vanilla …: if both levels are loaded at the same time, unloading one can break the other's particles.** | Only matters if your level is loaded next to that vanilla level. |
+| ERROR **…: This .blend's particles, but no group picked: the level doesn't build with it.** / **…: no part group '…' in this .blend: the level doesn't build with it.** | Pick the Particle Spawner's **Particle group** (see [Particles](particles.md)). |
+| WARNING **Part file '…' is used by levels … and …, which can be loaded together: when one unloads, the other's particles break. Give each level its own part file (recommended), or set the file to Always loaded.** | See [Particles › Part File](particles.md#part-file). The build goes on. |
 | WARNING **N mesh(es) outside the Geometry collection aren't exported (…). Build & Play > Move to Geometry.** | Click **Move to Geometry** in Build & Play, or move them yourself (see [Geometry](geometry.md)). |
 | ERROR **'…': Top (X m) must be above Bottom (Y m). The boundary wall has zero or inverted height.** | Fix the load boundary's Top / Bottom (see [Volumes & triggers](volumes-and-triggers.md)). |
 | WARNING **Audit check '…' raised an unexpected error: …** | An add-on bug: please report it with the message. |
@@ -157,6 +159,7 @@ Run it before you share a level, and when the game crashes and you don't know wh
 | Level › Settings | **Nickname '…' collides with another level** | Two levels (also of another .blend of the project) have the same 3-letter vis nickname. Set a unique **Vis Nickname**. |
 | Level › Settings | **'…' already has level files (another .blend?): exporting overwrites them** | Another level with this name was exported before. Rename yours unless you mean to replace it. |
 | Level › Settings › Sound & Music | **Bank 1 and Bank 2 are the same** | Pick two different banks (or none). |
+| OpenGOAL Particles | Red and grey lines under **Part File**, **Part Group** and **Particle Settings** | See [Particles › Troubleshooting](particles.md#troubleshooting). |
 | Build & Play | **N mesh(es) outside Geometry aren't exported** | Click **Move to Geometry**. |
 | Level › Settings › Visuals | **Slot N: the mood's time of day and an effect both use it** | The level's mood uses that slot in its timeline and its mood function has an effect on it: they fight. Turn the slot off in the timeline, or move the effect (see [Moods](moods.md)). |
 | Level › Settings › Visuals | **Slot N (Light switch / Cave Crystal) won't light** | Those actors set the slot, but the level's mood function doesn't copy it: add a **Triggered slot** effect on it (a vanilla function never does). |
@@ -192,6 +195,18 @@ are advice. Every check and its fix: [Custom actors › Checks and troubleshooti
   loaded**.
 - On an official OpenGOAL release, custom actors placed in a custom level only showed in testing with the game's
   "all actors" option on.
+
+---
+
+## Particles
+
+The **OpenGOAL Particles** tab checks each group and particle in its panels. Every check and its fix:
+[Particles › Troubleshooting](particles.md#troubleshooting).
+
+- A particle doesn't show: it needs `a` (alpha) and `timer`; the Particle Spawner needs **This .blend's particles**
+  and a group.
+- Particles break when a neighbour level unloads: a **With its levels** part file is used by both levels. Give each
+  level its own part file, or set it to **Always loaded**.
 
 ---
 
@@ -252,6 +267,19 @@ The build runs in the background; its messages show in Blender's status bar.
 | **Export failed: Clashes with the project: level name '…' is also a level of '…'** (or **level index N is also level '…'s**, **vis nickname '…' is also level '…'s**, **actor ids … overlap level '…'s (…): change Base Actor ID**) | Another .blend of the project (or the `"user"` section of `og-project.jsonc`) has a level with that name, index, nickname or those actor ids. | Change yours in **Level › Settings**. If the other one is an older copy of this .blend, set **Name in project** to its name ([The project file](levels.md#the-project-file)). |
 | **Export failed: level …: its parts ids A-B overlap level …'s (Level Settings > Others)** / **… must be 2969-3583 …** (groups: **709-1023**) | The level's **First particle id** / **First particle group id** overlaps another level's range, or is out of the free range. | Set it to **0** (a free block is picked) or to a free value ([Levels › Others](levels.md#others)). |
 | **Export failed: level …: no N free particle … ids left in the project** | Every free particle id is taken by the project's levels. | Remove the levels you no longer use from `og-project.jsonc` (**Level › Settings › Project Settings › Open Project File**). |
+| **Export failed: Particles: …: This .blend's particles, but no group picked** / **…: no part group '…' in this .blend** | A Particle Spawner of the level has no group, or one that is gone. | Pick its **Particle group**. |
+| **Export failed: Particles: the game's particles can't be read (…)** | The add-on reads the game's particles from the install's `goal_src`. | Check the paths (**Developer Tools › Paths**). |
+| **Export failed: Particles: group …: name '…' is a game group's: rename it (code finds groups by name)** / **… is also a group of '…' (another .blend of the project)** | Groups are found by name. | Rename the group ([Particles](particles.md#part-group)). |
+| **Export failed: Particles: part file '…' is also one of '…' (another .blend of the project): rename it** | Two .blends have a part file of that name. | Rename one. |
+| **Export failed: Particles: particle …: id N is also set on particle …** (groups too) / **… id N is one of the game's (free: …)** / **… is past the table (…; Level > Project Settings)** / **… is also used by …** | An id set by hand clashes. | Set it to 0 (auto) or a free id. |
+| **Export failed: Particles: particle …: its id (set by hand) would be defined in … and …: leave it automatic** | The particle is used by two part files (or a file and a level): one id can't be defined twice. | Set its **Id** to 0. |
+| **Export failed: Particles: …: particle …: command …: its code isn't in the game's source** / **its code wasn't read from …** / **its code uses … (…), which isn't loaded with it** | That command can't be copied with the particle code. | Use another command, or remove it. |
+| **Export failed: Particles: …: command … launches the game's particle N, which isn't loaded with this code: add it to the .blend (Particles > Import, or Group From Game copies it)** | The command's code launches a game particle by id. | Import that particle (**Import Game Particles**). |
+| **Export failed: Particles: …: particle '…' isn't here: the game's launcher N isn't loaded with it** | A part or next-launcher names a game launcher (a number) that isn't in the .blend nor always loaded. | Import it, or pick a particle of the .blend. |
+| **Export failed: Particles: part file …: no N free particle parts / groups ids left in the project (table size N: Level > Project Settings)** | The project's free ids are used up. | Remove unused levels / part files from `og-project.jsonc`, or (bigger engine tables only) raise the table sizes. |
+| **Export failed: …. N particle / M group ids of them are the level's copies of the game's groups: Developer Tools > Build Settings > Game particles > "Include the game's -part files" needs none (or raise the id table sizes: Level > Project Settings)** | The level's range is too small with the copies of the game's groups. | Switch **Game particles** to **Include the game's -part files**, or free ids. |
+| **Export failed: Particles: group …: its name is the level's copy of the game's …: rename it** / **level …: its copy of … would be named like the game's group …** | A copy `<level>-<group>` clashes with a group name. | Rename your group, or the level. |
+| **Export failed: Particles: level '…': its part file …-part.gc would be named like the game's: rename the level (or …)** | Levels named `target`, `collectables`, `weather`, `progress`, `flut`, `racer`, `robotboss`, `sage-finalboss` can't have a level part file. | Rename the level (or follow the message). |
 | **Export failed: Level mood: its mood … isn't defined …** / **its mood function … isn't defined …** | The level's Custom mood / mood function isn't an exported mood of this .blend or of another .blend of the project (the game would crash loading the level). | Pick an existing one in **Level › Settings › Visuals**, or tick **Export** on that mood ([Moods](moods.md)). |
 | **Export failed: level-info.gc entry of '…' not written: …** / **load-boundary-data.gc block of '…' not written: …** | Text you typed (load commands, checkpoint commands / flags, mood / ocean names, load boundary commands) has an unclosed `(` or `"`, or a `)` too many. These files are shared by every level, so the export stops. | Fix the text the message names. |
 | **GOALC isn't running. Run Export & Compile first …** | **Launch Game** needs a running GOALC. | Click **Export & Compile** first. |

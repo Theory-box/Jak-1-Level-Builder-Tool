@@ -59,6 +59,14 @@ GUIDE = {
     "OG_PT_ca_life": ("custom-actors", "idle--death"),
     "OG_PT_ca_exploder": ("custom-actors", "exploder-joints"),
     "OG_PT_ca_build": ("custom-actors", "build-settings"),
+    # the OpenGOAL Particles tab
+    "OG_PT_part_preview": ("particles", "previewing"),
+    "OG_PT_part_lists": ("particles", "part-files--groups"),
+    "OG_PT_part_file": ("particles", "part-file"),
+    "OG_PT_part_group": ("particles", "part-group"),
+    "OG_PT_part_items": ("particles", "parts"),
+    "OG_PT_part_particles": ("particles", "particles-1"),      # (the "### Particles" heading: # Particles is first)
+    "OG_PT_part_particle": ("particles", "particle-settings"),
 }
 
 
