@@ -17,6 +17,11 @@ Once a feature is part of a release, it'll get removed from here.
 
 ---
 
+## Mesh menu based on the type only
+A mesh that's a load boundary still show collision and navmesh menu. If a mesh has been set to a specific type (ocean, preview, load boundary, etc) only the menus relevant to that type should be visible.
+
+---
+
 ## Visual overlay for 1 to 1 rendering
 (this section is under construction)
 
