@@ -17,6 +17,7 @@ _COL_PATH_CAMERAS             = ("Cameras",)
 _COL_PATH_SPAWNS              = ("Spawns",)
 _COL_PATH_SOUND_EMITTERS      = ("Sound Emitters",)
 _COL_PATH_WATER               = ("Water Volumes",)
+_COL_PATH_GEO                 = ("Geometry",)     # where sorted meshes go (their own folders in it are kept)
 _COL_PATH_GEO_SOLID           = ("Geometry", "Solid")
 _COL_PATH_GEO_COLLISION       = ("Geometry", "Collision Only")
 _COL_PATH_GEO_VISUAL          = ("Geometry", "Visual Only")
@@ -379,7 +380,7 @@ def _classify_object(obj):
     name = obj.name
     otype = obj.type
 
-    # ── Meshes → Geometry/Solid (default) ───────────────────────────────────
+    # ── Meshes → Geometry (default; any folder inside it is kept) ───────────
     # VOL_ meshes are trigger volumes — they live in Triggers, not Geometry
     # NAVMESH_ meshes live in NavMeshes
     # Preview/viz meshes (og_preview_mesh or og_waypoint_preview_mesh) are
@@ -393,7 +394,7 @@ def _classify_object(obj):
             return _COL_PATH_TRIGGERS
         if name.startswith("NAVMESH_") or obj.get("og_navmesh", False):
             return _COL_PATH_NAVMESHES
-        return _COL_PATH_GEO_SOLID
+        return _COL_PATH_GEO
 
     # ── Empties by name prefix ───────────────────────────────────────────────
     if otype == "EMPTY":
@@ -438,6 +439,72 @@ def _classify_object(obj):
         return None
 
     return None  # Any other type — leave in place
+
+
+# ── Meshes used by another feature (never moved into Geometry) ──────────────
+# Sort & Clean / Move to Geometry / Unmark NavMesh only move plain level
+# geometry: a mesh of the level's tree, not in one of these collections (or a
+# skip_export one: ocean, preview, time-of-day, custom actors, the user's
+# Disable Export folders ...), without these names / tags, not an ocean grid,
+# a custom actor's mesh or a mesh parented to an actor.
+_FEATURE_COL_SEGMENTS = ("Ocean", "Preview Meshes", "Time of Day", "Export As", "Custom Actors")
+_FEATURE_MESH_PREFIXES = ("VOL_", "WATER_", "CPVOL_", "NAVMESH_", "LOADBND_", "OCEAN_",
+                          "OG_BakeCombined", "og-camera-stub")
+_FEATURE_MESH_TAGS = ("og_preview_mesh", "og_waypoint_preview_mesh", "og_navmesh", "og_vertex_export_etype",
+                      "og_ca_main", "og_ca_nav")
+
+
+def _feature_cols(level_col):
+    """The level's collections whose meshes stay where they are (a feature's
+    or skip_export, with everything inside them)."""
+    out = set()
+
+    def walk(c, inside):
+        for ch in c.children:
+            seg = ch.name.rsplit(".", 1)[-1]
+            prot = inside or _col_is_no_export(ch) or seg in _FEATURE_COL_SEGMENTS
+            if prot:
+                out.add(ch)
+            walk(ch, prot)
+    if level_col is not None:
+        walk(level_col, False)
+    return out
+
+
+def mesh_feature_use(obj, level_col, feature_cols=None, ignore_tags=()):
+    """Why obj isn't plain level geometry ("" = it is: Sort & Clean / Move to
+    Geometry may put it in the level's Geometry). feature_cols: _feature_cols
+    (level_col), worked out once by callers looping over many objects."""
+    if obj.type != "MESH":
+        return "not a mesh"
+    if obj.name.startswith(_FEATURE_MESH_PREFIXES):
+        return "add-on helper (" + obj.name.split("_", 1)[0] + "_)"
+    for k in _FEATURE_MESH_TAGS:
+        if k not in ignore_tags and obj.get(k):
+            return f"tagged {k}"
+    if any(getattr(x, "grid", None) == obj for sc in bpy.data.scenes for x in getattr(sc, "og_oceans", ())):
+        return "ocean map grid"
+    if getattr(obj, "og_vol_links", None) is not None and len(obj.og_vol_links):
+        return "volume"
+    for sc in bpy.data.scenes:
+        for a in getattr(sc, "og_custom_actors", ()):
+            c = getattr(a, "collection", None)
+            if c is not None and obj.name in c.all_objects:
+                return "custom actor mesh"
+    p = obj.parent
+    if p is not None and (p.name.startswith("ACTOR_") or p.type == "ARMATURE"):
+        return "parented to " + p.name
+    if level_col is None:
+        return "no level"
+    tree = {level_col, *level_col.children_recursive}
+    cols = [c for c in obj.users_collection if c in tree]
+    if not cols:
+        return "outside the level"
+    fc = _feature_cols(level_col) if feature_cols is None else feature_cols
+    hit = next((c for c in cols if c in fc), None)
+    if hit is not None:
+        return "in " + hit.name
+    return ""
 
 
 def _get_level_prop(scene, key, default=None):

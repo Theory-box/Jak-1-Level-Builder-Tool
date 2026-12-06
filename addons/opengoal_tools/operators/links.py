@@ -16,7 +16,7 @@ from bpy.types import Operator
 from ..data import _actor_remove_link
 from ..collections import (
     _level_objects, _link_object_to_sub_collection, _COL_PATH_WAYPOINTS, _COL_PATH_NAVMESHES,
-    _COL_PATH_GEO_SOLID,
+    _COL_PATH_GEO,
 )
 from ..export import (
     _vol_links, _vol_has_link_to, _rename_vol_for_links, _vol_remove_link_to, _clean_orphaned_vol_links, log,
@@ -49,17 +49,24 @@ class OG_OT_UnmarkNavMesh(Operator):
     bl_idname = "og.unmark_navmesh"
     bl_options = {"REGISTER", "UNDO"}
     bl_label  = "Unmark NavMesh"
-    bl_description = "Remove navmesh tag and move out of NavMeshes sub-collection into Geometry/Solid"
+    bl_description = "Remove navmesh tag and move out of NavMeshes sub-collection into Geometry"
     def execute(self, ctx):
+        from ..collections import _active_level_col, mesh_feature_use
+        from ..export.glb import find_sub_collection
         count = 0
+        lv = _active_level_col(ctx.scene)
         for o in ctx.selected_objects:
             if "og_navmesh" in o:
                 del o["og_navmesh"]
                 # Strip NAVMESH_ prefix if present
                 if o.name.startswith("NAVMESH_"):
                     o.name = o.name[len("NAVMESH_"):]
-                # Move to Geometry/Solid
-                _link_object_to_sub_collection(ctx.scene, o, *_COL_PATH_GEO_SOLID)
+                # Move to Geometry: a plain mesh of the active level only (one of
+                # another level, outside it or used by another feature stays put;
+                # one already in a Geometry folder too)
+                geo = find_sub_collection(lv, *_COL_PATH_GEO) if lv is not None else None
+                if not mesh_feature_use(o, lv) and not (geo is not None and o.name in geo.all_objects):
+                    _link_object_to_sub_collection(ctx.scene, o, *_COL_PATH_GEO)
                 count += 1
         self.report({"INFO"}, f"Untagged {count} object(s)")
         return {"FINISHED"}
