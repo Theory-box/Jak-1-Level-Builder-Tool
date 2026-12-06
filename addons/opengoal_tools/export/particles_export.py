@@ -521,12 +521,15 @@ def _strip_gds(names, keep=None):
 
 def _sync_gd(gd, lname, want, mine):
     """A level's .gd lists exactly its part files (want) among this .blend's (mine), before <level>-obs.o."""
+    from .paths import obs_stem
+    obs_o = f'"{obs_stem(lname)}.o"'
+
     def fn(t):
         lines = [l for l in t.splitlines(True) if not any(f'"{n}"' in l and n not in want for n in mine)]
         have = "".join(lines)
         miss = [n for n in want if f'"{n}"' not in have]
         if miss:
-            at = next((i for i, l in enumerate(lines) if f'"{lname}-obs.o"' in l), None)
+            at = next((i for i, l in enumerate(lines) if obs_o in l), None)
             if at is None:
                 return "".join(lines)
             lines[at:at] = [f'  "{n}"\n' for n in miss]

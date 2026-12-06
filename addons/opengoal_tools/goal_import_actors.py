@@ -669,12 +669,13 @@ def import_actors(ctx, entries):
                     re.search(r"\(pickup-type " + re.escape(etype) + r"\)", str(ei[1])):
                 rest.pop("eco-info")                     # an eco / orb pickup: its own etype
             # scale: game (x, y, z) -> Blender (x, z, y)
-            sc = rest.get("scale")
-            if sc is not None and db.panel_exports(etype, "scale"):
-                v = _scalars(sc)
-                if len(v) >= 3:
-                    o.scale = (float(v[0]), float(v[2]), float(v[1]))
-                    rest.pop("scale")
+            for sk in ("scale", "scale-override"):       # (scale-override: mod-base, any actor)
+                sc = rest.get(sk)
+                if sc is not None and db.panel_exports(etype, "scale"):
+                    v = _scalars(sc)
+                    if len(v) >= 3:
+                        o.scale = (float(v[0]), float(v[2]), float(v[1]))
+                        rest.pop(sk)
             # paths
             # (path1..path8 too: as a custom row their w stayed in game units)
             for k in [k for k in rest if re.fullmatch(r"path[a-z0-9]?|pathspawn", k) and _ltype(rest[k]) in ("vector4m", "vector")]:

@@ -16,6 +16,7 @@ from ..data import ETYPE_CODE, ETYPE_AG, ETYPE_EXTRAS_AG, GAME_GD_FILES
 
 # Cross-module imports (siblings in the export package)
 from .paths import (
+    obs_stem,
     _game_gp,
     log,
     _goal_src,
@@ -141,7 +142,7 @@ def discover_custom_levels():
                 "has_glb":   (d / f"{name}.glb").exists(),
                 "has_jsonc": (d / f"{name}.jsonc").exists(),
                 "has_gd":    bool(gds),
-                "has_obs":   (goal_levels / name / f"{name}-obs.gc").exists(),
+                "has_obs":   (goal_levels / name / f"{obs_stem(name)}.gc").exists(),
                 "has_gp":    name in gp_names,
                 "nick":      nick,
                 "dgo":       dgo,
@@ -278,7 +279,7 @@ def prune_orphaned_levels():
         if name in pruned:
             continue
         gd_path  = _levels_dir() / name / gd_rel
-        obs_path = _goal_src() / "levels" / name / f"{name}-obs.gc"
+        obs_path = _goal_src() / "levels" / name / f"{obs_stem(name)}.gc"
         if (not gd_path.exists()) or (not obs_path.exists()):
             _strip_level_registrations(name)
             pruned.append(name)

@@ -15,7 +15,7 @@ from bpy.types import Panel, Operator
 from pathlib import Path
 from ..data import VERTEX_EXPORT_TYPES
 from ..collections import (
-    _active_level_col, _link_object_to_sub_collection, _COL_PATH_EXPORT_AS, _COL_PATH_GEO_SOLID,
+    _active_level_col, _link_object_to_sub_collection, _COL_PATH_EXPORT_AS, _COL_PATH_GEO,
 )
 from ..export import _lname, _ldir, _goal_src, _level_info, _game_gp, _entity_gc
 from ..export.writers import _effective_nick
@@ -243,7 +243,7 @@ class OG_OT_GlbExportSettings(Operator):
 
 class OG_OT_MoveToGeometry(Operator):
     """Move the level's meshes that are outside the Geometry collection into
-    Geometry / Solid so they are exported"""
+    Geometry so they are exported"""
     bl_idname  = "og.move_to_geometry"
     bl_label   = "Move to Geometry"
     bl_options = {"REGISTER", "UNDO"}
@@ -253,7 +253,7 @@ class OG_OT_MoveToGeometry(Operator):
         level_col = _active_level_col(ctx.scene)
         objs = stray_meshes(level_col)
         for o in objs:
-            _link_object_to_sub_collection(ctx.scene, o, *_COL_PATH_GEO_SOLID)
+            _link_object_to_sub_collection(ctx.scene, o, *_COL_PATH_GEO)
         self.report({"INFO"}, f"Moved {len(objs)} mesh(es) to Geometry")
         return {"FINISHED"}
 
@@ -529,6 +529,11 @@ class OG_PT_DevTools(Panel):
 
         layout.separator()
 
+        layout.label(text="Levels", icon="SCENE_DATA")
+        layout.box().prop(props, "og_auto_switch_level")
+
+        layout.separator()
+
         # Build — what goes into the level's .gd / .jsonc
         layout.label(text="Build Settings", icon="MODIFIER")
         box = layout.box()
@@ -546,6 +551,12 @@ class OG_PT_DevTools(Panel):
                         else "This OpenGOAL predates built-in cameras (needs v0.3.4+)"),
                   icon="CHECKMARK" if builtin_cameras_supported() else "INFO")
         sub.label(text=f"Exporting cameras as: {camera_system(ctx.scene)}")
+        box.prop(props, "og_scale_export")
+        if props.og_scale_export == "AUTO":
+            from ..export.scene import scale_mode
+            sub = box.column(); sub.scale_y = 0.8
+            sub.label(text={"OVERRIDE": "Exporting scale as scale-override (mod-base)",
+                            "SUPPORTED": "Exporting scale only on supported actors"}[scale_mode(ctx.scene)])
         from ..export_filter import draw as _draw_filter
         _draw_filter(box, ctx.scene)
 
@@ -591,7 +602,10 @@ class OG_PT_DevTools(Panel):
             self._btn(col2, f"{name}.glb",        "FILE_3D",     str(ldir / f"{name}.glb"),   is_file=True)
             nick = _effective_nick(scene, name)   # same name write_gd uses
             self._btn(col2, f"{nick}.gd",  "FILE_SCRIPT", str(ldir / f"{nick}.gd"), is_file=True)
-            self._btn(col2, f"{name}-obs.gc",     "FILE_SCRIPT", str(goal_level / f"{name}-obs.gc"), is_file=True)
+            from ..export.paths import obs_stem
+            lc = _active_level_col(scene) if scene is not None else None
+            obs = obs_stem(name, lc) if lc is not None else f"{name}-obs"     # (no file lookup per redraw)
+            self._btn(col2, f"{obs}.gc",     "FILE_SCRIPT", str(goal_level / f"{obs}.gc"), is_file=True)
             if (goal_level / f"{name}-part.gc").exists():
                 self._btn(col2, f"{name}-part.gc", "FILE_SCRIPT", str(goal_level / f"{name}-part.gc"), is_file=True)
 

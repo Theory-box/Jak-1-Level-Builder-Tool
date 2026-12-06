@@ -79,8 +79,8 @@ def _og_managed_object(obj):
         return True
     if n.endswith("_CAM"):
         return True
-    # Any mesh object gets collision/lightbake controls
-    if obj.type == "MESH":
+    # Any mesh object gets collision/lightbake controls, any curve the Path sub-panel
+    if obj.type in ("MESH", "CURVE"):
         return True
     return False
 
@@ -792,6 +792,8 @@ class OG_PT_SelectedObject(Panel):
             layout.label(text=name, icon="CAMERA_DATA")
         elif sel.type == "MESH":
             layout.label(text=name, icon="MOD_MESHDEFORM" if (sel.get("og_navmesh") or name.startswith("NAVMESH_")) else "MESH_DATA")
+        elif sel.type == "CURVE":
+            layout.label(text=name, icon="CURVE_DATA")
         else:
             layout.label(text=name, icon="OBJECT_DATA")
 
@@ -833,8 +835,48 @@ class OG_PT_SelectedNavMeshTag(Panel):
         return sel is not None and sel.type == "MESH"
 
     def draw(self, ctx):
-        _draw_selected_mesh_navtag(self.layout, ctx.active_object)
+        sel = ctx.active_object
+        _draw_selected_mesh_navtag(self.layout, sel)
+        if not sel.name.startswith(("VOL_", "CPVOL_")):
+            from ..link_utils import draw_link_utils
+            draw_link_utils(self.layout, ctx, "NAV", sel)
 
+
+
+class OG_PT_SelectedPathCurve(Panel):
+    bl_label       = "Path"
+    bl_idname      = "OG_PT_selected_path_curve"
+    bl_space_type  = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category    = "OpenGOAL"
+    bl_parent_id   = "OG_PT_selected_object"
+    bl_options     = {"DEFAULT_CLOSED"}
+
+    @classmethod
+    def poll(cls, ctx):
+        sel = ctx.active_object
+        return sel is not None and sel.type == "CURVE"
+
+    def draw(self, ctx):
+        layout = self.layout
+        sel = ctx.active_object
+        users = _scan_cached(("curve_users", ctx.scene.name, sel.name), lambda: sorted(
+            o.name for o in ctx.scene.objects if is_actor(o) and any(
+                s.obj is sel for lst in [o.og_waypoint_sources] + [x.sources for x in o.og_extra_paths] for s in lst)))
+        if users:
+            col = layout.column(align=True)
+            col.label(text=f"Path of {len(users)} actor(s):", icon="LINKED")
+            for n in users[:6]:
+                r = col.row(align=True)
+                r.label(text=f"  {n}")
+                r.operator("og.select_and_frame", text="", icon="VIEWZOOM").obj_name = n
+            if len(users) > 6:
+                col.label(text=f"  … and {len(users) - 6} more")
+        else:
+            h = layout.row(); h.enabled = False
+            h.label(text="Not the path of any actor yet", icon="INFO")
+        from ..link_utils import draw_link_utils
+        draw_link_utils(layout, ctx, "PATH", sel)
 
 
 def _draw_actor_links(layout, obj, scene, etype):
@@ -1232,6 +1274,7 @@ CLASSES = (
     OG_PT_SelectedObject,
     OG_PT_SelectedCollision,
     OG_PT_SelectedNavMeshTag,
+    OG_PT_SelectedPathCurve,
     OG_PT_MeshPreviewSettings,
     OG_PT_LoadBoundarySettings,
     OG_PT_SelectedLumps,

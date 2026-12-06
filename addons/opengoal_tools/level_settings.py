@@ -70,6 +70,11 @@ class OGLevelSettings(bpy.types.PropertyGroup):
         description="Empty (sphere): its position and size (display size x scale) are the level's bsphere. "
                     "The camera code uses it to find the level you're nearest to, which drives mood and sky "
                     "blending between levels. Empty field = computed from the checkpoints")
+    obs_name: StringProperty(
+        name="Object File Name", default="",
+        description="Name of the GOAL file the addon writes for this level (goal_src/levels/<level>/<name>.gc, "
+                    "listed in its .gd and game.gp). Blank: <level>-obs. Set it to keep your own <level>-obs.gc: "
+                    "the addon then never writes over it (Always Include adds yours to the build)")
     tasks: CollectionProperty(type=OGTaskRow)
     load_cmds: CollectionProperty(type=OGCommandRow)
     alt_load_cmds: CollectionProperty(type=OGCommandRow)
