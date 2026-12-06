@@ -59,7 +59,7 @@ The message bar lists what was connected. Turn the preference off in **Edit › 
 
 Each actor is drawn as an empty with a shape and colour from the add-on's database (cube for platforms, sphere for most others, and so on). The colour shows the category. Custom types are small and yellow-green. A placed custom actor (OpenGOAL Actors tab) shows its own model as its preview, and its settings are those of its template ([Custom actors](custom-actors.md#templates)). Some actors whose rotation matters also show their axes. Some actors can only be turned around certain axes, and Blender locks the others for you.
 
-You can move, rotate and scale the empty like any object. The empty's scale is exported for actors that read it, and whenever it isn't 1.
+You can move, rotate and scale the empty like any object. When it isn't 1, the empty's scale is exported for the actors whose code reads it, and on mod-base for any actor (as `scale-override`). **Developer Tools › Addon Settings › Build Settings › Scale export** changes this ([Developer Tools](developer-tools.md#build-settings)).
 
 ### Preview models
 

@@ -158,6 +158,8 @@ Run it before you share a level, and when the game crashes and you don't know wh
 | Level › Settings | **Level index N collides with another level** | Two levels (of this .blend or of another .blend of the [project](levels.md#the-project-file)) have the same **Level Index**. Give each a unique one (100 and up). |
 | Level › Settings | **Nickname '…' collides with another level** | Two levels (also of another .blend of the project) have the same 3-letter vis nickname. Set a unique **Vis Nickname**. |
 | Level › Settings | **'…' already has level files (another .blend?): exporting overwrites them** | Another level with this name was exported before. Rename yours unless you mean to replace it. |
+| Level › Settings › Others | **….gc wasn't written by the addon: exporting overwrites it** | The level's object file exists and is yours (or another tool's). Give the add-on's file another **Object File Name** and add yours with Always Include (see [Your own object file](levels.md#your-own-object-file)). |
+| Level › Settings › Others | **….gc is another file of the level: …-obs.gc is used** | **Object File Name** can't be `<level>`, `<level>-part` or `<level>-nav`: pick another name. |
 | Level › Settings › Sound & Music | **Bank 1 and Bank 2 are the same** | Pick two different banks (or none). |
 | OpenGOAL Particles | Red and grey lines under **Part File**, **Part Group** and **Particle Settings** | See [Particles › Troubleshooting](particles.md#troubleshooting). |
 | Build & Play | **N mesh(es) outside Geometry aren't exported** | Click **Move to Geometry**. |

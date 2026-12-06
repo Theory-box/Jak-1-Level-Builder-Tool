@@ -33,6 +33,7 @@ GUIDE = {
     "OG_PT_actor_navmesh": ("enemies-and-navmesh", "nav-meshes"),
     "OG_PT_navmesh_info": ("enemies-and-navmesh", "nav-meshes"),
     "OG_PT_selected_navmesh_tag": ("enemies-and-navmesh", "nav-meshes"),
+    "OG_PT_selected_path_curve": ("paths-and-platforms", "link-actors-from-the-curve"),
     "OG_PT_actor_nav_behaviour": ("enemies-and-navmesh", "nav-behaviour-waking-up-and-aggro"),
     "OG_PT_actor_battlecontroller": ("enemies-and-navmesh", "battle-controller-ambushes"),
     "OG_PT_actor_platform": ("paths-and-platforms", "platforms"),

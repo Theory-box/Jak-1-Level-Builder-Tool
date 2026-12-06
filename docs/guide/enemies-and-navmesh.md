@@ -40,7 +40,7 @@ A nav-mesh is a simple, flat-ish mesh that covers the floor a nav-enemy may walk
 
 **By hand**
 
-Model a low-poly mesh over the walkable floor, then select it and click **Mark as NavMesh** in **Object Settings › NavMesh** (the NavMesh Tag box). This adds the `NAVMESH_` prefix, moves it to the NavMeshes collection and gives it the nav materials. **Unmark as NavMesh** undoes it (the mesh goes back to Geometry / Solid).
+Model a low-poly mesh over the walkable floor, then select it and click **Mark as NavMesh** in **Object Settings › NavMesh** (the NavMesh Tag box). This adds the `NAVMESH_` prefix, moves it to the NavMeshes collection and gives it the nav materials. **Unmark as NavMesh** undoes it (a mesh of the active level goes back to Geometry, unless it is already in a folder of Geometry or is used for something else, see [Geometry](geometry.md#what-isnt-moved-into-geometry)).
 
 Linking any mesh to an enemy (below) also turns it into a nav-mesh.
 
@@ -57,6 +57,33 @@ says how many other actors use it), and its triangle count.
 ### Share one mesh between several enemies
 
 Many enemies can stand on the same nav-mesh. If you link the same mesh to several enemies, the NavMesh panel warns that the mesh *is built once per actor*. Click **Make other connected actors use this as nav-mesh-actor**: the other enemies lose their direct link and get a `nav-mesh-actor` link to this one instead, so the mesh is exported once.
+
+### Link many actors at once (Link Actors)
+
+Select a mesh (any mesh but a `VOL_` / `CPVOL_` volume) and open **Object Settings › NavMesh › Link Actors**. It links
+several actors to the mesh in one click, already shared the way above:
+
+1. Select the actors, then shift-click the mesh last so it is the active object (the panel shows the active
+   object's settings). Or click **Find Actors On It** (below).
+2. The list shows the selected actors that can connect: nav-mesh users (nav-enemies ...) and the actors other nav
+   users avoid (those with a `nav-mesh-actor` link slot). Each row says what will happen:
+   - **direct link** (pin): this actor gets the mesh as its nav-mesh, or already has it,
+   - **already linked**: it already uses the mesh, directly or through a `nav-mesh-actor` link,
+   - **nav-mesh-actor → ...**: it gets a `nav-mesh-actor` link to the actor with the direct link (its own direct
+     link, if it had one, is removed).
+3. The arrow on a row puts that actor in the top slot: it gets the direct link. **X** leaves an actor out (it
+   deselects it).
+4. Click **Add All Selected (N)** (N: the actors that change). Ctrl+Z undoes it.
+
+The direct link goes to the actor already using the mesh (the top slot if several do; a grey line *Already used by
+...* names it when it isn't selected). When none does, it goes to the top slot: by default the first nav-mesh user by
+name.
+
+**Find Actors On It** selects the level's actors that can connect and whose origin is within the distance next to
+it (**5 m** by default) of the mesh, deselects everything else and keeps the mesh active. Leave out the ones you don't
+want, then click **Add All Selected**.
+
+The same tools are on curves, for paths: see [Paths & platforms](paths-and-platforms.md#link-actors-from-the-curve).
 
 ### Jump faces (NAV materials)
 
@@ -78,7 +105,13 @@ Nav-spheres are round areas the mesh's enemies steer around (a pillar, a tree). 
 
 - **New** adds a sphere empty `NAVSPHERE_...` at the 3D cursor.
 - **Add Empty** uses an existing empty.
-- The radius is the empty's display size × its scale (shown as **r ... m**). **X** removes it from the list (the empty stays); the bin also deletes the empty.
+- **Add All Selected (N)** adds the selected empties at once (select them, then shift-click the nav-mesh or the
+  enemy last so its panel shows). The list under it shows which (with their radius):
+  the add-on's `NAVSPHERE_` empties and plain empties. Actors, waypoints, cameras, checkpoints, load boundaries,
+  positions an actor points at, custom actors' spheres, level bounding spheres, empties parented to an actor and
+  empties already in the list are left out.
+- The radius is the empty's display size × its scale (shown as **r ... m**). The select button (mouse pointer) on its row
+  selects and frames the sphere. **X** removes it from the list (the empty stays); the bin also deletes the empty.
 
 None by default.
 

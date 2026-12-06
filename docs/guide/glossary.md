@@ -8,7 +8,8 @@ Short definitions of the words OpenGOAL modding and this guide use, in alphabeti
 
 **-obs.gc** — The GOAL code file the add-on writes for each level, `goal_src/jak1/levels/<level>/<level>-obs.gc`.
 It holds the code of the level's triggers and edited actors and is compiled with the level. "obs" is the game's own
-name for a level's object code (`village-obs.gc` ...).
+name for a level's object code (`village-obs.gc` ...). **Level › Settings › Others › Object File Name** gives it
+another name ([Levels](levels.md#your-own-object-file)).
 
 **Actor / entity** — Something placed in a level that the game runs: an enemy, a platform, a crate, an NPC. In the
 game's files it's an *entity* (a record with a type, a position and lumps); when the level loads, each

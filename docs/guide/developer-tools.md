@@ -17,7 +17,7 @@ and **Quick Open**.
 
 **Clean Files** deletes the files the add-on generated for the active level, so the next build writes them all fresh:
 
-- `goal_src/jak1/levels/<level>/<level>-obs.gc` (the level's code)
+- `goal_src/jak1/levels/<level>/<level>-obs.gc` (the level's code; its **Object File Name** when set)
 - `custom_assets/jak1/levels/<level>/<level>.jsonc` and `<level>.glb`
 - every `.gd` file in that folder
 
@@ -99,6 +99,12 @@ How long **Launch Game** / **Build & Play** wait while starting the game. Raise 
 | **GK Boot Wait (s)** | 4.0 | Seconds to wait after starting the game before talking to it. Raise it if Launch Game hangs at "Waiting for version..." on a cold start. |
 | **Listener Settle (s)** | 2.0 | Seconds between connecting to the game and sending the spawn. Raise it if the spawn sometimes doesn't happen. |
 
+### Levels
+
+| Option | Default | What it does |
+|---|---|---|
+| **Switch level on selection** | Off | Selecting an object of another level (an actor, checkpoint, load boundary, a mesh of its Geometry ...) makes that level the [active level](levels.md#several-levels-in-one-blend). An object that is in no level, or also in the active level, doesn't switch. It only looks when the active object changes. |
+
 ### Build Settings
 
 | Option | Default | What it does |
@@ -109,6 +115,7 @@ How long **Launch Game** / **Build & Play** wait while starting the game. Raise 
 | **Leftover levels (N)** | — | Levels registered in `game.gp` that aren't levels of this .blend (levels of your other .blend files show here too). The **X** button removes that level's files and its `game.gp` / level-info / load boundary entries after asking. Only remove levels no other .blend uses. |
 | **Camera system** | Auto | **Auto**: built-in camera entities when this OpenGOAL supports them (v0.3.4+), else the legacy camera actors. **Built-in**: the level .jsonc's `cameras` (pvol / cut-out volumes, flags, path cameras). **Legacy**: `camera-marker` + `camera-trigger` actors, works on any version. The lines under it say what your OpenGOAL supports and what is used. See [Cameras](cameras.md). |
 | **Game particles** | Copy only the used groups into the level | How a level gets the game's particle groups its Particle Spawners / custom actors use. **Copy only the used groups into the level**: the level's own part file (`<level>-part.gc`, loaded before its -obs) gets copies of just those groups, named `<level>-<group>`, with ids from the level's particle range: no game `-part.o` for them, no clash with the vanilla level loaded next to it. Custom actors with their code in their own file / always loaded, or their own code text, and Custom particles spawners keep the game's files. **Include the game's -part files**: the level's .gd lists the game's whole particle files (the old way). See [Particles](particles.md#where-the-code-goes). |
+| **Scale export** | Auto | How the scale of actor empties is exported. **Supported actors**: only actors whose own code reads their scale get a `scale` lump (eco-door, citb-plat, orbit-plat, sharkey ...); the others' scale is left out. **As scale-override**: those get `scale`, any other scaled actor gets a `scale-override` lump, which mod-base's `entity.gc` uses to scale any actor. **Scale on all**: every scaled actor gets `scale` (the old way; most actors ignore it). **Auto**: **As scale-override** when this OpenGOAL's `entity.gc` reads `scale-override` (mod-base), else **Supported actors**; the line under it says which. A scale of 1 isn't exported (except on the few actors that always need one). Import Settings copies it with Build Settings. |
 | **Export Filter** *(advanced)* | Off | Leave parts out of the export, for testing. See below. |
 
 #### Export Filter
@@ -148,6 +155,7 @@ How OpenGOAL is detected:
 | Built-in cameras | Release v0.3.4+, or any dev build |
 | Boot straight into the spawn (mod-settings.gc) | mod-base |
 | Custom tasks | mod-base |
+| Scale any actor (scale-override, mod-base) | mod-base (its `entity.gc` reads `scale-override`) |
 | Time of day | Release v0.3.8+, or an up to date jak-project / mod-base clone |
 
 | Control | What it does |
@@ -215,7 +223,7 @@ file doesn't exist (yet); greyed out means the path isn't known.
 | **&lt;level&gt;/** | The active level's folder in `custom_assets/jak1/levels/` |
 | **&lt;level&gt;.jsonc** / **&lt;level&gt;.glb** | The level's entity file / geometry |
 | **&lt;nick&gt;.gd** | The level's DGO file list (named after its vis nickname) |
-| **&lt;level&gt;-obs.gc** | The level's generated GOAL code |
+| **&lt;level&gt;-obs.gc** | The level's generated GOAL code (its **Object File Name** when set, see [Levels](levels.md#others)) |
 | **custom_assets/** | `custom_assets/jak1/levels/` (all custom levels) |
 | **Game logs** | `<data>/log/` (the game's and GOALC's logs) |
 | **startup.gc** | `goal_src/user/blender/startup.gc`, the commands GOALC runs when it starts |
