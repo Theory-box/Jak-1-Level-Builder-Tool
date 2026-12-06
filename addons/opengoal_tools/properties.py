@@ -747,6 +747,10 @@ class OGProperties(PropertyGroup):
         default=False,
         description="Spawn waypoint at the actor current position instead of the 3D cursor",
     )
+    link_scan_dist: FloatProperty(
+        name="Distance", default=5.0, min=0.0, soft_max=50.0, unit="LENGTH",
+        description="Find Actors On It (NavMesh / Path > Link Actors): how far from the mesh / curve to look",
+    )
     # Custom GOAL type spawn
     custom_type_name: StringProperty(
         name="Type Name",

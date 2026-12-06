@@ -833,7 +833,11 @@ class OG_PT_SelectedNavMeshTag(Panel):
         return sel is not None and sel.type == "MESH"
 
     def draw(self, ctx):
-        _draw_selected_mesh_navtag(self.layout, ctx.active_object)
+        sel = ctx.active_object
+        _draw_selected_mesh_navtag(self.layout, sel)
+        if not sel.name.startswith(("VOL_", "CPVOL_")):
+            from ..link_utils import draw_link_utils
+            draw_link_utils(self.layout, ctx, "NAV", sel)
 
 
 

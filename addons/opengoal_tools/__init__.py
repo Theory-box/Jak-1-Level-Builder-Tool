@@ -140,6 +140,7 @@ from . import object_tools as _object_tools
 from . import export_filter as _export_filter
 from . import level_rename as _level_rename
 from . import nav_ui as _nav_ui
+from . import link_utils as _link_utils
 from . import goal_import as _goal_import
 
 from .utils import _preview_collections, _load_previews, _unload_previews
@@ -205,6 +206,7 @@ classes = (
     *_export_filter.CLASSES,
     *_level_rename.CLASSES,
     *_nav_ui.CLASSES,
+    *_link_utils.CLASSES,
 )
 
 def _lb_name_search(prefix):
@@ -249,6 +251,7 @@ def register():
     _hints.register_props()
     _object_tools.register_props()
     _nav_ui.register_props()
+    _link_utils.register_props()
     _goal_import.register_props()
     _export_filter.register_props()
     from . import required as _required
@@ -551,6 +554,7 @@ def unregister():
     _hints.unregister_props()
     _object_tools.unregister_props()
     _nav_ui.unregister_props()
+    _link_utils.unregister_props()
     _goal_import.unregister_props()
     _export_filter.unregister_props()
     from . import required as _required
