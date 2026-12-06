@@ -87,20 +87,20 @@ _OBS_CHECK: dict = {}
 
 def obs_not_ours(name, col):
     """The level's object file exists and the addon didn't write it (no
-    write_gc header): the next export would overwrite it. Checked again only
-    after the scene changed (not per redraw)."""
-    from ..custom_actors import _GEN
-    stem = obs_stem(name, col)
-    key = (_GEN[0], name, stem)
-    if _OBS_CHECK.get("key") != key:
-        p = _goal_src() / "levels" / name / f"{stem}.gc"
+    write_gc header): the next export would overwrite it. The disk is read
+    again after 2 s (the file can be edited outside Blender: the scene doesn't
+    change then) or when the file the export would write changes."""
+    import time
+    p = _goal_src() / "levels" / name / f"{obs_stem(name, col)}.gc"
+    now = time.monotonic()
+    if _OBS_CHECK.get("key") != str(p) or now - _OBS_CHECK.get("t", -1e9) > 2.0:
         try:
             with open(p, encoding="utf-8", errors="ignore") as f:
                 head = f.read(1024)
             bad = str(p) if OBS_MARK not in head else ""
         except OSError:
             bad = ""
-        _OBS_CHECK.update(key=key, val=bad)
+        _OBS_CHECK.update(key=str(p), t=now, val=bad)
     return _OBS_CHECK["val"]
 
 
