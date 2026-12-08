@@ -74,11 +74,17 @@ A mesh that's a load boundary still show collision and navmesh menu. If a mesh h
 
 ---
 
+## Auto sort spawnable in more categories
+The addon should create more categores, at least once per category that exists in the "spawn object" panel. Then a few more for a few types that have a lot of actors such as crate and money for pickups. Particles for effects
+
+---
+
 ## Modifiers on actors (mirror/array/scatter/etc)
 (this section is under construction)
   - Ability to either directly use the modifier of blender on the actor empties or have our own menu for it in object controls
   - When some modifier are present, the addon would export copies of the actors as well depending on the 
 
+---
 
 ## Better Linux support
 (this section is under construction)
