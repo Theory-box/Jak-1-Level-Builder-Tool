@@ -57,6 +57,10 @@ instead of
 Failing the build. 
 When importing these direct values, the values in the settings should either be exported the same way. Or there should be a checkbox next to the value to export it as a direct value. (and auto check it if it's detected when imported)
 Only have that option if it's a custom number.
+---
+
+## Custom model in "always include"
+Add a section for custom_models for custom art groups in the "always include" file and template
 
 ---
 
