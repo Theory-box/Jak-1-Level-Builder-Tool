@@ -230,7 +230,7 @@ EFFECT_HELP = {
     "flicker": ("The slots stay at Base; now and then one of them flares up",
                 "(a short random bump, up to Base + Strength), like the game's fires.",
                 "For: torches, campfires, lamps, candles, glowing embers."),
-    "pulse": ("The slot's strength goes up and down around Base by Up / down,",
+    "pulse": ("The slot's strength goes from Base - Swing to Base + Swing,",
               "one wave every Period.",
               "For: glowing plants or crystals, beacons, slow neon, street lamps at night."),
     "lightning": ("Now and then a flash: the sky slots switch to their flash textures and the",
@@ -1326,6 +1326,14 @@ def _grey(layout, text, icon="NONE"):
     h.label(text=text, icon=icon)
 
 
+def _draw_range(layout, lo, hi):
+    """Grey line: the values the slot really goes through (the export holds slots within 0 - 2)."""
+    held = [t for t, c in (("below 0 is held at 0", lo < 0.0), ("above 2 is held at 2", hi > 2.0)) if c]
+    r = layout.row(); r.enabled = False; r.scale_y = 0.7
+    r.label(text=f"Slot goes {max(0.0, lo):.2f} → {min(2.0, hi):.2f}" + (f" ({', '.join(held)})" if held else ""),
+            icon="INFO")
+
+
 def _draw_effect(layout, i, j, e):
     box = layout.box()
     r = box.row(align=True)
@@ -1344,8 +1352,10 @@ def _draw_effect(layout, i, j, e):
         c.prop(e, "slot", text="First slot" if k in ("flicker", "lava", "caustics") else "Slot")
     if k == "flicker":
         c.prop(e, "count"); c.prop(e, "base"); c.prop(e, "strength"); c.prop(e, "speed")
+        _draw_range(box, e.base, e.base + e.strength)
     elif k == "pulse":
-        c.prop(e, "base"); c.prop(e, "strength", text="Up / down"); c.prop(e, "period"); c.prop(e, "phase")
+        c.prop(e, "base"); c.prop(e, "strength", text="Swing (±)"); c.prop(e, "period"); c.prop(e, "phase")
+        _draw_range(box, e.base - e.strength, e.base + e.strength)
     elif k == "lightning":
         c.prop(e, "quiet")
         c.prop(e, "count", text="Flash slots")

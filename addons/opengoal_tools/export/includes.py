@@ -13,6 +13,9 @@
 #   ambients      ambient objects copied as-is into the .jsonc "ambients"
 #   cameras       built-in camera objects copied as-is into the .jsonc "cameras"
 #                 (OpenGOAL v0.3.4+)
+#   custom_models custom art groups (custom_assets/jak1/models/custom_levels/<name>.glb)
+#                 added to the .jsonc "custom_models" and as <name>-ag.go to the .gd
+#                 (names). Their (build-actor ...) line in game.gp is the user's.
 #
 # level-info.gc and game.gp entries of OTHER levels are never touched by an
 # export (each level only replaces its own block), so there are no keys for
@@ -23,7 +26,7 @@ import re
 
 import bpy
 
-KEYS = ("gd", "json_ag", "json_texture", "goal_src", "actors", "ambients", "cameras")
+KEYS = ("gd", "json_ag", "json_texture", "goal_src", "actors", "ambients", "cameras", "custom_models")
 
 TEMPLATE = """// Always-included content for this level (OpenGOAL Level Tools).
 // Everything here is ADDED to what the actors in the .blend already need.
@@ -60,6 +63,13 @@ TEMPLATE = """// Always-included content for this level (OpenGOAL Level Tools).
     //   "trans": [0.0, 2.0, 0.0, 10.0], "bsphere": [0.0, 2.0, 0.0, 15.0],
     //   "lump": {"name": "included-ambient-0", "type": "'hint", "text-id": ["enum-uint32", "(text-id fuel-cell)"], "play-mode": "'notice"}
     // },
+  ],
+  // Custom models (your own art groups: custom_assets/jak1/models/custom_levels/<name>.glb),
+  // by name: added to the level .jsonc "custom_models" and as <name>-ag.go to its .gd.
+  // Build the art group yourself with a (build-actor "<name>") line in game.gp.
+  // The level build reads the .glb: a missing file stops the export.
+  "custom_models": [
+    // "my-model",
   ],
   // Built-in cameras copied as-is into the level .jsonc (OpenGOAL v0.3.4+)
   "cameras": [
@@ -151,6 +161,15 @@ def parse(text: str) -> tuple[dict, list[str]]:
             data["goal_src"].append((v[0].strip(), v[1].strip()))
         else:
             errors.append(f"'goal_src': {v!r} must be a path or [path, dependency]")
+    for v in raw.get("custom_models") or []:
+        nm = v.strip() if isinstance(v, str) else ""
+        for suf in (".glb", "-ag.go", "-ag"):
+            if nm.endswith(suf):
+                nm = nm[:-len(suf)]
+        if not nm or not re.fullmatch(r"[A-Za-z0-9_.-]+", nm):
+            errors.append(f"'custom_models': {v!r} must be a model name")
+        elif nm not in data["custom_models"]:
+            data["custom_models"].append(nm)
     for key in ("actors", "ambients", "cameras"):
         for i, v in enumerate(raw.get(key) or []):
             if not isinstance(v, dict):

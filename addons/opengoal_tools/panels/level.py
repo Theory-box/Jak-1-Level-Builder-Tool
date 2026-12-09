@@ -243,7 +243,7 @@ class OG_PT_LevelSettings(Panel):
             from ..export.paths import obs_stem, obs_not_ours, obs_taken, clean_obs_name
             body.prop(s, "obs_name", placeholder=f"{name}-obs")
             stem = obs_stem(name, col)
-            if clean_obs_name(s.obs_name) in obs_taken(name):
+            if clean_obs_name(s.obs_name) in obs_taken(name, col):
                 w = body.row(); w.alert = True
                 w.label(text=f"{clean_obs_name(s.obs_name)}.gc is another file of the level: {stem}.gc is used",
                         icon="ERROR")
@@ -255,6 +255,21 @@ class OG_PT_LevelSettings(Panel):
                 w = body.column(align=True); w.alert = True
                 w.label(text=f"{stem}.gc wasn't written by the addon:", icon="ERROR")
                 w.label(text="exporting overwrites it. Give the addon's file another name", icon="BLANK1")
+            from ..export.paths import part_stem, part_not_ours
+            body.prop(s, "part_name", placeholder=f"{name}-part")
+            pstem = part_stem(name, col)
+            pclean = clean_obs_name(s.part_name)
+            if pclean and pclean != pstem:
+                w = body.row(); w.alert = True
+                w.label(text=f"{pclean}.gc is another file of the level or the game's: {pstem}.gc is used",
+                        icon="ERROR")
+            elif s.part_name.strip() and pclean != s.part_name.strip():
+                h = body.row(); h.enabled = False; h.scale_y = 0.7
+                h.label(text=f"Written as {pstem}.gc", icon="INFO")
+            if part_not_ours(name, col):
+                w = body.column(align=True); w.alert = True
+                w.label(text=f"{pstem}.gc wasn't written by the addon:", icon="ERROR")
+                w.label(text="the level's particles overwrite it. Give the addon's part file another name", icon="BLANK1")
             body.prop(s, "bsphere")
             r = body.row(align=True)
             r.prop(s, "part_start"); r.prop(s, "group_start")
@@ -385,7 +400,7 @@ class OG_OT_SortLevelObjects(Operator):
     Classification rules:
       MESH, not VOL_          → Geometry (its folders kept)
       VOL_                    → Triggers
-      ACTOR_ empty            → Spawnables / (category)
+      ACTOR_ empty            → Spawnables / (Spawn Objects category) [/ Crates, Money, Eco, Particles]
       SPAWN_ / CHECKPOINT_    → Spawns
       *_wp_* / *_wpb_*        → Waypoints
       AMBIENT_                → Sound Emitters
@@ -416,8 +431,15 @@ class OG_OT_SortLevelObjects(Operator):
         moved   = []
         skipped = []
         level_tree = [level_col] + list(level_col.children_recursive)
-        from ..collections import mesh_feature_use, _feature_cols, _COL_PATH_GEO
+        from ..collections import mesh_feature_use, _feature_cols, _COL_PATH_GEO, spawnable_family_paths
         feature_cols = _feature_cols(level_col)
+        # the family folders (Pickups / Crates ...) inside a category: another type in one is sorted out
+        _lv = str(level_col.get("og_level_name", level_col.name))
+        _fam = {p: bpy.data.collections.get(f"{_lv}." + ".".join(p)) for p in spawnable_family_paths()}
+
+        def _in_other_family(obj, target_path):
+            return any(c is not None and p != target_path and p[:len(target_path)] == target_path
+                       and obj.name in c.all_objects for p, c in _fam.items())
 
         for obj in all_objs:
             target_path = _classify_object(obj)
@@ -435,7 +457,7 @@ class OG_OT_SortLevelObjects(Operator):
 
             # Already in the right collection, or a folder of it (the user's own
             # Geometry folders) — skip
-            if obj.name in target_col.all_objects:
+            if obj.name in target_col.all_objects and not _in_other_family(obj, target_path):
                 continue
 
             # Link into target
@@ -695,10 +717,12 @@ class OG_OT_CleanLevelFiles(Operator):
     @staticmethod
     def targets(name):
         # goal_src obs.gc — the one that causes stale compile errors; custom_assets files
-        from ..export.paths import obs_stem
+        from ..export.paths import obs_stem, part_stem, file_not_ours, PART_MARK
         obs_gc = _goal_src() / "levels" / name / f"{obs_stem(name)}.gc"
+        part_gc = obs_gc.with_name(f"{part_stem(name)}.gc")
         assets = _ldir(name)
-        out = [obs_gc, obs_gc.with_name(f"{name}-part.gc"), assets / f"{name}.jsonc", assets / f"{name}.glb"]
+        out = [obs_gc] + ([] if file_not_ours(part_gc, PART_MARK) else [part_gc])     # (a user's own: kept)
+        out += [assets / f"{name}.jsonc", assets / f"{name}.glb"]
         # .gd is named after the effective nick (override or auto) - remove any.
         if assets.exists():
             out += sorted(assets.glob("*.gd"))

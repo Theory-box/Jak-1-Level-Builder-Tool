@@ -615,15 +615,25 @@ def write_jsonc(name, actors, ambients, camera_actors=None, base_id=10000, scene
             cameras = list(cameras) + _incl["cameras"]
         else:
             log(f"  [include] WARNING: {len(_incl['cameras'])} included camera(s) skipped — the level has no actors")
-    if any(_incl[k] for k in ("json_ag", "json_texture", "actors", "ambients", "cameras")):
+    _models = _custom_models(scene)
+    if _incl["custom_models"]:
+        from .actors_export import glb_path as _ca_glb
+        # the level build reads each custom_models .glb (build_level add_model_to_level): missing -> failed build
+        _miss = [n for n in _incl["custom_models"] if not _ca_glb(n).exists()]
+        if _miss:
+            raise RuntimeError(f"Always Include: custom model(s) {', '.join(_miss)}: no "
+                               f"custom_assets/jak1/models/custom_levels/<name>.glb")
+        _models = _models + [n for n in _incl["custom_models"] if n not in _models]
+    if any(_incl[k] for k in ("json_ag", "json_texture", "actors", "ambients", "cameras", "custom_models")):
         log(f"  [include] .jsonc: +{len(_incl['json_ag'])} art groups, +{len(_incl['json_texture'])} textures, "
-            f"+{len(_incl['actors'])} actors, +{len(_incl['ambients'])} ambients, +{len(_incl['cameras'])} cameras")
+            f"+{len(_incl['actors'])} actors, +{len(_incl['ambients'])} ambients, +{len(_incl['cameras'])} cameras, "
+            f"+{len(_incl['custom_models'])} custom models")
     data = {
         "long_name": name, "iso_name": _iso(name), "nickname": _effective_nick(scene, name),
         "gltf_file": f"custom_assets/jak1/levels/{name}/{name}.glb",
         **_collision_json(scene), "base_id": base_id,
         "art_groups": _ag_names,
-        "custom_models": _custom_models(scene), "textures": _textures,
+        "custom_models": _models, "textures": _textures,
         "tex_remap": _tex_remap, "sky": _sky_src, "tpages": _tpages,
         "ambients": ambients,
         "actors": [{k: v for k, v in a.items() if k not in _INTERNAL_ACTOR_KEYS}
@@ -704,6 +714,9 @@ def write_gd(name, ags, code_deps, tpages=None, scene=None, extras_ags=None):
     _have = {f.strip().strip('"') for f in code_o + level_tpages + extras_lines} | set(ags)
     inc_o   = [f'  "{f}"' for f in _incl["gd"] if f.endswith(".o") and f not in _have]
     inc_go  = [f'  "{f}"' for f in _incl["gd"] if not f.endswith(".o") and f not in _have]
+    # Always Include custom models: their art group (built by the user's game.gp build-actor line)
+    inc_go += [f'  "{m}-ag.go"' for m in _incl["custom_models"]
+               if f"{m}-ag.go" not in _have and f'  "{m}-ag.go"' not in inc_go]
     if inc_o or inc_go:
         log(f"  [include] .gd: +{len(inc_o) + len(inc_go)} file(s)")
     # this .blend's part files loaded with the level (OpenGOAL Particles tab: lt-part-<file>.o), then the level's
@@ -1137,14 +1150,16 @@ def patch_game_gp(name, code_deps=None, scene=None):
         from . import battlecontroller as _bc
         if _bc.generated_types(_level_objects(scene)):
             _obs_deps += ' "battlecontroller" "pov-camera"'
-    from .particles_export import level_part_path as _lpp
-    from .paths import obs_stem as _obs_stem
+    from .particles_export import level_part_written as _lpw
+    from .paths import obs_stem as _obs_stem, part_stem as _part_stem
+    _lcol = _active_level_col(scene) if scene is not None else None
     correct_block = (
         f'(build-custom-level "{name}")\n'
         f'(custom-level-cgo "{dgo}" "{name}/{nick}.gd")\n'
-        f'(goal-src "levels/{name}/{_obs_stem(name, _active_level_col(scene) if scene is not None else None)}.gc" {_obs_deps})\n'
+        f'(goal-src "levels/{name}/{_obs_stem(name, _lcol)}.gc" {_obs_deps})\n'
         + (f'(goal-src "levels/{name}/{name}-nav.gc" {_nav_gc_deps()})\n' if _nav_gc_path(name).exists() else "")
-        + (f'(goal-src "levels/{name}/{name}-part.gc" "process-drawable")\n' if _lpp(name).exists() else "")
+        + (f'(goal-src "levels/{name}/{_part_stem(name, _lcol)}.gc" "process-drawable")\n'
+           if _lpw(name, _lcol) else "")
         + extra_goal_src
     )
 
@@ -1181,8 +1196,10 @@ def patch_game_gp(name, code_deps=None, scene=None):
     atomic_write(p, txt.encode("utf-8"))
     log(f"Patched game.gp  (extra goal-src: {[gc for _,gc,_ in (code_deps or []) if gc is not None]})")
 
-def export_glb(ctx, name):
-    # every export starts here (main thread): clean a renamed level's old files first
+def export_glb(ctx, name, glb=True):
+    """Every export starts here (main thread). glb=False (Build & Play > No GLB, any export): the level's files
+    without its GLB, unless it has none yet (then exported anyway: returns "fallback")."""
+    # clean a renamed level's old files first
     from ..level_rename import before_export, pending_old_name, old_name_owner, KEY as _OLD_KEY
     _col = _active_level_col(ctx.scene)
     _old = pending_old_name(_col) if _col is not None else ""
@@ -1200,6 +1217,14 @@ def export_glb(ctx, name):
     from ..export_filter import allowed as _allowed
     if not _allowed("glb", ctx.scene):
         return None
+    ret = None
+    if not glb:
+        if (_ldir(name) / f"{name}.glb").exists():
+            log("Skipped GLB (No GLB)")
+            _check_custom_actors(ctx)
+            return None
+        log(f"No GLB: {name}.glb doesn't exist yet: exported this time")
+        ret = "fallback"
     # The OG Boundary Viz modifier is viewport-only. Strip it from all
     # boundaries during geometry export and restore it afterwards (runs on the
     # main thread; restore is guaranteed via finally even on failure).
@@ -1208,6 +1233,11 @@ def export_glb(ctx, name):
         _export_glb_impl(ctx, name)
     finally:
         _bviz.restore_viz_modifiers(_stripped)
+    _check_custom_actors(ctx)
+    return ret
+
+
+def _check_custom_actors(ctx):
     # the custom actors the level places are exported from the OpenGOAL Actors tab only
     from .actors_export import missing_for_level
     miss = missing_for_level(ctx.scene, _level_objects(ctx.scene))

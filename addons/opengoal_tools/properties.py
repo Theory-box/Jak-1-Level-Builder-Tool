@@ -516,6 +516,11 @@ class OGProperties(PropertyGroup):
     og_auto_launch: BoolProperty(
         name="Auto", default=False,
         description="Launch the game (as Launch Game does) as soon as a compile has finished")
+    og_quick_no_glb: BoolProperty(
+        name="No GLB", default=False,
+        description="Every export (Export & Compile, All levels, Quick Level Export, Only Export, Export, Build "
+                    "& Play) writes the code / .jsonc only, not the levels' GLB (geometry): faster on big levels "
+                    "when only actors / settings / code changed. A level with no GLB yet still gets one (warning)")
     # Entity Links > Connect all (slot option "connect", connect_neighbours.py)
     og_connect_max_dist: FloatProperty(
         name="Max distance", default=15.0, min=0.0, subtype="DISTANCE",
@@ -1207,6 +1212,17 @@ class OGActorLink(bpy.types.PropertyGroup):
         name="Target",
         description="Name of the linked ACTOR_ empty",
     )
+
+
+class OGCustomLinkSlot(bpy.types.PropertyGroup):
+    """A link slot the user added on one actor (Entity Links > Other links >
+    Add custom link): exported like the database's slots, lump_key:
+    ["string", name0, ...] (its links are og_actor_links entries)."""
+    lump_key: bpy.props.StringProperty(
+        name="Lump Name", description="The res-lump key the link is written to")
+    multiple: bpy.props.BoolProperty(
+        name="Multiple", default=False,
+        description="Several actors can be linked (a list), not just one")
 
 
 class OGVolLink(PropertyGroup):

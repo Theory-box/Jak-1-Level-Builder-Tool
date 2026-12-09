@@ -609,13 +609,22 @@ def patch_entity_gc(navmesh_actors, scene=None, levels=None):
         from .export import writers as _w
         _w.TYPES_CHANGED = True
         log(f"[navmesh] nav-mesh system changed ({_had} -> {_want}): GOALC restarts")
-    # Strip old birth! injection line (either system)
-    txt = re.sub(r"  \((?:custom-nav-mesh-check-and-setup|lt-custom-nav-setup|lt-aid-nav-setup) this\)\n", "", txt)
+    # Strip old birth! injection line (either system); The Forgotten Lands' own hook
+    # (custom-nav-mesh-check-and-setup, from tfl-nav-mesh.gc) stays when TFL's code is built
+    _tfl = tfl_nav_present()
+    _hooks = ("lt-custom-nav-setup|lt-aid-nav-setup" if _tfl else
+              "custom-nav-mesh-check-and-setup|lt-custom-nav-setup|lt-aid-nav-setup")
+    txt = re.sub(r"  \((?:" + _hooks + r") this\)\n", "", txt)
+    TFL_HOOK = "  (custom-nav-mesh-check-and-setup this)\n"
+    LET = "  (let* ((entity-type (-> this etype))"
 
     # custom-nav system: a fixed hook to lt-nav-mesh.gc's setup (the meshes are
     # in each level's -nav.gc), or nothing when TFL's own hook is installed
     if nav_system(scene) == "CUSTOM":
-        if not tfl_nav_present():
+        if _tfl:
+            if TFL_HOOK not in txt and LET in txt:          # (TFL's hook gone: back in birth!)
+                txt = txt.replace(LET, TFL_HOOK + LET, 1)
+        else:
             block = ("\n;; [OpenGOAL Tools] BEGIN custom-nav-mesh\n"
                      ";; custom-nav system: the setup is in levels/level-tools/lt-nav-mesh.gc\n"
                      "(define-extern lt-custom-nav-setup (function entity-actor none))\n"
@@ -630,7 +639,7 @@ def patch_entity_gc(navmesh_actors, scene=None, levels=None):
         out = txt.replace("\n", "\r\n") if crlf else txt
         if out.encode("utf-8") != raw:
             atomic_write(p, out.encode("utf-8"))
-            log("Patched entity.gc: custom-nav hook" + (" (TFL's own hook used)" if tfl_nav_present() else ""))
+            log("Patched entity.gc: custom-nav hook" + (" (TFL's own hook used)" if _tfl else ""))
         return
 
     if not navmesh_actors and not kept:
@@ -998,7 +1007,8 @@ def _bg_play(name, cp_name, boot_wait=4.0, listener_wait=1.0, booted_cp=None):
 def write_quick_files(name, scene, depsgraph=None, state=None):
     """Quick Level Export's files: this level's own (.jsonc, .gd, level code; the GLB is exported
     first). Shared files are not touched: level-info.gc (checkpoints / load boundaries), entity.gc
-    (nav-mesh entries), game.gp (except the level's custom-nav line). (Main thread.)"""
+    (nav-mesh entries; only the custom-nav system's fixed hook is ensured), game.gp (except the level's
+    custom-nav line). (Main thread.)"""
     state = state if state is not None else {}
     state["status"] = "Collecting scene..."
     _clean_orphaned_vol_links(scene)
@@ -1020,7 +1030,8 @@ def write_quick_files(name, scene, depsgraph=None, state=None):
     custom_actors = collect_custom_triggers(scene)
     write_jsonc(name, actors, ambients, cam_actors + trigger_actors + aggro_actors + custom_actors + collect_task_triggers(scene), base_id, scene=scene)
     write_nav_gc(name, scene)
-    from .export.particles_export import write_level_part, level_part_path as _lpp
+    from .export.particles_export import write_level_part, level_part_written as _lpw
+    from .export.paths import part_stem as _part_stem
     write_level_part(name, scene)
     write_gd(name, ags, code_deps, tpages, scene=scene, extras_ags=extras)
     # (the .gd lists <level>-nav.o / <level>-part.o when the -nav.gc / -part.gc exists: game.gp's goal-src line for
@@ -1031,11 +1042,15 @@ def write_quick_files(name, scene, depsgraph=None, state=None):
     except OSError:
         _gp = None
     if _gp is not None and (_ngp(name).exists() != (f'(goal-src "levels/{name}/{name}-nav.gc"' in _gp)
-                            or _lpp(name).exists() != (f'(goal-src "levels/{name}/{name}-part.gc"' in _gp)):
+                            or _lpw(name) != (f'(goal-src "levels/{name}/{_part_stem(name)}.gc"' in _gp)):
         patch_game_gp(name, code_deps, scene=scene)
     _lv_objs = _level_objects(scene)
     from .export.level_tools import ensure_level_tools
     ensure_level_tools()          # shared code: only written when missing / changed
+    if nav_system(scene) == "CUSTOM":
+        # custom-nav: entity.gc's fixed hook (after a switch from the entity.gc system too; only
+        # written when missing)
+        patch_entity_gc([], scene, {})
     from .export.edited import ensure_shared
     ensure_shared(scene, _lv_objs)
     write_gc(name, has_triggers=bool(trigger_actors), has_aggro_triggers=bool(aggro_actors), has_custom_triggers=bool(custom_actors), scene=scene)

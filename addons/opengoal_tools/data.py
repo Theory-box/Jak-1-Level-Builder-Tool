@@ -591,6 +591,34 @@ def _actor_has_links(etype):
     return bool(_actor_link_slots(etype))
 
 
+def custom_link_slots(obj):
+    """The link slots the user added on this actor (Other links > Add custom link): [(lump_key, multiple)]."""
+    out = []
+    for s in (getattr(obj, "og_custom_link_slots", None) or ()):
+        k = s.lump_key.strip()
+        if k and all(k != o[0] for o in out):
+            out.append((k, bool(s.multiple)))
+    return out
+
+
+def _object_link_slots(obj, etype):
+    """_actor_link_slots + this actor's custom ones (a key its type already has keeps the database's slot)."""
+    slots = list(_actor_link_slots(etype))
+    have = {s[0] for s in slots}
+    return slots + [(k, 0, k, ["any"], False) for k, _m in custom_link_slots(obj) if k not in have]
+
+
+def _object_link_slot(obj, etype, lkey, sidx):
+    """_db.link_slot, or the custom slot's settings ({"allow-multiple": ...})."""
+    s = _db.link_slot(etype, lkey, sidx)
+    if s:
+        return s
+    for k, multi in custom_link_slots(obj):
+        if k == lkey:
+            return {"label": k, "accepts": ["any"], "allow-multiple": multi, "custom": True}
+    return {}
+
+
 def _actor_links(obj):
     return getattr(obj, "og_actor_links", None)
 
@@ -660,8 +688,9 @@ NO_LINK = "og-no-link"           # an empty link slot before a set one (no actor
 
 
 def _build_actor_link_lumps(obj, etype):
-    """Build dict of lump_key → ["string", name0, name1, ...] for all set links."""
-    slots = _actor_link_slots(etype)
+    """Build dict of lump_key → ["string", name0, name1, ...] for all set links (the
+    database's slots and the actor's custom ones)."""
+    slots = _object_link_slots(obj, etype)
     if not slots:
         return {}
 

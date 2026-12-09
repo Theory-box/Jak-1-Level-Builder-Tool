@@ -268,7 +268,7 @@ def make_actor(ctx, etype, location, name=None, variant=None, variant_sub=None, 
     o.lock_rotation = _db.rotation_lock(etype)
     o.show_axis = bool((_db.find_actor(etype) or {}).get("show_axis"))   # DB "show_axis": its rotation matters (Actor Light)
     ctx.scene.collection.objects.link(o)
-    _link_object_to_sub_collection(ctx.scene, o, *_col_path_for_entity("evilplant" if custom else etype))
+    _link_object_to_sub_collection(ctx.scene, o, *_col_path_for_entity(etype))   # (custom: Custom Types)
     # Variant selection -> the actor's variant field (crate types, bridge variants, ...)
     _vf = _db.variant_field(etype)
     if _vf and variant:

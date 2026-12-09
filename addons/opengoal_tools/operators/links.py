@@ -1210,8 +1210,85 @@ class OG_OT_ClearActorLink(Operator):
         return {"FINISHED"}
 
 
+class OG_OT_AddCustomLink(Operator):
+    """Add a link slot of your own to this actor (any lump name): exported like the
+    actor's other links, lump name: ["string", actor names...]"""
+    bl_idname   = "og.add_custom_link"
+    bl_label    = "Add Custom Link"
+    bl_options  = {"REGISTER", "UNDO"}
+
+    source_name: bpy.props.StringProperty(options={"HIDDEN"})
+    lump_name:   bpy.props.StringProperty(
+        name="Lump Name", description="The res-lump key the link is written to (e.g. my-target-actor)")
+    multiple:    bpy.props.BoolProperty(
+        name="Multiple", default=False, description="Several actors can be linked (a list), not just one")
+
+    def invoke(self, ctx, event):
+        self.lump_name = ""
+        self.multiple = False
+        return ctx.window_manager.invoke_props_dialog(self, width=320, title="Add Custom Link")
+
+    def draw(self, ctx):
+        col = self.layout.column()
+        col.prop(self, "lump_name")
+        col.prop(self, "multiple")
+
+    def execute(self, ctx):
+        from ..collections import actor_etype
+        from ..data import _actor_link_slots, custom_link_slots
+        obj = bpy.data.objects.get(self.source_name)
+        if obj is None:
+            self.report({"ERROR"}, f"Actor '{self.source_name}' not found")
+            return {"CANCELLED"}
+        key = self.lump_name.strip()
+        if not key or any(c.isspace() or c in '"()\'' for c in key):
+            self.report({"ERROR"}, "Lump name: one word, no spaces, quotes or parentheses")
+            return {"CANCELLED"}
+        if any(s[0] == key for s in _actor_link_slots(actor_etype(obj) or "")):
+            self.report({"ERROR"}, f"'{key}' is already a link of this actor: use it (Other links)")
+            return {"CANCELLED"}
+        if any(k == key for k, _m in custom_link_slots(obj)):
+            self.report({"ERROR"}, f"'{key}' is already a custom link of this actor")
+            return {"CANCELLED"}
+        s = obj.og_custom_link_slots.add()
+        s.lump_key = key
+        s.multiple = self.multiple
+        if any(r.key.strip() == key for r in getattr(obj, "og_lump_rows", ())):
+            self.report({"WARNING"}, f"Added '{key}'; a custom lump row '{key}' replaces it at export")
+        else:
+            self.report({"INFO"}, f"Added custom link '{key}'" + (" (multiple)" if self.multiple else ""))
+        return {"FINISHED"}
+
+
+class OG_OT_RemoveCustomLink(Operator):
+    """Remove this custom link slot and its links"""
+    bl_idname   = "og.remove_custom_link"
+    bl_label    = "Remove Custom Link"
+    bl_options  = {"REGISTER", "UNDO", "INTERNAL"}
+
+    source_name: bpy.props.StringProperty()
+    lump_key:    bpy.props.StringProperty()
+
+    def execute(self, ctx):
+        obj = bpy.data.objects.get(self.source_name)
+        if obj is None:
+            return {"CANCELLED"}
+        slots = obj.og_custom_link_slots
+        for i in reversed(range(len(slots))):
+            if slots[i].lump_key.strip() == self.lump_key:
+                slots.remove(i)
+        links = obj.og_actor_links
+        for i in reversed(range(len(links))):
+            if links[i].lump_key == self.lump_key:
+                links.remove(i)
+        self.report({"INFO"}, f"Removed custom link '{self.lump_key}'")
+        return {"FINISHED"}
+
+
 # ─── Classes to register ───────────────────────────────────────────────────
 CLASSES = (
+    OG_OT_AddCustomLink,
+    OG_OT_RemoveCustomLink,
     OG_OT_PathShare,
     OG_OT_MarkNavMesh,
     OG_OT_UnmarkNavMesh,

@@ -206,7 +206,9 @@ def emit_schema_lumps(get, fields, etype=None, choice_tables=None):
         if lp and f.get("type") == "task":
             from .. import db as _tdb
             expr = _tdb.task_expression(get, f.get("key"))
-            if expr is not None or f.get("write_if") == "always":
+            if isinstance(expr, int):        # (a direct number: the enum lump types take names only)
+                direct[lp["key"]] = ["int32" if lp.get("type") == "enum-int32" else "uint32", expr]
+            elif expr is not None or f.get("write_if") == "always":
                 direct[lp["key"]] = [lp.get("type", "enum-uint32"), expr or "(game-task none)"]
             continue
 

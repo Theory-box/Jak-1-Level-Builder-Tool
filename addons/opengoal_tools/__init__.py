@@ -100,7 +100,7 @@ from .properties import (
     OGPreferences, OGProperties,
     OGLumpRow, OG_OT_AddLumpRow, OG_OT_RemoveLumpRow,
     OGCommandRow, OG_OT_CommandAdd, OG_OT_CommandRemove,
-    OG_UL_LumpRows, OGActorLink, OGVolLink, OGAuditResult, OGGoalCodeRef,
+    OG_UL_LumpRows, OGActorLink, OGCustomLinkSlot, OGVolLink, OGAuditResult, OGGoalCodeRef,
     OGSpawnListRow, OGSpawnFavorite,
     OGWaypointSource, OGKnot, OGExtraPath, OGBattleLurker,
     _cp_lev0_items, _cp_lev1_items, CP_DISP_ITEMS,
@@ -168,6 +168,7 @@ classes = (
     OG_OT_AddLumpRow,
     OG_OT_RemoveLumpRow,
     OGActorLink,
+    OGCustomLinkSlot,
     OGVolLink,
     OGGoalCodeRef,
     OGAuditResult,
@@ -343,6 +344,8 @@ def register():
     # Actor entity links — registered after OGActorLink is in classes tuple.
     # Each ACTOR_ empty holds a list of (lump_key, slot_index, target_name) entries.
     bpy.types.Object.og_actor_links        = bpy.props.CollectionProperty(type=OGActorLink)
+    # Link slots the user added on this actor (Entity Links > Other links > Add custom link)
+    bpy.types.Object.og_custom_link_slots  = bpy.props.CollectionProperty(type=OGCustomLinkSlot)
 
     # Custom lump rows — registered after OGLumpRow is in classes tuple.
     # Each ACTOR_ empty holds a list of (key, ltype, value) assisted lump entries.
@@ -466,7 +469,9 @@ def register():
     # Cosmetic, viewport only — never exported.
     bpy.types.Object.og_lb_flip = bpy.props.BoolProperty(
         name="Flip", default=False,
-        description="Viewport only: flip the visualized wall's facing / arrows",
+        description="Viewport only: turn the wall's normals round (by default they point along "
+                    "a forward crossing). The side colours stay: each side shows the command "
+                    "fired when crossing from it",
         update=_bviz.lb_setting_update)
     bpy.types.Object.og_lb_wireframe = bpy.props.BoolProperty(
         name="Wireframe", default=False,
@@ -481,7 +486,8 @@ def register():
                     "Must exist in the build's enum (e.g. TFL custom flags)")
     # Forward command (crossing along the plane normal).
     bpy.types.Object.og_lb_fwd_cmd  = bpy.props.EnumProperty(
-        name="Forward", items=LB_CMD_ITEMS, default="none")
+        name="Forward", items=LB_CMD_ITEMS, default="none",
+        update=_bviz.lb_command_update)
     bpy.types.Object.og_lb_fwd_lev0 = bpy.props.EnumProperty(
         name="Fwd Level 0", items=_lb_level_items)
     bpy.types.Object.og_lb_fwd_lev1 = bpy.props.EnumProperty(
@@ -492,19 +498,22 @@ def register():
                 name=f"Level {_i} Name", default="",
                 description=f"Level symbol for level {_i} (used when it's set to Custom)"))
     bpy.types.Object.og_lb_fwd_disp = bpy.props.EnumProperty(
-        name="Fwd Display", items=LB_DISP_ITEMS, default="display")
+        name="Fwd Display", items=LB_DISP_ITEMS, default="display",
+        update=_bviz.lb_command_update)
     bpy.types.Object.og_lb_fwd_name = bpy.props.StringProperty(
         name="Fwd Name", default="", search=_lb_name_search("og_lb_fwd"), search_options={"SUGGESTION"},
         description="continue-name (checkpt: this .blend's and the game's checkpoints, or type any) or vis nick (vis)")
     # Backward command (crossing against the plane normal).
     bpy.types.Object.og_lb_bwd_cmd  = bpy.props.EnumProperty(
-        name="Backward", items=LB_CMD_ITEMS, default="none")
+        name="Backward", items=LB_CMD_ITEMS, default="none",
+        update=_bviz.lb_command_update)
     bpy.types.Object.og_lb_bwd_lev0 = bpy.props.EnumProperty(
         name="Bwd Level 0", items=_lb_level_items)
     bpy.types.Object.og_lb_bwd_lev1 = bpy.props.EnumProperty(
         name="Bwd Level 1", items=_lb_level_items)
     bpy.types.Object.og_lb_bwd_disp = bpy.props.EnumProperty(
-        name="Bwd Display", items=LB_DISP_ITEMS, default="display")
+        name="Bwd Display", items=LB_DISP_ITEMS, default="display",
+        update=_bviz.lb_command_update)
     bpy.types.Object.og_lb_bwd_name = bpy.props.StringProperty(
         name="Bwd Name", default="", search=_lb_name_search("og_lb_bwd"), search_options={"SUGGESTION"},
         description="continue-name (checkpt: this .blend's and the game's checkpoints, or type any) or vis nick (vis)")
@@ -594,7 +603,7 @@ def unregister():
     for a in ("set_invisible","set_collision","ignore","noedge","noentity",
               "nolineofsight","nocamera","collide_material","collide_event","collide_mode",
               "enable_custom_weights","copy_eye_draws","copy_mod_draws","og_vol_links",
-              "og_actor_links","og_lump_rows","og_lump_rows_index","og_export_as","og_edited_code","og_goal_code_ref",
+              "og_actor_links","og_custom_link_slots","og_lump_rows","og_lump_rows_index","og_export_as","og_edited_code","og_goal_code_ref",
               "og_vertex_export_etype","og_vertex_export_search",
               "og_cp_lev0","og_cp_disp0","og_cp_lev1","og_cp_disp1",
               "og_cp_vis_nick","og_cp_flags","og_cp_load_cmds","og_cp_name","og_cp_trigger",

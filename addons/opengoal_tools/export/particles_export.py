@@ -37,7 +37,7 @@ import hashlib
 import re
 from pathlib import Path
 
-from .paths import _goal_src, _game_gp, _ldir, log
+from .paths import _goal_src, _game_gp, _ldir, log, part_stem, _game_object
 from .fileio import write_if_changed, rewrite, patch
 
 LT_DIR = "levels/level-tools"
@@ -128,8 +128,8 @@ def gd_objects(scene, objs=None, name=None):
             from ..collections import _level_objects
             objs = _level_objects(scene)
         out = [f"{stem(f)}.o" for f in level_files(scene, objs)]
-    if name and level_part_path(name).exists():
-        out.append(f"{name}-part.o")
+    if name and level_part_written(name):
+        out.append(f"{part_stem(name)}.o")
     return out
 
 
@@ -239,12 +239,16 @@ def shared_file_warnings(scene, data=None, uses=None):
 
 # ── the level part file (levels/<level>/<level>-part.gc) ──────────────────────
 
-# the game's object names <x>-part.o outside the game's level folders' own names (a level named x would clash)
-GAME_PART_STEMS = {"target", "collectables", "weather", "progress", "flut", "racer", "robotboss", "sage-finalboss"}
+def level_part_path(name, col=None):
+    """goal_src/jak1/levels/<name>/<stem>.gc: <name>-part, or the level's Part File Name (Level > Settings > Others)."""
+    return _goal_src() / "levels" / name / f"{part_stem(name, col)}.gc"
 
 
-def level_part_path(name):
-    return _goal_src() / "levels" / name / f"{name}-part.gc"
+def level_part_written(name, col=None):
+    """The level part file is there and the add-on wrote it (the .gd / game.gp list it then)."""
+    from .paths import file_not_ours, PART_MARK
+    p = level_part_path(name, col)
+    return p.exists() and not file_not_ours(p, PART_MARK)
 
 
 def level_part_lines(lay):
@@ -276,20 +280,30 @@ def write_level_part(name, scene):
         return None
     from ..collections import _level_objects
     from .edited import particle_layout
-    p = level_part_path(name)
+    from ..collections import _active_level_col
+    from .paths import file_not_ours, obs_stem, PART_MARK
+    col = _active_level_col(scene)
+    p = level_part_path(name, col)
     body = level_part_lines(particle_layout(scene, _level_objects(scene)))
     if not body:
         if p.exists():
-            p.unlink()
-            log(f"Removed {p} (no particles of its own)")
+            if file_not_ours(p, PART_MARK):          # (someone's own file: never deleted)
+                log(f"Kept {p} (not written by the addon; the level has no particles of its own)")
+            else:
+                p.unlink()
+                log(f"Removed {p} (no particles of its own)")
         return None
-    if name in GAME_PART_STEMS:
-        raise RuntimeError(f"Particles: level '{name}': its part file {name}-part.gc would be named like the game's: "
-                           f"rename the level (or Developer Tools > Build Settings > Game particles: \"Include the "
-                           f"game's -part files\", when it has no groups in no part file)")
+    if _game_object(p.stem):
+        raise RuntimeError(f"Particles: level '{name}': its part file {p.name} would be named like the game's: "
+                           f"Level > Settings > Others: Part File Name, or rename the level (or Developer Tools > "
+                           f"Build Settings > Game particles: \"Include the game's -part files\", when it has no "
+                           f"groups in no part file)")
+    if file_not_ours(p, PART_MARK):
+        log(f"  [write_level_part] WARNING: {p.name} wasn't written by the addon; overwritten "
+            f"(Level > Settings > Others: Part File Name keeps it)")
     text = "\n".join([";;-*-Lisp-*-", "(in-package goal)",
-                      f";; {name}-part.gc -- the particles of level {name}, written by OpenGOAL Level Tools (loaded "
-                      f"with the level, before {name}-obs.o).",
+                      f";; {p.name} -- the particles of level {name}, written by OpenGOAL Level Tools (loaded "
+                      f"with the level, before {obs_stem(name, col)}.o).",
                       ";; Groups are found by name: (lookup-part-group-by-name \"<name>\")."] + body) + "\n"
     p.parent.mkdir(parents=True, exist_ok=True)
     write_if_changed(p, text, skipped=f"Skipped {p} (unchanged)")

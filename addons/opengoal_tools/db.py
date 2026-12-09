@@ -795,15 +795,29 @@ def game_tasks() -> list[dict]:
     return DB["GameTasks"]
 
 
+def task_is_number(text) -> bool:
+    return re.fullmatch(r"\d+", str(text or "").strip()) is not None
+
+
+def task_direct(get, key: str) -> bool:
+    """A Custom task that is a number with "Direct value" on (default; set by the GOAL import for a raw
+    number): exported as the number (an int), not "(game-task N)" (no such enum name: the build fails)."""
+    return (get(key, "none") == "custom" and task_is_number(get(key + "_custom", ""))
+            and bool(get(key + "_direct", True)))
+
+
 def task_expression(get, key: str):
     """GOAL expression for a "task" field ("(game-task jungle-eggtop)"), or
     None for no task. "custom" reads <key>_custom: a task name (wrapped in
-    (game-task ...)) or a full expression in parentheses."""
+    (game-task ...)) or a full expression in parentheses; a number with
+    <key>_direct on (task_direct) gives the int itself."""
     v = get(key, "none") or "none"
     if v == "custom":
         v = str(get(key + "_custom", "") or "").strip()
         if not v:
             return None
+        if task_direct(get, key):
+            return int(v)              # (a number not in the enum: written as the number itself)
         return v if v.startswith("(") else f"(game-task {v})"
     return None if v == "none" else f"(game-task {v})"
 

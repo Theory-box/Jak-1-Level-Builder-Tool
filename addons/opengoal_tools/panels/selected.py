@@ -372,8 +372,12 @@ def _draw_selected_load_boundary(layout, sel, scene):
         if cmd in ("vis", "checkpt"):
             b.prop(sel, prefix + "_name",
                    text="Nick" if cmd == "vis" else "Continue")
-    _dir("Forward (cross +normal)",  "og_lb_fwd")
-    _dir("Backward (cross -normal)", "og_lb_bwd")
+    _dir("Forward (wall: cross +normal · area: going down)", "og_lb_fwd")
+    _dir("Backward (wall: cross -normal · area: going up)",  "og_lb_bwd")
+    hint = layout.column(align=True); hint.enabled = False
+    hint.label(text="Each side shows the command crossing from it fires:", icon="INFO")
+    hint.label(text="grey none · white load · yellow display · red vis · blue checkpoint")
+    hint.label(text="big squares = forward side, small faint squares = backward side")
 
     col = layout.column(align=True)
     col.label(text="Advanced:", icon="TOOL_SETTINGS")
@@ -811,7 +815,8 @@ class OG_PT_SelectedCollision(Panel):
     @classmethod
     def poll(cls, ctx):
         sel = ctx.active_object
-        return sel is not None and sel.type == "MESH"
+        from ..collections import mesh_panels
+        return sel is not None and sel.type == "MESH" and "COLLISION" in mesh_panels(sel)
 
     def draw(self, ctx):
         _draw_selected_mesh_collision(self.layout, ctx.active_object)
@@ -832,7 +837,8 @@ class OG_PT_SelectedNavMeshTag(Panel):
     @classmethod
     def poll(cls, ctx):
         sel = ctx.active_object
-        return sel is not None and sel.type == "MESH"
+        from ..collections import mesh_panels
+        return sel is not None and sel.type == "MESH" and "NAVMESH" in mesh_panels(sel)
 
     def draw(self, ctx):
         sel = ctx.active_object
@@ -888,9 +894,13 @@ def _draw_actor_links(layout, obj, scene, etype):
     - An X (clear) button when a link is set
     """
     # slots with "show-in" are drawn by that actor's own panel (battlecontroller)
-    slots = [s for s in _actor_link_slots(etype) if not _db.link_slot(etype, s[0], s[1]).get("show-in")]
+    from ..data import _object_link_slots, custom_link_slots
+    slots = [s for s in _object_link_slots(obj, etype) if not _db.link_slot(etype, s[0], s[1]).get("show-in")]
+    custom = {k for k, _m in custom_link_slots(obj)} - {s[0] for s in _actor_link_slots(etype)}
     if not slots:
         layout.label(text="No entity link slots for this actor type.", icon="INFO")
+        op = layout.operator("og.add_custom_link", text="Add custom link", icon="ADD")
+        op.source_name = obj.name
         return
 
     # Gather the currently shift-selected ACTOR_ empties (excluding this one)
@@ -928,7 +938,13 @@ def _draw_actor_links(layout, obj, scene, etype):
         key_slots = [(sidx, lbl, acc, req) for (lk, sidx, lbl, acc, req) in slots if lk == lkey]
 
         box = layout.box()
-        box.label(text=lkey, icon="LINKED")
+        if lkey in custom:
+            r = box.row(align=True)
+            r.label(text=f"{lkey}  (custom)", icon="LINKED")
+            op = r.operator("og.remove_custom_link", text="", icon="X")
+            op.source_name = obj.name; op.lump_key = lkey
+        else:
+            box.label(text=lkey, icon="LINKED")
         # prev/next: one click links the whole selection in outliner order
         if lkey in ("prev-actor", "next-actor") and len(sel_actors) >= 1:
             row = box.row()
@@ -943,15 +959,16 @@ def _draw_actor_links(layout, obj, scene, etype):
         _draw_key(layout, lkey)
     if not own:
         layout.label(text="No links this actor is known to use", icon="INFO")
-    if other:
-        props = scene.og_props
-        box = layout.box()
-        box.prop(props, "show_other_links", emboss=False,
-                 icon="TRIA_DOWN" if props.show_other_links else "TRIA_RIGHT",
-                 text=f"Other links ({', '.join(other)})")
-        if props.show_other_links:
-            for lkey in other:
-                _draw_key(box, lkey)
+    props = scene.og_props
+    box = layout.box()
+    box.prop(props, "show_other_links", emboss=False,
+             icon="TRIA_DOWN" if props.show_other_links else "TRIA_RIGHT",
+             text=f"Other links ({', '.join(other)})" if other else "Other links")
+    if props.show_other_links:
+        for lkey in other:
+            _draw_key(box, lkey)
+        op = box.operator("og.add_custom_link", text="Add custom link", icon="ADD")
+        op.source_name = obj.name
 
 
 def _link_target_etype(o):
@@ -1010,8 +1027,8 @@ def _draw_link_buttons(box, obj, lkey, sidx, accepted, sel_actors, append, skip=
 
 
 def _draw_link_slot(box, obj, scene, etype, lkey, sidx, label, accepted, required, sel_actors):
-    from ..data import _actor_multi_links
-    multi = bool(_db.link_slot(etype, lkey, sidx).get("allow-multiple"))
+    from ..data import _actor_multi_links, _object_link_slot
+    multi = bool(_object_link_slot(obj, etype, lkey, sidx).get("allow-multiple"))
     row = box.row(align=True)
     req_mark = " *" if required else ""
     row.label(text=f"[{sidx}{'+' if multi else ''}] {label}{req_mark}")

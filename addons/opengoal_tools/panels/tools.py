@@ -16,6 +16,7 @@ from pathlib import Path
 from ..data import VERTEX_EXPORT_TYPES
 from ..collections import (
     _active_level_col, _link_object_to_sub_collection, _COL_PATH_EXPORT_AS, _COL_PATH_GEO,
+    mesh_panels as _mesh_panels,
 )
 from ..export import _lname, _ldir, _goal_src, _level_info, _game_gp, _entity_gc
 from ..export.writers import _effective_nick
@@ -42,6 +43,7 @@ class OG_PT_VertexExport(Panel):
             and o.type == "MESH"
             and not o.name.startswith(("ACTOR_", "VOL_", "NAVMESH_", "CPVOL_"))
             and not o.get("og_navmesh")
+            and "EXPORT_AS" in _mesh_panels(o)
         )
 
     def draw(self, ctx):
@@ -158,7 +160,8 @@ class OG_PT_BuildPlay(Panel):
         from ..required import draw_level_count
         draw_level_count(row, ctx.scene, row.scale_y)   # "N⚠" missing required fields (cached)
         col.scale_y = 1.4
-        col.operator("og.quick_export",   text="🔄  Quick Level Export",       icon="FILE_REFRESH")
+        row = col.row(align=True)
+        row.operator("og.quick_export",   text="🔄  Quick Level Export",       icon="FILE_REFRESH")
         col.operator("og.export_only",    text="Only Export",                  icon="FILE_TICK")
         # Launch Game: waits for a running compile (hourglass); Auto launches after each compile
         from ..build import LAUNCH
@@ -189,7 +192,12 @@ class OG_PT_BuildPlay(Panel):
         if level_col is not None:
             from ..export.glb import stray_meshes
             layout.separator(factor=0.3)
-            layout.operator("og.glb_export_settings", text="GLB Export Settings", icon="SETTINGS")
+            row = layout.row(align=True)
+            row.operator("og.glb_export_settings", text="GLB Export Settings", icon="SETTINGS")
+            # No GLB: every export skips the levels' GLB (export_glb(glb=False))
+            sub = row.row(align=True); sub.scale_x = 0.6
+            sub.alert = ctx.scene.og_props.og_quick_no_glb
+            sub.prop(ctx.scene.og_props, "og_quick_no_glb", toggle=True)
             from ..custom_actors import _GEN
             key = (level_col.name, _GEN[0])          # (walked again only after the scene changed)
             if _STRAY.get("key") != key:
@@ -606,8 +614,10 @@ class OG_PT_DevTools(Panel):
             lc = _active_level_col(scene) if scene is not None else None
             obs = obs_stem(name, lc) if lc is not None else f"{name}-obs"     # (no file lookup per redraw)
             self._btn(col2, f"{obs}.gc",     "FILE_SCRIPT", str(goal_level / f"{obs}.gc"), is_file=True)
-            if (goal_level / f"{name}-part.gc").exists():
-                self._btn(col2, f"{name}-part.gc", "FILE_SCRIPT", str(goal_level / f"{name}-part.gc"), is_file=True)
+            from ..export.paths import part_stem
+            part = part_stem(name, lc) if lc is not None else f"{name}-part"
+            if (goal_level / f"{part}.gc").exists():
+                self._btn(col2, f"{part}.gc", "FILE_SCRIPT", str(goal_level / f"{part}.gc"), is_file=True)
 
         layout.separator(factor=0.3)
         col3 = layout.column(align=True)
