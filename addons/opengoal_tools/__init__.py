@@ -466,7 +466,7 @@ def register():
     # Cosmetic, viewport only — never exported.
     bpy.types.Object.og_lb_flip = bpy.props.BoolProperty(
         name="Flip", default=False,
-        description="Viewport only: flip the visualized wall's facing / arrows",
+        description="Viewport only: flip the visualized wall's facing",
         update=_bviz.lb_setting_update)
     bpy.types.Object.og_lb_wireframe = bpy.props.BoolProperty(
         name="Wireframe", default=False,
