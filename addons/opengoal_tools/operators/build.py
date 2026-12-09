@@ -50,12 +50,13 @@ def _busy(op):
     return False
 
 
-def _write_main(op, ctx, name, writer, state):
-    """Export the GLB and write the level's files here, on the main thread (the thread only compiles).
-    Returns False after reporting an error."""
+def _write_main(op, ctx, name, writer, state, glb=True):
+    """Export the GLB (glb=False: only when the level has none yet) and write the level's files here, on
+    the main thread (the thread only compiles). Returns False after reporting an error."""
     ctx.workspace.status_text_set(f"OpenGOAL: writing {name}'s files...")
     try:
-        export_glb(ctx, name)
+        if export_glb(ctx, name, glb=glb) == "fallback":
+            op.report({"WARNING"}, f"No GLB: {name}.glb didn't exist yet, it was exported this time")
         writer(name, ctx.scene, ctx.evaluated_depsgraph_get(), state)
     except Exception as e:
         op.report({"ERROR"}, f"Export failed: {e}")
@@ -360,7 +361,8 @@ class OG_OT_QuickExport(Operator):
             self.report({"ERROR"}, f"Level name '{name}' is {len(name)} chars — max 10"); return {"CANCELLED"}
         if _busy(self):
             return {"CANCELLED"}
-        if not _write_main(self, ctx, name, write_quick_files, {}):
+        if not _write_main(self, ctx, name, write_quick_files, {},
+                           glb=not getattr(ctx.scene.og_props, "og_quick_no_glb", False)):
             return {"CANCELLED"}
         _QUICK_EXPORT_STATE.clear()
         _QUICK_EXPORT_STATE.update({"done": False, "status": "Starting...", "error": None, "ok": False})

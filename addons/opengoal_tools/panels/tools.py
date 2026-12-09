@@ -158,7 +158,10 @@ class OG_PT_BuildPlay(Panel):
         from ..required import draw_level_count
         draw_level_count(row, ctx.scene, row.scale_y)   # "N⚠" missing required fields (cached)
         col.scale_y = 1.4
-        col.operator("og.quick_export",   text="🔄  Quick Level Export",       icon="FILE_REFRESH")
+        row = col.row(align=True)
+        row.operator("og.quick_export",   text="🔄  Quick Level Export",       icon="FILE_REFRESH")
+        sub = row.row(align=True); sub.scale_x = 0.5
+        sub.prop(ctx.scene.og_props, "og_quick_no_glb", toggle=True)
         col.operator("og.export_only",    text="Only Export",                  icon="FILE_TICK")
         # Launch Game: waits for a running compile (hourglass); Auto launches after each compile
         from ..build import LAUNCH

@@ -1183,8 +1183,10 @@ def patch_game_gp(name, code_deps=None, scene=None):
     atomic_write(p, txt.encode("utf-8"))
     log(f"Patched game.gp  (extra goal-src: {[gc for _,gc,_ in (code_deps or []) if gc is not None]})")
 
-def export_glb(ctx, name):
-    # every export starts here (main thread): clean a renamed level's old files first
+def export_glb(ctx, name, glb=True):
+    """Every export starts here (main thread). glb=False (Quick Level Export > No GLB): the level's files
+    without its GLB, unless it has none yet (then exported anyway: returns "fallback")."""
+    # clean a renamed level's old files first
     from ..level_rename import before_export, pending_old_name, old_name_owner, KEY as _OLD_KEY
     _col = _active_level_col(ctx.scene)
     _old = pending_old_name(_col) if _col is not None else ""
@@ -1202,6 +1204,14 @@ def export_glb(ctx, name):
     from ..export_filter import allowed as _allowed
     if not _allowed("glb", ctx.scene):
         return None
+    ret = None
+    if not glb:
+        if (_ldir(name) / f"{name}.glb").exists():
+            log("Skipped GLB (Quick Level Export: No GLB)")
+            _check_custom_actors(ctx)
+            return None
+        log(f"No GLB: {name}.glb doesn't exist yet: exported this time")
+        ret = "fallback"
     # The OG Boundary Viz modifier is viewport-only. Strip it from all
     # boundaries during geometry export and restore it afterwards (runs on the
     # main thread; restore is guaranteed via finally even on failure).
@@ -1210,6 +1220,11 @@ def export_glb(ctx, name):
         _export_glb_impl(ctx, name)
     finally:
         _bviz.restore_viz_modifiers(_stripped)
+    _check_custom_actors(ctx)
+    return ret
+
+
+def _check_custom_actors(ctx):
     # the custom actors the level places are exported from the OpenGOAL Actors tab only
     from .actors_export import missing_for_level
     miss = missing_for_level(ctx.scene, _level_objects(ctx.scene))
