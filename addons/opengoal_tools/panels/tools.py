@@ -16,6 +16,7 @@ from pathlib import Path
 from ..data import VERTEX_EXPORT_TYPES
 from ..collections import (
     _active_level_col, _link_object_to_sub_collection, _COL_PATH_EXPORT_AS, _COL_PATH_GEO,
+    mesh_panels as _mesh_panels,
 )
 from ..export import _lname, _ldir, _goal_src, _level_info, _game_gp, _entity_gc
 from ..export.writers import _effective_nick
@@ -42,6 +43,7 @@ class OG_PT_VertexExport(Panel):
             and o.type == "MESH"
             and not o.name.startswith(("ACTOR_", "VOL_", "NAVMESH_", "CPVOL_"))
             and not o.get("og_navmesh")
+            and "EXPORT_AS" in _mesh_panels(o)
         )
 
     def draw(self, ctx):

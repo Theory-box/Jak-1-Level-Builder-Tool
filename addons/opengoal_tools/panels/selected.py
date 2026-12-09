@@ -811,7 +811,8 @@ class OG_PT_SelectedCollision(Panel):
     @classmethod
     def poll(cls, ctx):
         sel = ctx.active_object
-        return sel is not None and sel.type == "MESH"
+        from ..collections import mesh_panels
+        return sel is not None and sel.type == "MESH" and "COLLISION" in mesh_panels(sel)
 
     def draw(self, ctx):
         _draw_selected_mesh_collision(self.layout, ctx.active_object)
@@ -832,7 +833,8 @@ class OG_PT_SelectedNavMeshTag(Panel):
     @classmethod
     def poll(cls, ctx):
         sel = ctx.active_object
-        return sel is not None and sel.type == "MESH"
+        from ..collections import mesh_panels
+        return sel is not None and sel.type == "MESH" and "NAVMESH" in mesh_panels(sel)
 
     def draw(self, ctx):
         sel = ctx.active_object

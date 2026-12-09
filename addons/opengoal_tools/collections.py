@@ -507,6 +507,53 @@ def mesh_feature_use(obj, level_col, feature_cols=None, ignore_tags=()):
     return ""
 
 
+MESH_PANELS_ALL = frozenset(("COLLISION", "NAVMESH", "EXPORT_AS"))
+_MESH_PANELS: dict = {}
+
+
+def mesh_panels(obj):
+    """Object Settings sub-panels that apply to this mesh, by what it is (same detection as
+    mesh_feature_use): plain geometry: Collision, NavMesh, Export As; a nav-mesh: NavMesh; an Export As
+    mesh: Export As; a custom actor's mesh: Collision (build-actor reads it); a load boundary, volume, water,
+    ocean grid, preview ...: none. Cached until the scene changes (custom_actors._GEN): drawn per redraw."""
+    from .custom_actors import _GEN
+    key = (obj.as_pointer(), obj.name, _GEN[0])
+    hit = _MESH_PANELS.get(key)
+    if hit is not None:
+        return hit
+    if len(_MESH_PANELS) > 256:
+        _MESH_PANELS.clear()
+    _MESH_PANELS[key] = out = _mesh_panels(obj)
+    return out
+
+
+def _mesh_panels(obj):
+    if obj.type != "MESH":
+        return frozenset()
+    nm = obj.name
+    if nm.startswith("NAVMESH_") or obj.get("og_navmesh"):
+        return frozenset(("NAVMESH",))
+    if nm.startswith(_FEATURE_MESH_PREFIXES):
+        return frozenset()                                  # (boundary, volume, water, ocean, bake ...)
+    if obj.get("og_preview_mesh") or obj.get("og_waypoint_preview_mesh"):
+        return frozenset()
+    if obj.get("og_vertex_export_etype"):
+        return frozenset(("EXPORT_AS",))
+    p = obj.parent
+    if p is not None and p.name.startswith("ACTOR_"):
+        return frozenset()                                  # (an actor's preview model)
+    if getattr(obj, "og_vol_links", None) is not None and len(obj.og_vol_links):
+        return frozenset()
+    if any(getattr(x, "grid", None) == obj for sc in bpy.data.scenes for x in getattr(sc, "og_oceans", ())):
+        return frozenset()
+    for sc in bpy.data.scenes:
+        for a in getattr(sc, "og_custom_actors", ()):
+            c = getattr(a, "collection", None)
+            if c is not None and nm in c.all_objects:
+                return frozenset(("COLLISION",))
+    return MESH_PANELS_ALL
+
+
 def _get_level_prop(scene, key, default=None):
     """Read a property of the active level (default without a level)."""
     col = _active_level_col(scene)
