@@ -330,6 +330,9 @@ def _draw_task_field(layout, obj, field):
     op.prop_key = key
     if cur == "custom":
         _prop_row(layout, obj, key + "_custom", "  Custom task:", "")
+        if _db.task_is_number(obj.get(key + "_custom", "")):
+            # a number not in the game-task enum: written as the number (Direct value) or (game-task N)
+            _prop_row(layout, obj, key + "_direct", "  Direct value", True)
 
 
 class OG_OT_PickTask(Operator):

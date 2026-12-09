@@ -65,8 +65,10 @@ def _task_expr(v):
     if isinstance(v, int):
         return _task_name(v)
     s = str(v or "").strip()
-    m = re.match(r"\(game-task\s+([^)\s]+)\)", s)
-    return m.group(1) if m else (s or "none")
+    m = re.match(r"\(game-task\s+([^)\s]+)\)", s) or re.match(r"\(the-as\s+game-task\s+(\d+)\)", s)
+    if m:
+        return _task_name(int(m.group(1))) if m.group(1).isdigit() else m.group(1)
+    return s or "none"
 
 
 def _is_link_key(k):
@@ -259,6 +261,8 @@ def _task_into(o, key, task):
     else:
         o[key] = "custom"
         o[key + "_custom"] = task
+        if db.task_is_number(task):
+            o[key + "_direct"] = True      # (a raw number: exported as the number again)
 
 
 def apply_fields(o, etype, lumps, fields=None):

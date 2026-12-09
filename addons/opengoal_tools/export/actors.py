@@ -367,8 +367,9 @@ def collect_actors(scene, depsgraph=None):
         # ── Oracle / pontoon: alt-task ────────────────────────────────────────
         if etype == "pontoon":  # oracle is schema-driven; pontoon not yet migrated
             task = _schema_db.task_expression(_schema_db.prop_getter(o), "og_alt_task")
-            if task:
-                lump["alt-task"] = ["enum-uint32", task]
+            if task is not None:
+                # (a direct number: a plain uint32, the enum lump type takes names only)
+                lump["alt-task"] = ["uint32", task] if isinstance(task, int) else ["enum-uint32", task]
                 log(f"  [{etype}] {o.name}  alt-task={task}")
 
         # ── Entity links (alt-actor, water-actor, state-actor, etc.) ─────────
@@ -434,13 +435,16 @@ def collect_actors(scene, depsgraph=None):
             if _eco == "pickup":       # crate / pickup-spawner: by its contents
                 _eco = {"fuel-cell": "cell-info", "buzzer": "buzzer-info"}.get(str(_get("og_crate_pickup", "")))
             if _eco and "eco-info" not in _protected_keys:
-                _t = _gt_task or "(game-task none)"
+                _t = _gt_task if _gt_task is not None else "(game-task none)"
                 if _eco == "cell-info":
                     lump["eco-info"] = ["cell-info", _t]
                 elif _eco == "buzzer-info":
                     # fly 1-7 in the UI; the game counts them 0-6
                     _n = max(1, min(7, int(_get("og_buzzer_index", 1) or 1)))
-                    lump["eco-info"] = ["buzzer-info", _t, _n - 1]
+                    if isinstance(_t, int):     # (buzzer-info takes a task name only: the same two ints)
+                        lump["eco-info"] = ["int32", 8, _t + (_n - 1) * 65536]
+                    else:
+                        lump["eco-info"] = ["buzzer-info", _t, _n - 1]
                 log(f"  [game-task] {o.name}  {_t}  eco-info={lump['eco-info']}")
 
         # need_vol: convex `vol` from the VOL_ mesh linked to this actor.
@@ -584,7 +588,7 @@ def collect_actors(scene, depsgraph=None):
         out.append({
             "trans":     [gx, gy, gz],
             "etype":     _out_etype,
-            "game_task": _gt_task or "(game-task none)",
+            "game_task": _gt_task if _gt_task is not None else "(game-task none)",
             "quat":      [aqx, aqy, aqz, aqw],
             "vis_id":    0,
             "bsphere":   [gx, gy, gz, bsph_r],
