@@ -251,7 +251,8 @@ def ensure_level_tools():
     Lands' tfl-nav-mesh.gc: that one has the same list and lookup."""
     d = _goal_src() / LT_DIR
     files = dict(FILES)
-    if (_goal_src() / "engine" / "mods" / "tfl-nav-mesh.gc").exists():
+    from .navmesh import tfl_nav_present
+    if tfl_nav_present():
         files.pop("lt-nav-mesh")
         f = d / "lt-nav-mesh.gc"
         if f.exists():

@@ -386,9 +386,21 @@ def nav_system(scene):
 
 
 def tfl_nav_present():
-    """The install has The Forgotten Lands' nav-mesh code (its list, lookup and hook)."""
+    """The install builds The Forgotten Lands' nav-mesh code (its list, lookup and hook): engine/mods/
+    tfl-nav-mesh.gc there AND listed in game.gp and game.gd (a file left on disk while its setup moved to
+    the addon's lt-nav-mesh doesn't count)."""
     from .paths import _goal_src
-    return (_goal_src() / "engine" / "mods" / "tfl-nav-mesh.gc").exists()
+    gs = _goal_src()
+    if not (gs / "engine" / "mods" / "tfl-nav-mesh.gc").exists():
+        return False
+
+    def listed(p, what):
+        try:
+            t = p.read_text(encoding="utf-8", errors="ignore")
+        except OSError:
+            return False
+        return any(what in l.split(";", 1)[0] for l in t.splitlines())
+    return listed(gs / "game.gp", "tfl-nav-mesh.gc") and listed(gs / "dgos" / "game.gd", "tfl-nav-mesh.o")
 
 
 def nav_symbol(level, obj):
