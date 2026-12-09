@@ -615,15 +615,24 @@ def write_jsonc(name, actors, ambients, camera_actors=None, base_id=10000, scene
             cameras = list(cameras) + _incl["cameras"]
         else:
             log(f"  [include] WARNING: {len(_incl['cameras'])} included camera(s) skipped — the level has no actors")
-    if any(_incl[k] for k in ("json_ag", "json_texture", "actors", "ambients", "cameras")):
+    _models = _custom_models(scene)
+    if _incl["custom_models"]:
+        from .actors_export import glb_path as _ca_glb
+        _miss = [n for n, _g in _incl["custom_models"] if not _ca_glb(n).exists()]
+        if _miss:
+            raise RuntimeError(f"Always Include: custom model(s) {', '.join(_miss)}: no "
+                               f"custom_assets/jak1/models/custom_levels/<name>.glb")
+        _models = _models + [n for n, _g in _incl["custom_models"] if n not in _models]
+    if any(_incl[k] for k in ("json_ag", "json_texture", "actors", "ambients", "cameras", "custom_models")):
         log(f"  [include] .jsonc: +{len(_incl['json_ag'])} art groups, +{len(_incl['json_texture'])} textures, "
-            f"+{len(_incl['actors'])} actors, +{len(_incl['ambients'])} ambients, +{len(_incl['cameras'])} cameras")
+            f"+{len(_incl['actors'])} actors, +{len(_incl['ambients'])} ambients, +{len(_incl['cameras'])} cameras, "
+            f"+{len(_incl['custom_models'])} custom models")
     data = {
         "long_name": name, "iso_name": _iso(name), "nickname": _effective_nick(scene, name),
         "gltf_file": f"custom_assets/jak1/levels/{name}/{name}.glb",
         **_collision_json(scene), "base_id": base_id,
         "art_groups": _ag_names,
-        "custom_models": _custom_models(scene), "textures": _textures,
+        "custom_models": _models, "textures": _textures,
         "tex_remap": _tex_remap, "sky": _sky_src, "tpages": _tpages,
         "ambients": ambients,
         "actors": [{k: v for k, v in a.items() if k not in _INTERNAL_ACTOR_KEYS}
@@ -704,6 +713,9 @@ def write_gd(name, ags, code_deps, tpages=None, scene=None, extras_ags=None):
     _have = {f.strip().strip('"') for f in code_o + level_tpages + extras_lines} | set(ags)
     inc_o   = [f'  "{f}"' for f in _incl["gd"] if f.endswith(".o") and f not in _have]
     inc_go  = [f'  "{f}"' for f in _incl["gd"] if not f.endswith(".o") and f not in _have]
+    # Always Include custom models: their art group (built by their game.gp build-actor line)
+    inc_go += [f'  "{m}-ag.go"' for m, _g in _incl["custom_models"]
+               if f"{m}-ag.go" not in _have and f'  "{m}-ag.go"' not in inc_go]
     if inc_o or inc_go:
         log(f"  [include] .gd: +{len(inc_o) + len(inc_go)} file(s)")
     # this .blend's part files loaded with the level (OpenGOAL Particles tab: lt-part-<file>.o), then the level's
@@ -1130,6 +1142,15 @@ def patch_game_gp(name, code_deps=None, scene=None):
     _tag = f"; og-include {name}"
     for _gc, _dep in _incl["goal_src"]:
         extra_goal_src += f'(goal-src "{_gc}" "{_dep}") {_tag}\n'
+    # Always Include custom models: their (build-actor ...) line, unless game.gp already builds that
+    # model elsewhere (a custom actor's line, another level's include): one build step per model
+    for _m, _gm in _incl["custom_models"]:
+        _elsewhere = any(f'(build-actor "{_m}"' in l and not l.rstrip().endswith(_tag)
+                         and not l.lstrip().startswith(";") for l in txt.split("\n"))
+        if _elsewhere:
+            log(f"  [include] custom model {_m}: game.gp already builds it")
+        else:
+            extra_goal_src += f'(build-actor "{_m}"{" :gen-mesh #t" if _gm else ""}) {_tag}\n'
 
     # a generated battlecontroller type in the -obs needs its parents compiled first
     _obs_deps = '"process-drawable"'
