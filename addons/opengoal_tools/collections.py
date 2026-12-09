@@ -12,6 +12,24 @@ _COL_PATH_SPAWNABLE_PLATFORMS = ("Spawnables", "Platforms")
 _COL_PATH_SPAWNABLE_PROPS     = ("Spawnables", "Props & Objects")
 _COL_PATH_SPAWNABLE_NPCS      = ("Spawnables", "NPCs")
 _COL_PATH_SPAWNABLE_PICKUPS   = ("Spawnables", "Pickups")
+# one per Spawn Objects category (spawn_items.TILE_CATEGORIES), + big families
+_COL_PATH_SPAWNABLE_INTERACTIVE = ("Spawnables", "Interactive Objects")
+_COL_PATH_SPAWNABLE_OBSTACLES   = ("Spawnables", "Obstacles")
+_COL_PATH_SPAWNABLE_BUTTONS     = ("Spawnables", "Buttons and Doors")
+_COL_PATH_SPAWNABLE_VISUALS     = ("Spawnables", "Visuals")
+_COL_PATH_SPAWNABLE_EFFECTS     = ("Spawnables", "Effects")
+_COL_PATH_SPAWNABLE_CUSTOM      = ("Spawnables", "Custom Types")
+# actor types many levels place by the dozen: their own folder in their category's
+_SPAWNABLE_FAMILIES = {
+    "crate":        ("Spawnables", "Pickups", "Crates"),
+    "money":        ("Spawnables", "Pickups", "Money"),
+    "eco-blue":     ("Spawnables", "Pickups", "Eco"),
+    "eco-red":      ("Spawnables", "Pickups", "Eco"),
+    "eco-yellow":   ("Spawnables", "Pickups", "Eco"),
+    "eco-pill":     ("Spawnables", "Pickups", "Eco"),
+    "health":       ("Spawnables", "Pickups", "Eco"),
+    "part-spawner": ("Spawnables", "Effects", "Particles"),
+}
 _COL_PATH_TRIGGERS            = ("Triggers",)
 _COL_PATH_CAMERAS             = ("Cameras",)
 _COL_PATH_SPAWNS              = ("Spawns",)
@@ -34,7 +52,13 @@ _ENTITY_CAT_TO_COL_PATH = {
     "Platforms":  _COL_PATH_SPAWNABLE_PLATFORMS,
     "Props":     _COL_PATH_SPAWNABLE_PROPS,
     "Objects":   _COL_PATH_SPAWNABLE_PROPS,
-    "Debug":     _COL_PATH_SPAWNABLE_PROPS,
+    "Interactive Objects": _COL_PATH_SPAWNABLE_INTERACTIVE,
+    "Debug":     _COL_PATH_SPAWNABLE_INTERACTIVE,   # (the Spawn Objects panel shows it there)
+    "Obstacles": _COL_PATH_SPAWNABLE_OBSTACLES,
+    "Buttons and Doors": _COL_PATH_SPAWNABLE_BUTTONS,
+    "Visuals":   _COL_PATH_SPAWNABLE_VISUALS,
+    "Effects":   _COL_PATH_SPAWNABLE_EFFECTS,
+    "Particles": _COL_PATH_SPAWNABLE_EFFECTS,
     "NPCs":      _COL_PATH_SPAWNABLE_NPCS,
     "Pickups":   _COL_PATH_SPAWNABLE_PICKUPS,
     "Cameras":   _COL_PATH_CAMERAS,          # Camera animation actors, with the cameras
@@ -364,10 +388,20 @@ def _link_object_to_sub_collection(scene, obj, *col_path):
 
 
 def _col_path_for_entity(etype):
-    """Return the sub-collection path tuple for a given entity type."""
-    info = ENTITY_DEFS.get(etype, {})
-    cat = info.get("cat", "")
+    """Return the sub-collection path tuple for a given entity type: Spawnables /
+    its Spawn Objects category (/ its family's folder: crates, money, eco, particles);
+    a type the database doesn't know (custom GOAL types, OpenGOAL Actors tab): Custom Types."""
+    if etype in _SPAWNABLE_FAMILIES:
+        return _SPAWNABLE_FAMILIES[etype]
+    if etype not in ENTITY_DEFS:
+        return _COL_PATH_SPAWNABLE_CUSTOM
+    cat = ENTITY_DEFS[etype].get("cat", "")
     return _ENTITY_CAT_TO_COL_PATH.get(cat, _COL_PATH_SPAWNABLE_PROPS)
+
+
+def spawnable_family_paths():
+    """The family folders (Pickups / Crates ...): an actor inside one that isn't its own is re-sorted."""
+    return set(_SPAWNABLE_FAMILIES.values())
 
 
 def _classify_object(obj):

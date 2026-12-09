@@ -400,7 +400,7 @@ class OG_OT_SortLevelObjects(Operator):
     Classification rules:
       MESH, not VOL_          → Geometry (its folders kept)
       VOL_                    → Triggers
-      ACTOR_ empty            → Spawnables / (category)
+      ACTOR_ empty            → Spawnables / (Spawn Objects category) [/ Crates, Money, Eco, Particles]
       SPAWN_ / CHECKPOINT_    → Spawns
       *_wp_* / *_wpb_*        → Waypoints
       AMBIENT_                → Sound Emitters
@@ -431,8 +431,15 @@ class OG_OT_SortLevelObjects(Operator):
         moved   = []
         skipped = []
         level_tree = [level_col] + list(level_col.children_recursive)
-        from ..collections import mesh_feature_use, _feature_cols, _COL_PATH_GEO
+        from ..collections import mesh_feature_use, _feature_cols, _COL_PATH_GEO, spawnable_family_paths
         feature_cols = _feature_cols(level_col)
+        # the family folders (Pickups / Crates ...) inside a category: another type in one is sorted out
+        _lv = str(level_col.get("og_level_name", level_col.name))
+        _fam = {p: bpy.data.collections.get(f"{_lv}." + ".".join(p)) for p in spawnable_family_paths()}
+
+        def _in_other_family(obj, target_path):
+            return any(c is not None and p != target_path and p[:len(target_path)] == target_path
+                       and obj.name in c.all_objects for p, c in _fam.items())
 
         for obj in all_objs:
             target_path = _classify_object(obj)
@@ -450,7 +457,7 @@ class OG_OT_SortLevelObjects(Operator):
 
             # Already in the right collection, or a folder of it (the user's own
             # Geometry folders) — skip
-            if obj.name in target_col.all_objects:
+            if obj.name in target_col.all_objects and not _in_other_family(obj, target_path):
                 continue
 
             # Link into target
