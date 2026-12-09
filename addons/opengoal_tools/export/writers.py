@@ -1137,14 +1137,16 @@ def patch_game_gp(name, code_deps=None, scene=None):
         from . import battlecontroller as _bc
         if _bc.generated_types(_level_objects(scene)):
             _obs_deps += ' "battlecontroller" "pov-camera"'
-    from .particles_export import level_part_path as _lpp
-    from .paths import obs_stem as _obs_stem
+    from .particles_export import level_part_written as _lpw
+    from .paths import obs_stem as _obs_stem, part_stem as _part_stem
+    _lcol = _active_level_col(scene) if scene is not None else None
     correct_block = (
         f'(build-custom-level "{name}")\n'
         f'(custom-level-cgo "{dgo}" "{name}/{nick}.gd")\n'
-        f'(goal-src "levels/{name}/{_obs_stem(name, _active_level_col(scene) if scene is not None else None)}.gc" {_obs_deps})\n'
+        f'(goal-src "levels/{name}/{_obs_stem(name, _lcol)}.gc" {_obs_deps})\n'
         + (f'(goal-src "levels/{name}/{name}-nav.gc" {_nav_gc_deps()})\n' if _nav_gc_path(name).exists() else "")
-        + (f'(goal-src "levels/{name}/{name}-part.gc" "process-drawable")\n' if _lpp(name).exists() else "")
+        + (f'(goal-src "levels/{name}/{_part_stem(name, _lcol)}.gc" "process-drawable")\n'
+           if _lpw(name, _lcol) else "")
         + extra_goal_src
     )
 

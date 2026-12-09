@@ -1020,7 +1020,8 @@ def write_quick_files(name, scene, depsgraph=None, state=None):
     custom_actors = collect_custom_triggers(scene)
     write_jsonc(name, actors, ambients, cam_actors + trigger_actors + aggro_actors + custom_actors + collect_task_triggers(scene), base_id, scene=scene)
     write_nav_gc(name, scene)
-    from .export.particles_export import write_level_part, level_part_path as _lpp
+    from .export.particles_export import write_level_part, level_part_written as _lpw
+    from .export.paths import part_stem as _part_stem
     write_level_part(name, scene)
     write_gd(name, ags, code_deps, tpages, scene=scene, extras_ags=extras)
     # (the .gd lists <level>-nav.o / <level>-part.o when the -nav.gc / -part.gc exists: game.gp's goal-src line for
@@ -1031,7 +1032,7 @@ def write_quick_files(name, scene, depsgraph=None, state=None):
     except OSError:
         _gp = None
     if _gp is not None and (_ngp(name).exists() != (f'(goal-src "levels/{name}/{name}-nav.gc"' in _gp)
-                            or _lpp(name).exists() != (f'(goal-src "levels/{name}/{name}-part.gc"' in _gp)):
+                            or _lpw(name) != (f'(goal-src "levels/{name}/{_part_stem(name)}.gc"' in _gp)):
         patch_game_gp(name, code_deps, scene=scene)
     _lv_objs = _level_objects(scene)
     from .export.level_tools import ensure_level_tools

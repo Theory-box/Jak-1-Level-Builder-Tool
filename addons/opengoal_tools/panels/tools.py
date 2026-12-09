@@ -606,8 +606,10 @@ class OG_PT_DevTools(Panel):
             lc = _active_level_col(scene) if scene is not None else None
             obs = obs_stem(name, lc) if lc is not None else f"{name}-obs"     # (no file lookup per redraw)
             self._btn(col2, f"{obs}.gc",     "FILE_SCRIPT", str(goal_level / f"{obs}.gc"), is_file=True)
-            if (goal_level / f"{name}-part.gc").exists():
-                self._btn(col2, f"{name}-part.gc", "FILE_SCRIPT", str(goal_level / f"{name}-part.gc"), is_file=True)
+            from ..export.paths import part_stem
+            part = part_stem(name, lc) if lc is not None else f"{name}-part"
+            if (goal_level / f"{part}.gc").exists():
+                self._btn(col2, f"{part}.gc", "FILE_SCRIPT", str(goal_level / f"{part}.gc"), is_file=True)
 
         layout.separator(factor=0.3)
         col3 = layout.column(align=True)

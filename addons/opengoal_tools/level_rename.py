@@ -36,11 +36,13 @@ def pending_old_name(col):
 
 def _files(name, col=None):
     """The generated files of a level (that exist)."""
-    from .export.paths import _goal_src, _levels_dir, obs_stem
+    from .export.paths import _goal_src, _levels_dir, obs_stem, part_stem, file_not_ours, PART_MARK
     d = _levels_dir() / name
     out = [d / f"{name}.jsonc", d / f"{name}.glb"] + (sorted(d.glob("*.gd")) if d.exists() else [])
     out.append(_goal_src() / "levels" / name / f"{obs_stem(name, col)}.gc")
-    out.append(_goal_src() / "levels" / name / f"{name}-part.gc")      # (the level part file: its particles)
+    part = _goal_src() / "levels" / name / f"{part_stem(name, col)}.gc"      # (the level part file: its particles)
+    if not file_not_ours(part, PART_MARK):       # (a user's own file: never deleted)
+        out.append(part)
     return [p for p in out if p.exists()]
 
 

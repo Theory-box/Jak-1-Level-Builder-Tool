@@ -243,7 +243,7 @@ class OG_PT_LevelSettings(Panel):
             from ..export.paths import obs_stem, obs_not_ours, obs_taken, clean_obs_name
             body.prop(s, "obs_name", placeholder=f"{name}-obs")
             stem = obs_stem(name, col)
-            if clean_obs_name(s.obs_name) in obs_taken(name):
+            if clean_obs_name(s.obs_name) in obs_taken(name, col):
                 w = body.row(); w.alert = True
                 w.label(text=f"{clean_obs_name(s.obs_name)}.gc is another file of the level: {stem}.gc is used",
                         icon="ERROR")
@@ -255,6 +255,21 @@ class OG_PT_LevelSettings(Panel):
                 w = body.column(align=True); w.alert = True
                 w.label(text=f"{stem}.gc wasn't written by the addon:", icon="ERROR")
                 w.label(text="exporting overwrites it. Give the addon's file another name", icon="BLANK1")
+            from ..export.paths import part_stem, part_not_ours
+            body.prop(s, "part_name", placeholder=f"{name}-part")
+            pstem = part_stem(name, col)
+            pclean = clean_obs_name(s.part_name)
+            if pclean and pclean != pstem:
+                w = body.row(); w.alert = True
+                w.label(text=f"{pclean}.gc is another file of the level or the game's: {pstem}.gc is used",
+                        icon="ERROR")
+            elif s.part_name.strip() and pclean != s.part_name.strip():
+                h = body.row(); h.enabled = False; h.scale_y = 0.7
+                h.label(text=f"Written as {pstem}.gc", icon="INFO")
+            if part_not_ours(name, col):
+                w = body.column(align=True); w.alert = True
+                w.label(text=f"{pstem}.gc wasn't written by the addon:", icon="ERROR")
+                w.label(text="the level's particles overwrite it. Give the addon's part file another name", icon="BLANK1")
             body.prop(s, "bsphere")
             r = body.row(align=True)
             r.prop(s, "part_start"); r.prop(s, "group_start")
@@ -695,10 +710,12 @@ class OG_OT_CleanLevelFiles(Operator):
     @staticmethod
     def targets(name):
         # goal_src obs.gc — the one that causes stale compile errors; custom_assets files
-        from ..export.paths import obs_stem
+        from ..export.paths import obs_stem, part_stem, file_not_ours, PART_MARK
         obs_gc = _goal_src() / "levels" / name / f"{obs_stem(name)}.gc"
+        part_gc = obs_gc.with_name(f"{part_stem(name)}.gc")
         assets = _ldir(name)
-        out = [obs_gc, obs_gc.with_name(f"{name}-part.gc"), assets / f"{name}.jsonc", assets / f"{name}.glb"]
+        out = [obs_gc] + ([] if file_not_ours(part_gc, PART_MARK) else [part_gc])     # (a user's own: kept)
+        out += [assets / f"{name}.jsonc", assets / f"{name}.glb"]
         # .gd is named after the effective nick (override or auto) - remove any.
         if assets.exists():
             out += sorted(assets.glob("*.gd"))
