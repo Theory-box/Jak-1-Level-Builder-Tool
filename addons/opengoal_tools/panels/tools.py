@@ -162,8 +162,6 @@ class OG_PT_BuildPlay(Panel):
         col.scale_y = 1.4
         row = col.row(align=True)
         row.operator("og.quick_export",   text="🔄  Quick Level Export",       icon="FILE_REFRESH")
-        sub = row.row(align=True); sub.scale_x = 0.5
-        sub.prop(ctx.scene.og_props, "og_quick_no_glb", toggle=True)
         col.operator("og.export_only",    text="Only Export",                  icon="FILE_TICK")
         # Launch Game: waits for a running compile (hourglass); Auto launches after each compile
         from ..build import LAUNCH
@@ -194,7 +192,12 @@ class OG_PT_BuildPlay(Panel):
         if level_col is not None:
             from ..export.glb import stray_meshes
             layout.separator(factor=0.3)
-            layout.operator("og.glb_export_settings", text="GLB Export Settings", icon="SETTINGS")
+            row = layout.row(align=True)
+            row.operator("og.glb_export_settings", text="GLB Export Settings", icon="SETTINGS")
+            # No GLB: every export skips the levels' GLB (export_glb(glb=False))
+            sub = row.row(align=True); sub.scale_x = 0.6
+            sub.alert = ctx.scene.og_props.og_quick_no_glb
+            sub.prop(ctx.scene.og_props, "og_quick_no_glb", toggle=True)
             from ..custom_actors import _GEN
             key = (level_col.name, _GEN[0])          # (walked again only after the scene changed)
             if _STRAY.get("key") != key:

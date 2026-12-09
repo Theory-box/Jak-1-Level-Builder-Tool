@@ -1205,7 +1205,7 @@ def patch_game_gp(name, code_deps=None, scene=None):
     log(f"Patched game.gp  (extra goal-src: {[gc for _,gc,_ in (code_deps or []) if gc is not None]})")
 
 def export_glb(ctx, name, glb=True):
-    """Every export starts here (main thread). glb=False (Quick Level Export > No GLB): the level's files
+    """Every export starts here (main thread). glb=False (Build & Play > No GLB, any export): the level's files
     without its GLB, unless it has none yet (then exported anyway: returns "fallback")."""
     # clean a renamed level's old files first
     from ..level_rename import before_export, pending_old_name, old_name_owner, KEY as _OLD_KEY
@@ -1228,7 +1228,7 @@ def export_glb(ctx, name, glb=True):
     ret = None
     if not glb:
         if (_ldir(name) / f"{name}.glb").exists():
-            log("Skipped GLB (Quick Level Export: No GLB)")
+            log("Skipped GLB (No GLB)")
             _check_custom_actors(ctx)
             return None
         log(f"No GLB: {name}.glb doesn't exist yet: exported this time")

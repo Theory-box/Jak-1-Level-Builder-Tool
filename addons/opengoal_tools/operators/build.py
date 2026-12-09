@@ -50,13 +50,23 @@ def _busy(op):
     return False
 
 
-def _write_main(op, ctx, name, writer, state, glb=True):
-    """Export the GLB (glb=False: only when the level has none yet) and write the level's files here, on
+def _glb_on(ctx):
+    """Build & Play > No GLB off: the exports write the levels' GLB."""
+    return not getattr(ctx.scene.og_props, "og_quick_no_glb", False)
+
+
+def _export_glb(op, ctx, name):
+    """export_glb, skipped with No GLB on (unless the level has no GLB yet: exported, with a warning)."""
+    if export_glb(ctx, name, glb=_glb_on(ctx)) == "fallback":
+        op.report({"WARNING"}, f"No GLB: {name}.glb didn't exist yet, it was exported this time")
+
+
+def _write_main(op, ctx, name, writer, state):
+    """Export the GLB (No GLB on: only when the level has none yet) and write the level's files here, on
     the main thread (the thread only compiles). Returns False after reporting an error."""
     ctx.workspace.status_text_set(f"OpenGOAL: writing {name}'s files...")
     try:
-        if export_glb(ctx, name, glb=glb) == "fallback":
-            op.report({"WARNING"}, f"No GLB: {name}.glb didn't exist yet, it was exported this time")
+        _export_glb(op, ctx, name)
         writer(name, ctx.scene, ctx.evaluated_depsgraph_get(), state)
     except Exception as e:
         op.report({"ERROR"}, f"Export failed: {e}")
@@ -148,7 +158,7 @@ class OG_OT_ExportOnly(Operator):
         if not _check_name(self, name):
             return {"CANCELLED"}
         try:
-            export_glb(ctx, name)
+            _export_glb(self, ctx, name)
             write_level_files(name, ctx.scene, ctx.evaluated_depsgraph_get())
         except Exception as e:
             self.report({"ERROR"}, f"Export failed: {e}"); return {"CANCELLED"}
@@ -179,7 +189,7 @@ class OG_OT_ExportBuildAll(_BuildWatch, Operator):
                 name = _lname(ctx)
                 if not _check_name(self, name):
                     return {"CANCELLED"}
-                export_glb(ctx, name)
+                _export_glb(self, ctx, name)
                 navmesh += write_level_files(name, ctx.scene, ctx.evaluated_depsgraph_get(), navmesh=False)
                 done.append(name)
                 ranges[name] = (int(col.get("og_base_id", 10000)), 4096)
@@ -361,8 +371,7 @@ class OG_OT_QuickExport(Operator):
             self.report({"ERROR"}, f"Level name '{name}' is {len(name)} chars — max 10"); return {"CANCELLED"}
         if _busy(self):
             return {"CANCELLED"}
-        if not _write_main(self, ctx, name, write_quick_files, {},
-                           glb=not getattr(ctx.scene.og_props, "og_quick_no_glb", False)):
+        if not _write_main(self, ctx, name, write_quick_files, {}):
             return {"CANCELLED"}
         _QUICK_EXPORT_STATE.clear()
         _QUICK_EXPORT_STATE.update({"done": False, "status": "Starting...", "error": None, "ok": False})
