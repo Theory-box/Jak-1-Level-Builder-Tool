@@ -6,3 +6,9 @@
 
 (defmethod get-ripple-height ((this __TYPE__) (arg0 vector))
   (-> this water-height))
+
+;; No look = nothing drawn: a "surface follows the ripples" flag (left from a look, or imported) made Jak's
+;; water read ripple-find-height on this volume's missing draw and crash when he entered it.
+(defmethod water-vol-method-25 ((this __TYPE__))
+  (logclear! (-> this flag) (water-flag use-ripple-offset))
+  (none))
