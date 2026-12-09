@@ -100,7 +100,7 @@ from .properties import (
     OGPreferences, OGProperties,
     OGLumpRow, OG_OT_AddLumpRow, OG_OT_RemoveLumpRow,
     OGCommandRow, OG_OT_CommandAdd, OG_OT_CommandRemove,
-    OG_UL_LumpRows, OGActorLink, OGVolLink, OGAuditResult, OGGoalCodeRef,
+    OG_UL_LumpRows, OGActorLink, OGCustomLinkSlot, OGVolLink, OGAuditResult, OGGoalCodeRef,
     OGSpawnListRow, OGSpawnFavorite,
     OGWaypointSource, OGKnot, OGExtraPath, OGBattleLurker,
     _cp_lev0_items, _cp_lev1_items, CP_DISP_ITEMS,
@@ -168,6 +168,7 @@ classes = (
     OG_OT_AddLumpRow,
     OG_OT_RemoveLumpRow,
     OGActorLink,
+    OGCustomLinkSlot,
     OGVolLink,
     OGGoalCodeRef,
     OGAuditResult,
@@ -343,6 +344,8 @@ def register():
     # Actor entity links — registered after OGActorLink is in classes tuple.
     # Each ACTOR_ empty holds a list of (lump_key, slot_index, target_name) entries.
     bpy.types.Object.og_actor_links        = bpy.props.CollectionProperty(type=OGActorLink)
+    # Link slots the user added on this actor (Entity Links > Other links > Add custom link)
+    bpy.types.Object.og_custom_link_slots  = bpy.props.CollectionProperty(type=OGCustomLinkSlot)
 
     # Custom lump rows — registered after OGLumpRow is in classes tuple.
     # Each ACTOR_ empty holds a list of (key, ltype, value) assisted lump entries.
@@ -594,7 +597,7 @@ def unregister():
     for a in ("set_invisible","set_collision","ignore","noedge","noentity",
               "nolineofsight","nocamera","collide_material","collide_event","collide_mode",
               "enable_custom_weights","copy_eye_draws","copy_mod_draws","og_vol_links",
-              "og_actor_links","og_lump_rows","og_lump_rows_index","og_export_as","og_edited_code","og_goal_code_ref",
+              "og_actor_links","og_custom_link_slots","og_lump_rows","og_lump_rows_index","og_export_as","og_edited_code","og_goal_code_ref",
               "og_vertex_export_etype","og_vertex_export_search",
               "og_cp_lev0","og_cp_disp0","og_cp_lev1","og_cp_disp1",
               "og_cp_vis_nick","og_cp_flags","og_cp_load_cmds","og_cp_name","og_cp_trigger",

@@ -1209,6 +1209,17 @@ class OGActorLink(bpy.types.PropertyGroup):
     )
 
 
+class OGCustomLinkSlot(bpy.types.PropertyGroup):
+    """A link slot the user added on one actor (Entity Links > Other links >
+    Add custom link): exported like the database's slots, lump_key:
+    ["string", name0, ...] (its links are og_actor_links entries)."""
+    lump_key: bpy.props.StringProperty(
+        name="Lump Name", description="The res-lump key the link is written to")
+    multiple: bpy.props.BoolProperty(
+        name="Multiple", default=False,
+        description="Several actors can be linked (a list), not just one")
+
+
 class OGVolLink(PropertyGroup):
     """One link between a trigger volume and a target object.
     Stored in a CollectionProperty on the volume mesh as og_vol_links.

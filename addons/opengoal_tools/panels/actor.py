@@ -449,8 +449,7 @@ class OG_PT_ActorLinks(Panel):
 
     @classmethod
     def poll(cls, ctx):
-        et = active_actor_etype(ctx)
-        return bool(et) and _actor_has_links(et)
+        return bool(active_actor_etype(ctx))      # (any actor: Other links > Add custom link)
 
     def draw_header(self, ctx):
         from ..required import draw_header_count
