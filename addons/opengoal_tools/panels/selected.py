@@ -372,8 +372,12 @@ def _draw_selected_load_boundary(layout, sel, scene):
         if cmd in ("vis", "checkpt"):
             b.prop(sel, prefix + "_name",
                    text="Nick" if cmd == "vis" else "Continue")
-    _dir("Forward (cross +normal)",  "og_lb_fwd")
-    _dir("Backward (cross -normal)", "og_lb_bwd")
+    _dir("Forward (wall: cross +normal · area: going down)", "og_lb_fwd")
+    _dir("Backward (wall: cross -normal · area: going up)",  "og_lb_bwd")
+    hint = layout.column(align=True); hint.enabled = False
+    hint.label(text="Each side shows the command crossing from it fires:", icon="INFO")
+    hint.label(text="grey none · white load · yellow display · red vis · blue checkpoint")
+    hint.label(text="big squares = forward side, small faint squares = backward side")
 
     col = layout.column(align=True)
     col.label(text="Advanced:", icon="TOOL_SETTINGS")

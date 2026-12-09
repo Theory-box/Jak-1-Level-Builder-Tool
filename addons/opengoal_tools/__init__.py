@@ -469,7 +469,9 @@ def register():
     # Cosmetic, viewport only — never exported.
     bpy.types.Object.og_lb_flip = bpy.props.BoolProperty(
         name="Flip", default=False,
-        description="Viewport only: flip the visualized wall's facing",
+        description="Viewport only: turn the wall's normals round (by default they point along "
+                    "a forward crossing). The side colours stay: each side shows the command "
+                    "fired when crossing from it",
         update=_bviz.lb_setting_update)
     bpy.types.Object.og_lb_wireframe = bpy.props.BoolProperty(
         name="Wireframe", default=False,
@@ -484,7 +486,8 @@ def register():
                     "Must exist in the build's enum (e.g. TFL custom flags)")
     # Forward command (crossing along the plane normal).
     bpy.types.Object.og_lb_fwd_cmd  = bpy.props.EnumProperty(
-        name="Forward", items=LB_CMD_ITEMS, default="none")
+        name="Forward", items=LB_CMD_ITEMS, default="none",
+        update=_bviz.lb_command_update)
     bpy.types.Object.og_lb_fwd_lev0 = bpy.props.EnumProperty(
         name="Fwd Level 0", items=_lb_level_items)
     bpy.types.Object.og_lb_fwd_lev1 = bpy.props.EnumProperty(
@@ -495,19 +498,22 @@ def register():
                 name=f"Level {_i} Name", default="",
                 description=f"Level symbol for level {_i} (used when it's set to Custom)"))
     bpy.types.Object.og_lb_fwd_disp = bpy.props.EnumProperty(
-        name="Fwd Display", items=LB_DISP_ITEMS, default="display")
+        name="Fwd Display", items=LB_DISP_ITEMS, default="display",
+        update=_bviz.lb_command_update)
     bpy.types.Object.og_lb_fwd_name = bpy.props.StringProperty(
         name="Fwd Name", default="", search=_lb_name_search("og_lb_fwd"), search_options={"SUGGESTION"},
         description="continue-name (checkpt: this .blend's and the game's checkpoints, or type any) or vis nick (vis)")
     # Backward command (crossing against the plane normal).
     bpy.types.Object.og_lb_bwd_cmd  = bpy.props.EnumProperty(
-        name="Backward", items=LB_CMD_ITEMS, default="none")
+        name="Backward", items=LB_CMD_ITEMS, default="none",
+        update=_bviz.lb_command_update)
     bpy.types.Object.og_lb_bwd_lev0 = bpy.props.EnumProperty(
         name="Bwd Level 0", items=_lb_level_items)
     bpy.types.Object.og_lb_bwd_lev1 = bpy.props.EnumProperty(
         name="Bwd Level 1", items=_lb_level_items)
     bpy.types.Object.og_lb_bwd_disp = bpy.props.EnumProperty(
-        name="Bwd Display", items=LB_DISP_ITEMS, default="display")
+        name="Bwd Display", items=LB_DISP_ITEMS, default="display",
+        update=_bviz.lb_command_update)
     bpy.types.Object.og_lb_bwd_name = bpy.props.StringProperty(
         name="Bwd Name", default="", search=_lb_name_search("og_lb_bwd"), search_options={"SUGGESTION"},
         description="continue-name (checkpt: this .blend's and the game's checkpoints, or type any) or vis nick (vis)")
