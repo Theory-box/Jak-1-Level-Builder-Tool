@@ -145,10 +145,87 @@ def glb_exported(a):
 
 _EXPORTING = []
 
+# What the last depsgraph update was (the first add-on handler works it out; the others read it):
+#   "select": only the selection / active object changed (a click)
+#   "light":  only moves (transform-only updates) and geometry edits of plain level meshes
+#             (collections.mesh_panels: Collision / NavMesh / Export As: not a nav-mesh, volume, custom
+#             actor mesh ...), e.g. every frame of a drag or of an Edit Mode vertex move
+#   "edit":   anything else
+CHANGE = ["edit"]
+_SEL = [None]                 # selection signature at the last update
+
+
+def _sel_sig():
+    ctx = bpy.context
+    vl = getattr(ctx, "view_layer", None)
+    if vl is None:
+        return None
+    act = vl.objects.active
+    props = getattr(getattr(ctx, "scene", None), "og_props", None)
+    return (act.as_pointer() if act is not None else 0, tuple(o.as_pointer() for o in ctx.selected_objects),
+            str(getattr(props, "active_level", "") or "") if props is not None else "")
+
+
+def _plain_mesh(o):
+    from .collections import mesh_panels, MESH_PANELS_ALL
+    return o.type == "MESH" and mesh_panels(o) == MESH_PANELS_ALL
+
+
+def classify(depsgraph):
+    """"select" / "light" / "edit" (see CHANGE) for this depsgraph update."""
+    sig = _sel_sig()
+    sel_changed = sig != _SEL[0]
+    _SEL[0] = sig
+    ups = list(depsgraph.updates)
+    if not ups:
+        return "edit"
+    if all(isinstance(u.id, bpy.types.Scene) and not (u.is_updated_transform or u.is_updated_geometry
+                                                      or u.is_updated_shading) for u in ups):
+        return "select" if sel_changed else "edit"
+    plain_data, meshes = set(), []
+    for u in ups:
+        if u.is_updated_shading:
+            return "edit"
+        idd = u.id.original
+        if isinstance(idd, bpy.types.Object):
+            if u.is_updated_transform and not u.is_updated_geometry:
+                continue                          # (parenting rebuilds relations: every object gets a shading update)
+            if u.is_updated_geometry and _plain_mesh(idd):
+                plain_data.add(idd.data)
+                continue
+            return "edit"
+        if isinstance(idd, bpy.types.Mesh) and u.is_updated_geometry and not u.is_updated_transform:
+            meshes.append(idd)
+            continue
+        return "edit"
+    return "light" if all(m in plain_data for m in meshes) else "edit"
+
+
+@bpy.app.handlers.persistent
+def _on_depsgraph_first(scene, depsgraph):
+    """First add-on depsgraph handler: what changed (CHANGE) and the cache generations. A click (selection) bumps
+    neither, a move / plain level mesh edit only _GEN (caches that follow positions or geometry), anything else
+    both (_SGEN: caches of names, links, properties, collections)."""
+    try:
+        kind = classify(depsgraph)
+    except Exception:
+        kind = "edit"
+    CHANGE[0] = kind
+    if kind != "select":
+        _GEN[0] += 1
+    if kind == "edit":
+        _SGEN[0] += 1
+
+
+def bump():
+    """Something changed outside a depsgraph update (an add-on operator, a property without one): drop every
+    draw cache."""
+    _GEN[0] += 1
+    _SGEN[0] += 1
+
 
 def _on_depsgraph(scene, depsgraph):
     """Marks custom actors whose objects / actions changed (needs exporting again)."""
-    _GEN[0] += 1
     if _EXPORTING or not getattr(scene, "og_custom_actors", None):
         return
     ids = set()
@@ -1147,7 +1224,7 @@ def checks(scene, a):
 
 def checks_cached(scene, a):
     """checks() for panel draws: kept until something in the scene changes (depsgraph update)."""
-    key = (a.as_pointer(), _GEN[0], export_inputs(a), a.name, a.template, a.trigger_anim, a.coll_meshes)
+    key = (a.as_pointer(), _SGEN[0], export_inputs(a), a.name, a.template, a.trigger_anim, a.coll_meshes)
     c = _CHECKS.get(key)
     if c is None:
         if len(_CHECKS) > 64:
@@ -1157,7 +1234,8 @@ def checks_cached(scene, a):
 
 
 _CHECKS: dict = {}
-_GEN = [0]                          # bumped by every depsgraph update (cache key)
+_GEN = [0]       # bumped by every depsgraph update but a selection change (cache key: follows moves / geometry)
+_SGEN = [0]      # bumped by edits only: not a selection change, a move, a plain level mesh's geometry (cache key)
 
 
 def _checks(scene, a):
@@ -3287,6 +3365,9 @@ def register_props():
     bpy.types.Scene.og_custom_actors = CollectionProperty(type=OGCustomActor)
     bpy.types.Scene.og_custom_actor_index = IntProperty()
     bpy.types.Scene.og_ca_settings = PointerProperty(type=OGCustomActorSettings)
+    if _on_depsgraph_first in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.remove(_on_depsgraph_first)
+    bpy.app.handlers.depsgraph_update_post.insert(0, _on_depsgraph_first)    # (before the add-on's other handlers)
     if _on_depsgraph not in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.append(_on_depsgraph)
     for h in _REFRESH:
@@ -3303,13 +3384,16 @@ def _on_load_or_undo(*_args):
     db.invalidate()
     from . import pov
     pov._POV_ETYPES.clear()               # (camera choices per etype: a custom type's template may differ)
-    _GEN[0] += 1
+    _SEL[0] = None
+    bump()
 
 
 _REFRESH = (bpy.app.handlers.load_post, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)
 
 
 def unregister_props():
+    if _on_depsgraph_first in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.remove(_on_depsgraph_first)
     if _on_depsgraph in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.remove(_on_depsgraph)
     for h in _REFRESH:

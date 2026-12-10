@@ -549,9 +549,10 @@ def mesh_panels(obj):
     """Object Settings sub-panels that apply to this mesh, by what it is (same detection as
     mesh_feature_use): plain geometry: Collision, NavMesh, Export As; a nav-mesh: NavMesh; an Export As
     mesh: Export As; a custom actor's mesh: Collision (build-actor reads it); a load boundary, volume, water,
-    ocean grid, preview ...: none. Cached until the scene changes (custom_actors._GEN): drawn per redraw."""
-    from .custom_actors import _GEN
-    key = (obj.as_pointer(), obj.name, _GEN[0])
+    ocean grid, preview ...: none. Cached until something is edited (custom_actors._SGEN: not a click, a move or
+    a plain mesh's geometry): drawn per redraw."""
+    from .custom_actors import _SGEN
+    key = (obj.as_pointer(), obj.name, _SGEN[0])
     hit = _MESH_PANELS.get(key)
     if hit is not None:
         return hit

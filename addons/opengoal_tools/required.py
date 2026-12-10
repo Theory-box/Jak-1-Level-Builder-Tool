@@ -586,6 +586,11 @@ def track_operators(classes):
                 return f(self, ctx)
             finally:
                 _CACHE["dirty"] = True
+                try:                      # the panels' cached scans too (an operator may only set ID properties)
+                    from .custom_actors import bump
+                    bump()
+                except Exception:
+                    pass
                 try:                      # race-ring circles inside this operator's undo step
                     from . import race_rings
                     race_rings.sync_now(ctx)
@@ -607,15 +612,15 @@ def level_soft(scene):
 
 @bpy.app.handlers.persistent
 def _on_depsgraph(scene, depsgraph):
-    """Any edit except moving things (transform-only updates, every frame
-    while dragging) may change what's missing."""
+    """Any edit may change what's missing, except a click (selection), moving things (transform-only updates,
+    every frame while dragging) and editing a plain level mesh's geometry (Edit Mode): custom_actors.CHANGE,
+    worked out by the add-on's first depsgraph handler."""
     if _CACHE["dirty"]:
         return
-    for u in depsgraph.updates:
-        if not (u.is_updated_transform and not u.is_updated_geometry and not u.is_updated_shading):
-            _CACHE["dirty"] = True
-            _redraw_sidebars()          # the Export & Compile count shows the new list
-            return
+    from .custom_actors import CHANGE
+    if CHANGE[0] == "edit":
+        _CACHE["dirty"] = True
+        _redraw_sidebars()              # the Export & Compile count shows the new list
 
 
 def _redraw_sidebars():

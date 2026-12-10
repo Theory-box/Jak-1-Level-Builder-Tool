@@ -269,7 +269,7 @@ _IDX: dict = {}
 
 
 def _gen():
-    return CA._GEN[0]
+    return CA._SGEN[0]          # (particle data / names: not followed by clicks, moves, plain mesh edits)
 
 
 def touch():
