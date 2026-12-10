@@ -119,14 +119,9 @@ def wanted(o) -> list:
 
 def changed(depsgraph):
     """(object names, curve data names) this update touched."""
-    objs, curves = set(), set()
-    for u in depsgraph.updates:
-        n = u.id.__class__.__name__
-        if n == "Object":
-            objs.add(u.id.original.name)
-        elif n == "Curve":
-            curves.add(u.id.original.name)
-    return objs, curves
+    from .custom_actors import updated_ids
+    upd = updated_ids(depsgraph)            # (shared with the other handlers: built once per update)
+    return {o.name for o in upd.get(bpy.types.Object, ())}, {c.name for c in upd.get(bpy.types.Curve, ())}
 
 
 _CAND = {"n": -1, "rings": [], "place": []}

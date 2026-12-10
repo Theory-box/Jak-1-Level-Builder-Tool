@@ -217,6 +217,7 @@ def _on_depsgraph_first(scene, depsgraph):
     """First add-on depsgraph handler: what changed (CHANGE) and the cache generations. A click (selection) bumps
     neither, a move / plain level mesh edit only _GEN (caches that follow positions or geometry), anything else
     both (_SGEN: caches of names, links, properties, collections)."""
+    _PASS["ids"] = None                     # (updated_ids: this pass's own)
     try:
         kind = classify(depsgraph)
     except Exception:
@@ -226,6 +227,27 @@ def _on_depsgraph_first(scene, depsgraph):
         _GEN[0] += 1
     if kind == "edit":
         _SGEN[0] += 1
+
+
+_PASS = {"ids": None, "key": None}
+
+
+def updated_ids(depsgraph):
+    """{ID type (bpy.types.Object, Mesh ...): set of original IDs} updated in this depsgraph pass, built once
+    for every handler that needs it (adding / deleting an object rebuilds the relations: every object of the
+    file is in the updates, thousands). _on_depsgraph_first starts each pass without it."""
+    ups = depsgraph.updates
+    key = (depsgraph.as_pointer(), len(ups))
+    g = _PASS["ids"]
+    if g is None or _PASS["key"] != key:
+        g = {}
+        for u in ups:
+            i = u.id
+            if i is not None:
+                i = i.original
+                g.setdefault(type(i), set()).add(i)
+        _PASS.update(ids=g, key=key)
+    return g
 
 
 def bump():
@@ -239,14 +261,15 @@ def _on_depsgraph(scene, depsgraph):
     """Marks custom actors whose objects / actions changed (needs exporting again)."""
     if _EXPORTING or CHANGE[0] == "select" or not getattr(scene, "og_custom_actors", None):
         return
-    ids = set()
-    for u in depsgraph.updates:
-        idd = u.id.original if u.id is not None else None
-        # (mesh / armature / curve data too: an edit-mode vertex or bone edit can update only the data)
-        if isinstance(idd, (bpy.types.Object, bpy.types.Action, bpy.types.Mesh, bpy.types.Armature,
-                            bpy.types.Curve)):
-            ids.add(idd)
-    if not ids:
+    # (mesh / armature / curve data too: an edit-mode vertex or bone edit can update only the data)
+    upd = updated_ids(depsgraph)
+    obj_ids = upd.get(bpy.types.Object, set())
+    act_ids = upd.get(bpy.types.Action, set())
+    data_ids = set()
+    for t, s in upd.items():
+        if issubclass(t, (bpy.types.Mesh, bpy.types.Armature, bpy.types.Curve)):
+            data_ids |= s
+    if not (obj_ids or act_ids or data_ids):
         return
     for a in scene.og_custom_actors:
         key = (scene.name, clean(a.name))
@@ -257,8 +280,7 @@ def _on_depsgraph(scene, depsgraph):
         acts = set()
         if a.armature is not None and a.armature.animation_data:
             acts = {s.action for t in a.armature.animation_data.nla_tracks for s in t.strips if s.action}
-        if any((i in objs) if isinstance(i, bpy.types.Object) else
-               (i in acts) if isinstance(i, bpy.types.Action) else (i in datas) for i in ids):
+        if not objs.isdisjoint(obj_ids) or not acts.isdisjoint(act_ids) or not datas.isdisjoint(data_ids):
             # (only noted here: writing a property inside this handler can recurse and overflow
             # Blender's stack; saved into needs_export on save, cleared by an export)
             _DIRTY.add(key)

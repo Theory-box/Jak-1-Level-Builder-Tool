@@ -220,9 +220,9 @@ def _water_top(vol):
 _VOL_BY_MESH = {"key": None, "map": {}}
 
 
-def _vols_of_mesh(mesh_name):
-    """VOL_ objects using a mesh ({mesh name: [object names]}, rebuilt when the
-    number of objects / meshes changes, not scanned on every mesh edit)."""
+def _vol_mesh_map():
+    """{mesh name: [VOL_ object names using it]}, rebuilt when the number of objects / meshes changes, not
+    scanned on every mesh edit."""
     key = (len(bpy.data.objects), len(bpy.data.meshes))
     if _VOL_BY_MESH["key"] != key:
         m = {}
@@ -230,7 +230,7 @@ def _vols_of_mesh(mesh_name):
             if o.type == "MESH" and o.name.startswith("VOL_") and o.data is not None:
                 m.setdefault(o.data.name, []).append(o.name)
         _VOL_BY_MESH.update(key=key, map=m)
-    return _VOL_BY_MESH["map"].get(mesh_name, ())
+    return _VOL_BY_MESH["map"]
 
 
 @bpy.app.handlers.persistent
@@ -242,18 +242,23 @@ def _on_depsgraph_water(scene, depsgraph):
     from ..custom_actors import CHANGE
     if CHANGE[0] == "select":
         return                          # (a click: no volume changed)
-    names = set()
-    for u in depsgraph.updates:
-        idb = getattr(u.id, "original", u.id)
-        if isinstance(idb, bpy.types.Object) and idb.name.startswith("VOL_"):
-            names.add(idb.name)
-        elif isinstance(idb, bpy.types.Mesh):
-            names.update(_vols_of_mesh(idb.name))
+    from ..custom_actors import updated_ids
+    upd = updated_ids(depsgraph)            # (shared: adding an object puts every object in the updates)
+    vols = {o.name: o for o in upd.get(bpy.types.Object, ()) if o.name.startswith("VOL_")}
+    names = set(vols)
+    meshes = upd.get(bpy.types.Mesh, ())
+    if meshes:
+        vm = _vol_mesh_map()
+        for m in meshes:
+            names.update(vm.get(m.name, ()))
     for vn in names:
-        vol = bpy.data.objects.get(vn)
+        vol = vols.get(vn) or bpy.data.objects.get(vn)    # (bpy.data.objects.get walks every object)
         if vol is None or vol.type != "MESH":
             continue
         for an in _vol_link_targets(vol):
+            et = actor_etype(an)                # (by name first: only water actors are looked up)
+            if not et or not _wdb.has_panel(et, "water"):
+                continue
             a = bpy.data.objects.get(an)
             if a is None or a.get("og_water_surface_manual") or not actor_etype(a):
                 continue
