@@ -1733,6 +1733,7 @@ class OG_OT_TodSelectLights(bpy.types.Operator):
     bl_idname = "og.tod_select_lights"
     bl_label = "Select Lights"
     bl_options = {"REGISTER", "UNDO"}
+    og_ui_only = True               # (a selection change: required.track_operators rechecks nothing)
     time: bpy.props.StringProperty()
 
     def execute(self, ctx):

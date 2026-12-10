@@ -168,6 +168,18 @@ def _pov_missing(o, et):
     return out
 
 
+_LOOKUP: dict = {}        # {"scene": scene, "map": {name: object}} while a level check runs
+
+
+def _scene_obj(scene, name):
+    """scene.objects.get(name): from a name map during a level check (scene.objects.get walks the scene's
+    objects: thousands of lookups per check)."""
+    m = _LOOKUP.get("map")
+    if m is not None and _LOOKUP.get("scene") is scene:
+        return m.get(name)
+    return scene.objects.get(name)
+
+
 def missing(o, scene=None, banks=None):
     """Missing required fields of an actor (and the sound bank a sound
     emitter / particle spawner needs): [{"panel": "links" | "path" | "sound",
@@ -185,7 +197,7 @@ def missing(o, scene=None, banks=None):
             continue
         if field.get("type") == "object_ref":
             name = str(get(key, "") or "")
-            target = scene.objects.get(name)
+            target = _scene_obj(scene, name)
             kind = field.get("pick", "EMPTY")
             valid = target is not None and (target.name.startswith("CAMERA_") if kind == "CAMERA" else target.type == "EMPTY")
         elif field.get("type") == "task":
@@ -205,12 +217,12 @@ def missing(o, scene=None, banks=None):
             filled = bool(_actor_multi_links(o, lkey, sidx))
         else:
             e = _actor_get_link(o, lkey, sidx)
-            filled = bool(e and e.target_name and scene.objects.get(e.target_name))
+            filled = bool(e and e.target_name and _scene_obj(scene, e.target_name))
         if not filled:
             out.append({"panel": "links", "key": lkey, "slot": sidx, "label": f"{lkey} ({label})" if label != lkey else lkey,
                         "type": "req_link"})
     out += _pov_missing(o, et)
-    nm = scene.objects.get(o.get("og_navmesh_link", "") or "")
+    nm = _scene_obj(scene, o.get("og_navmesh_link", "") or "")
     if nm is not None:                                # the linked nav-mesh's problems
         from .export.navmesh import nav_issues
         for issue in nav_issues(nm):
@@ -274,6 +286,8 @@ def linked_index(objects):
     (built once per level check instead of scanning every object per actor)."""
     out = {}
     for x in objects:
+        if not x.name.startswith("ACTOR_"):
+            continue                          # (not an actor: most of the scene's objects)
         et = actor_etype(x)
         if et:
             for e in getattr(x, "og_actor_links", ()):
@@ -309,7 +323,7 @@ def soft(o, scene=None, banks=None, senders=None, linked=None):
         if o.name not in linked.get((lb["etype"], lb["lump_key"]), ()):
             out.append({"panel": "links", "key": lb["etype"], "label": lb["label"], "type": "soft_linked_by"})
     if _db.panel_exports(et, "nav-mesh") and _db.nav_unsafe(et):
-        nm = scene.objects.get(o.get("og_navmesh_link", "") or "")
+        nm = _scene_obj(scene, o.get("og_navmesh_link", "") or "")
         if nm is None and not _actor_get_link(o, "nav-mesh-actor", 0):
             out.append({"panel": "nav", "key": "", "label": "no nav-mesh: it idles / notices Jak but can't pathfind",
                         "type": "soft_no_nav"})
@@ -528,10 +542,15 @@ def level_missing(scene):
     if _CACHE["dirty"] or _CACHE["key"] != key:
         from .export.navmesh import nav_pass
         nav_pass(True)
+        m = {}
+        for o in scene.objects:
+            m.setdefault(o.name, o)       # (like scene.objects.get: the first one of a name)
+        _LOOKUP.update(scene=scene, map=m)
         try:
             _rebuild(scene)
         finally:
             nav_pass(False)
+            _LOOKUP.clear()
     return _CACHE["by_actor"]
 
 
@@ -542,7 +561,10 @@ def _rebuild(scene):
     objs = _level_objects(scene)
     banks = _sound_banks(scene)
     senders = trigger_senders(scene, objs)
-    linked = linked_index(scene.objects)
+    # (the scene's links are only read for an actor with a "soft_linked_by" rule: none in most levels)
+    lb = _db._cached("soft_linked_by", 0,
+                     lambda: {e for e, r in _db._index("actor").items() if r.get("soft_linked_by")})
+    linked = linked_index(scene.objects) if any(actor_etype(o) in lb for o in objs) else {}
     sres = {}
     for o in objs:
         m = missing(o, scene, banks=banks)
@@ -579,24 +601,34 @@ def actor_soft(o, scene=None):
 
 def track_operators(classes):
     """Every addon operator marks the level checks dirty when it finishes
-    (call before the classes are registered)."""
-    def wrap(f):
+    (call before the classes are registered), and redraws the sidebars: an operator that only sets ID
+    properties / list entries sends Blender no notifier, so its panel showed the result only at the next
+    redraw (a mouse move). An operator class with og_ui_only = True only changes the selection or the UI
+    (WindowManager properties): nothing is marked (a selection change is handled by the depsgraph handlers)."""
+    def wrap(f, ui_only):
         def execute(self, ctx):
             try:
                 return f(self, ctx)
             finally:
-                _CACHE["dirty"] = True
-                try:                      # race-ring circles inside this operator's undo step
-                    from . import race_rings
-                    race_rings.sync_now(ctx)
-                except Exception:
-                    pass
+                if not ui_only:
+                    _CACHE["dirty"] = True
+                    try:                      # the panels' cached scans too (an operator may only set ID properties)
+                        from .custom_actors import bump
+                        bump()
+                    except Exception:
+                        pass
+                    try:                      # race-ring circles inside this operator's undo step
+                        from . import race_rings
+                        race_rings.sync_now(ctx)
+                    except Exception:
+                        pass
+                _redraw_sidebars()
         execute._og_dirty = True
         execute.__doc__ = f.__doc__
         return execute
     for c in classes:
         if issubclass(c, bpy.types.Operator) and "execute" in c.__dict__ and not getattr(c.execute, "_og_dirty", False):
-            c.execute = wrap(c.execute)
+            c.execute = wrap(c.execute, bool(c.__dict__.get("og_ui_only", False)))
 
 
 def level_soft(scene):
@@ -607,15 +639,15 @@ def level_soft(scene):
 
 @bpy.app.handlers.persistent
 def _on_depsgraph(scene, depsgraph):
-    """Any edit except moving things (transform-only updates, every frame
-    while dragging) may change what's missing."""
+    """Any edit may change what's missing, except a click (selection), moving things (transform-only updates,
+    every frame while dragging) and editing a plain level mesh's geometry (Edit Mode): custom_actors.CHANGE,
+    worked out by the add-on's first depsgraph handler."""
     if _CACHE["dirty"]:
         return
-    for u in depsgraph.updates:
-        if not (u.is_updated_transform and not u.is_updated_geometry and not u.is_updated_shading):
-            _CACHE["dirty"] = True
-            _redraw_sidebars()          # the Export & Compile count shows the new list
-            return
+    from .custom_actors import CHANGE
+    if CHANGE[0] == "edit":
+        _CACHE["dirty"] = True
+        _redraw_sidebars()              # the Export & Compile count shows the new list
 
 
 def _redraw_sidebars():

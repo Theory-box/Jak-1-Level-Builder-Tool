@@ -639,11 +639,25 @@ def used_by_others(scene=None, data=None):
     return out
 
 
+_OTHERS: dict = {}
+
+
 def _others_safe(scene):
+    """used_by_others (never raises), kept while the project file (its mtime) and this .blend's name are the
+    same: panels ask for it on every redraw. Read only (shared between callers)."""
     try:
-        return used_by_others(scene) if path() is not None else used_by_others(scene, empty())
+        p = path()
+        key = (project_name(scene), str(p), p.stat().st_mtime_ns if p is not None and p.exists() else None)
     except Exception:
-        return used_by_others(scene, empty())
+        key = None
+    if key is not None and _OTHERS.get("key") == key:
+        return _OTHERS["v"]
+    try:
+        v = used_by_others(scene) if path() is not None else used_by_others(scene, empty())
+    except Exception:
+        v = used_by_others(scene, empty())
+    _OTHERS.update(key=key, v=v)
+    return v
 
 
 def conflicts(scene, name, index, nick, base, count):

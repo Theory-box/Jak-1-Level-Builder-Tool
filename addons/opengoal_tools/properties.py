@@ -246,9 +246,11 @@ class OGPreferences(AddonPreferences):
         default=False,
     )
     snap_skip_own_preview: BoolProperty(
-        name="Snapping skips the moved actor's preview",
-        description=("While actors are selected their own previews can't be snapped to (they move with them), "
-                     "other actors' previews still can. Turns on Blender's snapping option Exclude Non-Selectable. "
+        name="Skip own preview with Ctrl snapping too",
+        description=("Snapping never snaps a moved actor onto its own preview (other actors' previews still can; "
+                     "Blender's snapping option Exclude Non-Selectable is turned on). On: also when snapping with Ctrl "
+                     "(the snapping toggle off). Off: only while the snapping toggle is on, and clicking actors is "
+                     "faster in very big files (each change makes Blender rebuild the whole scene). "
                      "Needs 'Select actors by their preview model'"),
         default=True,
     )

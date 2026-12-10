@@ -96,7 +96,7 @@ def _refresh_variant_preview(context, obj, key):
     if "_og_preview_offset_ovr" in obj:
         del obj["_og_preview_offset_ovr"]
     _mp.remove_preview(obj)
-    _mp.attach_preview(context, etype, obj)
+    _mp.try_attach_preview(context, etype, obj, "variant preview", defer=True)   # (new model: loaded right after)
 
 
 class OG_OT_InitColorField(Operator):

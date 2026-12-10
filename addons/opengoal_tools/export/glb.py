@@ -83,12 +83,17 @@ def stray_meshes(level_col):
     export_as = find_sub_collection(level_col, *_COL_PATH_EXPORT_AS)
     from ..collections import mesh_feature_use, _feature_cols
     feature_cols = _feature_cols(level_col)
+    owners = {}                     # object -> the level's collections holding it (one walk, not users_collection)
+    for c in (level_col, *level_col.children_recursive):
+        for x in c.objects:
+            owners.setdefault(x, []).append(c)
+    ex_names = set(export_as.all_objects.keys()) if export_as else set()
     out = []
     for o in _recursive_col_objects(level_col, exclude_no_export=True):
         if (o.type != "MESH" or o in inside or o.name.startswith(_HELPER_PREFIXES)
-                or o.get("og_vertex_export_etype") or (export_as and o.name in export_as.all_objects)
+                or o.get("og_vertex_export_etype") or o.name in ex_names
                 or (o.parent is not None and o.parent.name.startswith("ACTOR_"))
-                or mesh_feature_use(o, level_col, feature_cols)):     # (ocean grids, custom actors ...)
+                or mesh_feature_use(o, level_col, feature_cols, level_cols=owners.get(o, ()))):  # (ocean grids, custom actors ...)
             continue
         if _classify_object(o) == _COL_PATH_GEO:
             out.append(o)
