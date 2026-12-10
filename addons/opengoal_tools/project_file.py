@@ -24,8 +24,9 @@ VERSION = 1
 HEADER = """// OpenGOAL Level Tools project file (one per OpenGOAL install).
 // "blends": one section per .blend (written by the add-on: each .blend only rewrites its own).
 // "user": yours: levels / custom actors made without the add-on ("levels": {"name": {"index": 40,
-//   "nick": "abc"}}), notes. The add-on reads it; it only writes "part_table_size" / "group_table_size"
-//   there (Level > Project Settings > Particle id tables).
+//   "nick": "abc"}}), notes. The add-on reads it; it only writes the project-wide settings there:
+//   "part_table_size" / "group_table_size" (Level > Project Settings > Particle id tables),
+//   "shared_code_in_game" (Developer Tools > Build Settings).
 // "found": what Scan Project saw on disk that no section claims (move entries to "user" or remove).
 """
 
@@ -377,7 +378,12 @@ def id_top(kind, data=None):
 
 
 def set_table_sizes(parts, groups, p=None):
-    """Write the table sizes into the user section (the only thing the add-on writes there)."""
+    """Write the table sizes into the user section."""
+    return set_user({"part_table_size": (int(parts), PART_MAX), "group_table_size": (int(groups), GROUP_MAX)}, p)
+
+
+def set_user(values, p=None):
+    """Write project-wide settings into the user section: {key: (value, default)} (the default: not written)."""
     p = p or path()
     if p is None:
         return None
@@ -387,11 +393,11 @@ def set_table_sizes(parts, groups, p=None):
             if data.get("_unreadable"):
                 return None
             u = data.setdefault("user", {})
-            for k, v, d in (("part_table_size", parts, PART_MAX), ("group_table_size", groups, GROUP_MAX)):
-                if int(v) == d:
-                    u.pop(k, None)                # (the game's: not written)
+            for k, (v, d) in values.items():
+                if v == d:
+                    u.pop(k, None)                # (the default: not written)
                 else:
-                    u[k] = int(v)
+                    u[k] = v
             tmp = p.with_suffix(".tmp")
             tmp.write_text(_dump(data), encoding="utf-8", newline="\n")
             os.replace(tmp, p)

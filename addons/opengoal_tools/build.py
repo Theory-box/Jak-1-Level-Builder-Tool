@@ -847,6 +847,8 @@ def write_level_files(name, scene, depsgraph=None, state=None, navmesh=True):
     ensure_level_tools()              # shared lt-checkpoint (checkpoint triggers)
     from .export.edited import ensure_shared
     ensure_shared(scene, _lv_objs)    # shared edited actors (lt-<file>.gc)
+    from .export.shared_code import sync as _sync_shared
+    _sync_shared()                    # (Add-on shared code in GAME.CGO: game.gd / the levels' .gd follow it)
     write_gc(name, has_triggers=bool(trigger_actors), has_aggro_triggers=bool(aggro_actors), has_custom_triggers=bool(custom_actors), scene=scene)
     from . import pov as _pov
     _pov.write_global(scene, _pov.project_groups(scene))   # (camera animations: GAME.CGO)
@@ -1065,6 +1067,8 @@ def write_quick_files(name, scene, depsgraph=None, state=None):
         patch_entity_gc([], scene, {})
     from .export.edited import ensure_shared
     ensure_shared(scene, _lv_objs)
+    from .export.shared_code import sync as _sync_shared
+    _sync_shared()
     write_gc(name, has_triggers=bool(trigger_actors), has_aggro_triggers=bool(aggro_actors), has_custom_triggers=bool(custom_actors), scene=scene)
     from . import pov as _pov
     _pov.write_global(scene, _pov.project_groups(scene))   # (camera animations: GAME.CGO, only when changed)

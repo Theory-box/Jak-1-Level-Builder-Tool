@@ -561,6 +561,8 @@ class OG_PT_DevTools(Panel):
         box.prop(props, "og_clean_renamed")
         box.prop(props, "og_navmesh_system")
         box.prop(props, "og_game_particles")
+        from ..export.shared_code import draw_setting as _draw_shared_code
+        _draw_shared_code(box, ctx.scene)
         from ..level_rename import draw_leftovers
         draw_leftovers(box, ctx.scene)
         from ..export.scene import builtin_cameras_supported, camera_system
