@@ -74,19 +74,38 @@ def _ensure_preview_collection(scene) -> bpy.types.Collection:
     return col
 
 
-def _import_glb(ctx, glb_path: Path) -> list:
+def _import_glb(ctx, glb_path: Path, preview: bool = False) -> list:
     """Import a GLB file and return the list of newly created objects.
-    Uses temp_override to satisfy the VIEW_3D context requirement."""
+    Uses temp_override to satisfy the VIEW_3D context requirement.
+    preview: only the mesh is kept: no bone shapes, the selection / active object left as they were
+    (the importer selects what it made and makes its armature active)."""
     window, area, region = _get_viewport_override(ctx)
 
     before = set(bpy.data.objects)
+    opts = {"disable_bone_shape": True, "import_select_created_objects": False} if preview else {}
+    vl = getattr(ctx, "view_layer", None)
+    act = vl.objects.active if preview and vl is not None else None
+    # (from the view layer: a timer's context has no selected_objects)
+    sel = [o.name for o in vl.objects if o.select_get()] if preview and vl is not None else None
 
-    if window and area and region:
-        with ctx.temp_override(window=window, area=area, region=region):
-            bpy.ops.import_scene.gltf(filepath=str(glb_path))
-    else:
-        # Fallback — may fail without a viewport, but worth trying
-        bpy.ops.import_scene.gltf(filepath=str(glb_path))
+    try:
+        if window and area and region:
+            with ctx.temp_override(window=window, area=area, region=region):
+                bpy.ops.import_scene.gltf(filepath=str(glb_path), **opts)
+        elif getattr(ctx, "window", None) is None and ctx.window_manager.windows:
+            # (a timer without a 3D view: the importer still needs a window)
+            with ctx.temp_override(window=ctx.window_manager.windows[0]):
+                bpy.ops.import_scene.gltf(filepath=str(glb_path), **opts)
+        else:
+            # Fallback — may fail without a viewport, but worth trying
+            bpy.ops.import_scene.gltf(filepath=str(glb_path), **opts)
+    finally:
+        if sel is not None:
+            vl.objects.active = act if act is not None and act.name in vl.objects else None
+            for n in sel:
+                o = vl.objects.get(n)
+                if o is not None and not o.select_get():
+                    o.select_set(True)
 
     return [o for o in bpy.data.objects if o not in before]
 
@@ -161,16 +180,95 @@ def _reuse_or_import(ctx, glb_path: Path, mesh_name: str) -> bpy.types.Object | 
     # Full import
     if not glb_path.exists():
         return None
+    if _NO_LOAD[0]:
+        raise _NeedsLoad(mesh_name)        # (try_attach_preview defer: loaded later, from a timer)
+
+    cache = _cache_file(glb_path)
+    kept = _load_cached(cache, mesh_name)
+    if kept is not None:
+        ctx.scene.collection.objects.link(kept)
+        return kept
 
     before = _data_snapshot()
-    new_objs = _import_glb(ctx, glb_path)
+    new_objs = _import_glb(ctx, glb_path, preview=True)
     if not new_objs:
         _drop_import_leftovers(before)
         return None
 
     kept = _strip_and_keep_mesh(new_objs, glb_stem=mesh_name)
     _drop_import_leftovers(before)
+    if kept is not None:
+        _write_cache(kept, cache)
     return kept
+
+
+# ---------------------------------------------------------------------------
+# Preview cache: each model the glTF importer brought in (stripped to its mesh) is saved once in a small
+# .blend in Blender's config folder; later loads (any .blend, any session) append it from there.
+# The importer takes 0.15 s in an empty file and 1+ s in a big one (its operators re-evaluate the whole
+# scene several times); appending takes a few ms. The file name holds the GLB's size and time, so a
+# re-extracted model is imported again.
+# ---------------------------------------------------------------------------
+
+_CACHE_VERSION = 1
+
+
+class _NeedsLoad(Exception):
+    pass
+
+
+_NO_LOAD = [False]       # set by try_attach_preview(defer=True): a model not in the file yet raises _NeedsLoad
+
+
+def _cache_dir():
+    try:
+        return Path(bpy.utils.user_resource("CONFIG", path=f"opengoal_tools/preview_cache_v{_CACHE_VERSION}",
+                                            create=True))
+    except Exception:
+        return None
+
+
+def _cache_file(glb_path: Path):
+    d = _cache_dir()
+    if d is None:
+        return None
+    try:
+        st = glb_path.stat()
+    except OSError:
+        return None
+    return d / f"{glb_path.stem}-{st.st_size}-{st.st_mtime_ns}.blend"
+
+
+def _load_cached(path, mesh_name):
+    """The cached model object appended from its .blend (not linked to any collection), or None."""
+    if path is None or not path.exists():
+        return None
+    libs = set(bpy.data.libraries)
+    obj = None
+    try:
+        with bpy.data.libraries.load(str(path), link=False) as (src, dst):
+            dst.objects = [n for n in src.objects if n == mesh_name] or list(src.objects[:1])
+        obj = dst.objects[0] if dst.objects else None
+    except Exception as e:
+        from .export.paths import log
+        log(f"preview cache {path.name}: {e}")
+    finally:
+        for lib in [l for l in bpy.data.libraries if l not in libs]:
+            bpy.data.libraries.remove(lib)       # (appended: nothing uses it; it would stay listed in the file)
+    return obj
+
+
+def _write_cache(obj, path) -> None:
+    if path is None:
+        return
+    tmp = path.with_suffix(".tmp")
+    try:
+        bpy.data.libraries.write(str(tmp), {obj}, fake_user=False, compress=False)
+        import os
+        os.replace(tmp, path)
+    except Exception as e:
+        from .export.paths import log
+        log(f"preview cache write {path.name}: {e}")
 
 
 # The glTF importer leaves things behind: a "glTF_not_exported" collection and
@@ -279,7 +377,7 @@ def refresh_special(self, ctx):
     overlay.mark([self.name])                # race-ring circles / platform ghosts (drawn)
     if previews_on():
         remove_preview(self)
-        attach_preview(ctx, etype, self)
+        try_attach_preview(ctx, etype, self, defer=True)
 
 
 def draw_special_toggle(layout, o):
@@ -331,6 +429,8 @@ def attach_preview(ctx, etype: str, actor_empty: bpy.types.Object) -> bool:
     from .data import ENTITY_DEFS
     from . import db as _db
 
+    if _DUE_PROP in actor_empty:
+        del actor_empty[_DUE_PROP]           # (a queued load: done here; deferred again: set again)
     if _attach_custom_preview(ctx, etype, actor_empty):
         return True
     info = ENTITY_DEFS.get(etype, {})
@@ -601,17 +701,134 @@ def previews_on() -> bool:
     return bool(pref("preview_models", False))
 
 
-def try_attach_preview(ctx, etype, obj, what="model_preview"):
+def try_attach_preview(ctx, etype, obj, what="model_preview", defer=False):
     """attach_preview when previews are on; a failure is logged, never raised.
-    Returns attach_preview's result (None when off / failed)."""
+    Returns attach_preview's result (None when off / failed).
+    defer: a model that isn't in the file yet is loaded a moment later from a timer (the actor can be
+    moved / edited meanwhile); returns True for it. Models already in the file are attached at once."""
     if not previews_on():
         return None
     try:
+        if defer and _DEFER[0]:
+            _NO_LOAD[0] = True
+            try:
+                return attach_preview(ctx, etype, obj)
+            except _NeedsLoad:
+                remove_preview(obj)          # (what was attached before the model that needs loading)
+                queue_preview(obj)
+                return True
+            finally:
+                _NO_LOAD[0] = False
         return attach_preview(ctx, etype, obj)
     except Exception as e:
         from .export.paths import log
         log(f"{what}: {e}")
         return None
+
+
+# ---------------------------------------------------------------------------
+# Deferred previews: spawning puts the actor in at once; a model the file doesn't have yet is loaded from a
+# timer right after (a few per run, so the viewport keeps drawing). The actor carries _DUE_PROP until its
+# preview is attached: the undo step of the spawn holds it, so undo / redo back to that step (or opening a
+# file saved meanwhile) queues the load again. The load itself pushes no undo step (the next operation's
+# step holds the preview). Background mode (scripts, tests) has no timers: loads at once there, or
+# flush_previews().
+# ---------------------------------------------------------------------------
+
+_DUE_PROP = "_og_preview_due"
+_DEFER = [not bpy.app.background]
+_QUEUE: list = []                 # actor names, in spawn order
+_QUEUE_DUE = [False]
+_BUDGET = 0.03                    # s of loading per timer run
+
+
+def queue_preview(obj) -> None:
+    obj[_DUE_PROP] = True
+    if obj.name not in _QUEUE:
+        _QUEUE.append(obj.name)
+    if not _DEFER[0]:
+        return
+    if not _QUEUE_DUE[0]:
+        _QUEUE_DUE[0] = True
+        bpy.app.timers.register(_load_queued, first_interval=0.01)
+
+
+def _busy(ctx) -> bool:
+    """A transform (grab / rotate / scale) running, or not Object Mode (the importer switches modes):
+    loaded when it ends."""
+    if getattr(ctx, "mode", "OBJECT") != "OBJECT":
+        return True
+    for win in ctx.window_manager.windows:
+        for op in getattr(win, "modal_operators", ()):
+            if op.bl_idname.startswith("TRANSFORM_OT"):
+                return True
+    return False
+
+
+def _load_one(ctx, name) -> None:
+    o = bpy.data.objects.get(name)
+    if o is None or not o.get(_DUE_PROP):
+        # deleted, renamed (found below), or attached meanwhile
+        if o is None:
+            for x in bpy.data.objects:
+                if x.get(_DUE_PROP) and x.name not in _QUEUE and x.library is None:
+                    _load_one(ctx, x.name)
+        return
+    if not previews_on() or not o.name.startswith("ACTOR_") or any(_is_any_preview(c) for c in o.children):
+        del o[_DUE_PROP]
+        return
+    try:
+        attach_preview(ctx, o.name.split("_", 2)[1], o)
+    except Exception as e:
+        o.pop(_DUE_PROP, None)
+        from .export.paths import log
+        log(f"model_preview {o.name}: {e}")
+
+
+def flush_previews() -> int:
+    """Load every queued preview now (tests, background scripts, operations that need them).
+    Returns how many actors were looked at."""
+    n = 0
+    ctx = bpy.context
+    while _QUEUE:
+        _load_one(ctx, _QUEUE.pop(0))
+        n += 1
+    return n
+
+
+def _load_queued():
+    ctx = bpy.context
+    try:
+        if _busy(ctx):
+            return 0.2
+        import time
+        t0 = time.perf_counter()
+        while _QUEUE and time.perf_counter() - t0 < _BUDGET:
+            _load_one(ctx, _QUEUE.pop(0))
+        for win in ctx.window_manager.windows:
+            for area in win.screen.areas:
+                if area.type in ("VIEW_3D", "OUTLINER"):
+                    area.tag_redraw()
+    except Exception as e:
+        from .export.paths import log
+        log(f"model_preview queue: {e}")
+    if _QUEUE:
+        return 0.0                   # (the rest after a redraw)
+    _QUEUE_DUE[0] = False
+    return None
+
+
+@bpy.app.handlers.persistent
+def _requeue_due(*_a):
+    """Undo / redo / file load: actors whose preview was still loading at that step get it again."""
+    _QUEUE.clear()
+    if not previews_on():
+        return
+    for o in bpy.data.objects:
+        if o.get(_DUE_PROP) and o.library is None and not any(_is_any_preview(c) for c in o.children):
+            queue_preview(o)
+    if not _DEFER[0]:
+        flush_previews()
 
 
 def _select_via_preview() -> bool:
@@ -747,7 +964,10 @@ def remove_all_previews(scene) -> int:
     """Remove every preview mesh (actor or waypoint ghost) in the scene.
     Returns count removed."""
     count = 0
+    _QUEUE.clear()                                  # (still loading: not loaded either)
     for obj in list(scene.objects):
+        if _DUE_PROP in obj:
+            del obj[_DUE_PROP]
         if _is_any_preview(obj):
             bpy.data.objects.remove(obj, do_unlink=True)
             count += 1
@@ -797,16 +1017,31 @@ def _on_depsgraph_update(scene, depsgraph):
     # previews whose actor was deleted: object_sync (only when objects are removed)
 
 
+_LOAD_HANDLERS = ("undo_post", "redo_post", "load_post")
+
+
 def register_handler() -> None:
     """Call from addon register() to enable auto-cleanup."""
     if _on_depsgraph_update not in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.append(_on_depsgraph_update)
+    for h in _LOAD_HANDLERS:
+        hs = getattr(bpy.app.handlers, h)
+        if _requeue_due not in hs:
+            hs.append(_requeue_due)
 
 
 def unregister_handler() -> None:
     """Call from addon unregister() to remove the handler cleanly."""
     if _on_depsgraph_update in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.remove(_on_depsgraph_update)
+    for h in _LOAD_HANDLERS:
+        hs = getattr(bpy.app.handlers, h)
+        if _requeue_due in hs:
+            hs.remove(_requeue_due)
     if bpy.app.timers.is_registered(_snap_later):
         bpy.app.timers.unregister(_snap_later)
     _SNAP_DUE[0] = False
+    if bpy.app.timers.is_registered(_load_queued):
+        bpy.app.timers.unregister(_load_queued)
+    _QUEUE_DUE[0] = False
+    _QUEUE.clear()

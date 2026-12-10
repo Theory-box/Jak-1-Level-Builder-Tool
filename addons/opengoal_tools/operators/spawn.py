@@ -295,7 +295,8 @@ def make_actor(ctx, etype, location, name=None, variant=None, variant_sub=None, 
     from ..utils import apply_db_drivers
     apply_db_drivers(o, etype)
     if preview and _mp.previews_on():
-        if not _mp.try_attach_preview(ctx, etype, o):     # never fails the spawn
+        # never fails the spawn; a model not in the file yet loads right after (the actor is usable at once)
+        if not _mp.try_attach_preview(ctx, etype, o, defer=True):
             o["_og_no_preview"] = True
     return o
 
@@ -478,7 +479,7 @@ class OG_OT_DuplicateEntity(Operator):
             for child in list(new_empty.children):
                 if child.get(_mp._PREVIEW_PROP) or child.get(_mp._WAYPOINT_PREVIEW_PROP):
                     bpy.data.objects.remove(child, do_unlink=True)
-            _mp.try_attach_preview(ctx, etype, new_empty, "duplicate_entity model_preview")
+            _mp.try_attach_preview(ctx, etype, new_empty, "duplicate_entity model_preview", defer=True)
             new_names.append(new_empty.name)
 
         # Leave the new duplicates selected.
@@ -1013,7 +1014,7 @@ mesh you can reshape. Uses the shared volume system, so any convex mesh works
         _sv = getattr(scene.og_props, "spawn_variant", "")
         if _vf and _sv and _sv != "NONE" and any(c.get("value") == _sv for c in _db.variant_choices(etype)):
             actor[_vf["key"]] = _sv
-        _mp.try_attach_preview(ctx, etype, actor)   # the look's mesh (none for "No look")
+        _mp.try_attach_preview(ctx, etype, actor, defer=True)   # the look's mesh (none for "No look")
         _link_object_to_sub_collection(scene, actor, *_col_path_for_entity(etype))
 
         for msg in auto_connect(ctx, actor, etype, pre_sel):
@@ -1120,7 +1121,7 @@ class OG_OT_SpawnPlatform(Operator):
 
         # ---- Model preview ------------------------------------------------
         if _mp.previews_on():
-            attached = _mp.try_attach_preview(ctx, etype, o)
+            attached = _mp.try_attach_preview(ctx, etype, o, defer=True)
             if not attached and ENTITY_DEFS.get(etype, {}).get("glb"):
                 self.report({"WARNING"}, f"No GLB for {etype} — delete decompiler_out/jak1/ and re-run extractor")
 
