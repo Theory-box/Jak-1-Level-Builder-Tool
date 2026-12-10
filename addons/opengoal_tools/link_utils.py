@@ -43,17 +43,40 @@ def _uses_directly(o, kind, target):
     return path_key(o) == (target.name,)
 
 
-def _scan(scene, kind, target):
-    """(direct users, users through a link to one of them): names, from a scene
-    scan done again only after the scene changed (not per redraw)."""
+def _index(scene, kind):
+    """({target name: [direct users]}, {actor name: name its nav-mesh-actor / path-actor link points at}) of
+    the scene's actors: one scan for every nav-mesh / curve, done again only after an edit (not per redraw,
+    not per mesh / curve clicked)."""
     from .panels.selected import _scan_cached
 
     def scan():
-        acts = [o for o in scene.objects if is_actor(o)]
-        direct = sorted(o.name for o in acts if _uses_directly(o, kind, target))
-        via = {o.name for o in acts if _link_of(o, kind) in direct}
-        return direct, via
-    return _scan_cached(("link_utils", kind, scene.name, target.name), scan)
+        direct, link = {}, {}
+        for o in scene.objects:
+            if not is_actor(o):
+                continue
+            if kind == "NAV":
+                t = o.get("og_navmesh_link")
+                if isinstance(t, str):
+                    direct.setdefault(t, []).append(o.name)
+            else:
+                from .operators.links import path_key
+                k = path_key(o)
+                if len(k) == 1:
+                    direct.setdefault(k[0], []).append(o.name)
+            ln = _link_of(o, kind)
+            if ln:
+                link[o.name] = ln
+        return direct, link
+    return _scan_cached(("link_utils", kind, scene.name), scan)
+
+
+def _scan(scene, kind, target):
+    """(direct users, users through a link to one of them): names."""
+    idx, link = _index(scene, kind)
+    direct = sorted(idx.get(target.name, ()))
+    d = set(direct)
+    via = {n for n, ln in link.items() if ln in d}
+    return direct, via
 
 
 def plan(ctx, kind, target):
