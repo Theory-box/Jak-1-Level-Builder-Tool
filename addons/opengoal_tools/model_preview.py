@@ -805,3 +805,6 @@ def unregister_handler() -> None:
     """Call from addon unregister() to remove the handler cleanly."""
     if _on_depsgraph_update in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.remove(_on_depsgraph_update)
+    if bpy.app.timers.is_registered(_snap_later):
+        bpy.app.timers.unregister(_snap_later)
+    _SNAP_DUE[0] = False
