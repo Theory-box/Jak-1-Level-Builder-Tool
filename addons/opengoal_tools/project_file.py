@@ -26,7 +26,8 @@ HEADER = """// OpenGOAL Level Tools project file (one per OpenGOAL install).
 // "user": yours: levels / custom actors made without the add-on ("levels": {"name": {"index": 40,
 //   "nick": "abc"}}), notes. The add-on reads it; it only writes the project-wide settings there:
 //   "part_table_size" / "group_table_size" (Level > Project Settings > Particle id tables),
-//   "shared_code_in_game" (Developer Tools > Build Settings).
+//   "shared_code_in_game" (Developer Tools > Build Settings), "db_additions" (Level > Project Settings >
+//   Database additions: a .jsonc merged on top of the game database, relative to this folder or absolute).
 // "found": what Scan Project saw on disk that no section claims (move entries to "user" or remove).
 """
 
@@ -370,6 +371,54 @@ def table_sizes(data=None):
             v = default
         return max(v, floor + 1)
     return num("part_table_size", PART_MAX, PART_FLOOR), num("group_table_size", GROUP_MAX, GROUP_FLOOR)
+
+
+ADDITIONS_KEY = "db_additions"
+_ADD: dict = {}
+
+
+def db_additions_setting():
+    """The user section's "db_additions" as written ('' when none / no project file; cached by the file's mtime:
+    panels read it on every redraw)."""
+    p = path()
+    try:
+        key = (str(p), p.stat().st_mtime_ns) if p is not None and p.exists() else (str(p), None)
+    except OSError:
+        key = None
+    if key is None or _ADD.get("key") != key:
+        v = (load(p).get("user") or {}).get(ADDITIONS_KEY, "") if p is not None else ""
+        _ADD.update(key=key, v=v if isinstance(v, str) else "")
+    return _ADD["v"]
+
+
+def db_additions_path():
+    """The project's database additions file (Level > Project Settings > Database additions): the setting relative
+    to the data folder (or absolute). None when not set."""
+    v = db_additions_setting().strip()
+    p = path()
+    if not v or p is None:
+        return None
+    f = Path(v)
+    return f if f.is_absolute() else p.parent / f
+
+
+def set_db_additions(value):
+    """Write the setting (user section): a path in the data folder is kept relative to it (portable), a "//"
+    (.blend relative) one made absolute."""
+    v = str(value or "").strip()
+    p = path()
+    if p is None:
+        raise RuntimeError("no OpenGOAL data folder set")
+    if v.startswith("//") or os.path.isabs(v):
+        a = Path(bpy.path.abspath(v)).resolve()
+        try:
+            v = a.relative_to(p.parent.resolve()).as_posix()
+        except ValueError:
+            v = str(a)
+    if set_user({ADDITIONS_KEY: (v, "")}, p) is None:
+        raise RuntimeError(f"{p.name} couldn't be written")
+    _ADD.clear()
+    return v
 
 
 def id_top(kind, data=None):
@@ -850,6 +899,14 @@ def draw(layout, scene):
     if (tp, tg) != (PART_MAX, GROUP_MAX):
         g = layout.column(); g.enabled = False; g.scale_y = 0.7
         g.label(text="Change *part-id-table* / *part-group-id-table* in sparticle-launcher.gc to match", icon="INFO")
+    # Database additions (the user section's "db_additions": every .blend of the project)
+    r = layout.row(align=True)
+    r.prop(ps, "db_additions")
+    r.operator("og.reload_database", text="", icon="FILE_REFRESH")
+    from .properties import draw_additions_status
+    want = db_additions_path() if p is not None else None
+    g = layout.column(); g.scale_y = 0.8
+    draw_additions_status(g, str(want) if want else "")
     r = layout.row(align=True)
     r.operator("og.project_scan", icon="VIEWZOOM")
     r.operator("og.project_open", icon="TEXT")

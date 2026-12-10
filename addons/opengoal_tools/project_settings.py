@@ -71,6 +71,44 @@ class OGProjectSettings(bpy.types.PropertyGroup):
         description="Status Discord shows while playing this mod (pc/pckernel.gc). Blank: unchanged")
 
 
+def _additions_get(self):
+    try:
+        from .project_file import db_additions_setting
+        return db_additions_setting()
+    except Exception:
+        return ""
+
+
+def _additions_set(self, v):
+    from .export.paths import log
+    try:
+        from .project_file import set_db_additions
+        set_db_additions(v)
+    except Exception as e:
+        log(f"[database] additions not set: {e}")
+        return
+    # (merged at the reload: after the setter returns)
+    from .panels.tools import sync_blend_db
+    sync_blend_db()
+
+
+# (not in the .blend: og-project.jsonc's user section, every .blend of the project uses it; added as an object, not
+# an annotation string: `from __future__ import annotations` would evaluate the get / set out of this module)
+OGProjectSettings.__annotations__["db_additions"] = StringProperty(
+        name="Database additions", subtype="FILE_PATH",
+        get=_additions_get, set=_additions_set,
+        description=(
+            "A .jsonc merged on top of the game database (bundled or override) for the whole project: saved in "
+            "og-project.jsonc (every .blend of this install uses it), relative to the data folder or absolute. "
+            "Sections named like the database's: a list of records (\"Actors\", \"Parents\" by etype, \"Levels\" by "
+            "name, others by id) gets new records, replaces the one with the same key, or removes it with "
+            "\"_remove\": true; a list of names gets the new names; an object (\"Defaults\" ...) gets its keys set "
+            "(lists merged). E.g. {\"Actors\": [{\"etype\": \"my-plat\", \"label\": \"My Platform\", \"category\": "
+            "\"Platforms\", \"parent\": \"plat\", \"art_group\": \"my-plat-ag.go\", \"code\": \"my-plat.o\"}], "
+            "\"Defaults\": {\"game_gd_files\": [\"my-mod.o\"]}}. Loaded again when it changes (file load, Reload "
+            "Database). Problems are listed here and in the console: the rest is still merged"))
+
+
 # key -> [(file parts, line pattern with the vanilla value, vanilla value)];
 # every match in the file is set (New Game has 5 in progress.gc).
 _INIT = r"(\(initialize! \*game-info\* 'game \(the-as game-save #f\) "

@@ -387,12 +387,24 @@ def sync_blend_db(force_reload: bool = False) -> bool:
         os.environ[_db.BLEND_DB_ENV] = want
     else:
         os.environ.pop(_db.BLEND_DB_ENV, None)
+    # Level > Project Settings > Database additions (og-project.jsonc): merged at the reload (db.apply_additions)
+    try:
+        from ..project_file import db_additions_path
+        add = db_additions_path()
+    except Exception:
+        add = None
+    add = str(add) if add else ""
+    if add:
+        os.environ[_db.ADDITIONS_ENV] = add
+    else:
+        os.environ.pop(_db.ADDITIONS_ENV, None)
     # Compare with what the loaded database was ASKED to be — a missing or
     # broken override falls back to the bundled file, and must not trigger a
-    # reload on every check.
+    # reload on every check. The additions: their path and mtime (an edited file is merged again).
     target, _src = _db.wanted_override()
     tried = _db.DB_WANTED
     same = (str(target) if target else None) == (str(tried) if tried else None)
+    same = same and _db.additions_key(add) == _db.ADDITIONS_KEY
     if same and not force_reload:
         return False
     mod = _addon_module()
@@ -401,7 +413,10 @@ def sync_blend_db(force_reload: bool = False) -> bool:
         reload_addon_full(mod)
         from importlib import import_module
         _d = import_module(mod + ".db")
-        log(f"Database reloaded from {_d.DB_PATH} ({_d.DB_SOURCE})")
+        log(f"Database reloaded from {_d.DB_PATH} ({_d.DB_SOURCE})"
+            + (f" + additions {_d.ADDITIONS_PATH.name}: {_d.ADDITIONS_SUMMARY or 'nothing merged'}"
+               + (f" ({len(_d.ADDITIONS_ERRORS)} problem(s))" if _d.ADDITIONS_ERRORS else "")
+               if _d.ADDITIONS_PATH else ""))
         return None
 
     # After the current operator / handler returns — this module gets unloaded.

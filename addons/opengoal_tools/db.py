@@ -115,6 +115,13 @@ def _parse(path: Path) -> dict:
 
 
 def _load() -> dict:
+    """The database (bundled / override) with the project's additions merged on top (apply_additions)."""
+    data = _load_base()
+    apply_additions(data)
+    return data
+
+
+def _load_base() -> dict:
     global DB_PATH, DB_WANTED, DB_SOURCE, DB_OVERRIDE_ERROR
     DB_OVERRIDE_ERROR = ""
     ov, source = wanted_override()
@@ -145,6 +152,164 @@ def _load() -> dict:
         print(f"[OpenGOAL] {DB_OVERRIDE_ERROR} - using the bundled database")
     DB_PATH, DB_SOURCE = _bundled_db_path(), "bundled"
     return _parse(DB_PATH)
+
+
+# ── Database additions (Level > Project Settings > Database additions) ───────
+# A project's own .jsonc merged on top of the database in use (bundled, or the override): new actors, changed
+# ones, more GAME.CGO files ... without editing / overriding the whole database. Set per project (og-project.jsonc's
+# "user" section, "db_additions": a path relative to the data folder, or absolute), so every .blend of the install
+# uses it. This module loads before the data folder is known: the add-on passes the file here through
+# ADDITIONS_ENV and reloads (panels/tools.py sync_blend_db: after register, at each file load, when the setting
+# changes, at Reload Database; also when the file changed since it was merged).
+#
+# Format: a JSON object (// line comments allowed) with sections named like the database's:
+#   {
+#     "Actors": [ {"etype": "my-plat", "label": "My Platform", "category": "Platforms",
+#                  "parent": "plat", "art_group": "my-plat-ag.go", "code": "my-plat.o"},
+#                 {"etype": "babak", "_remove": true} ],
+#     "Defaults": {"game_gd_files": ["my-mod-code.o"]},
+#     "PovCameras": {"mycam": {...}}
+#   }
+# - a list of records (Actors, Parents, OrphanEtypes, VertexExportTypes: by "etype"; Levels: "name"; MusicBanks:
+#   "bank"; ObjectTypes: "prefix" + "variant"; the others: "id"): a record with the key of an existing one replaces
+#   it (whole, not merged field by field), a new key is appended, {"<key>": ..., "_remove": true} removes it.
+# - a list of names (HardcodedLumpKeys ...): new names are appended.
+# - an object (Defaults, PovCameras, TextureSlots ...): each key is set (a list value is merged as above: e.g.
+#   Defaults > game_gd_files gets the new files).
+# - a section the database doesn't have is added; keys starting with "_" are skipped (notes).
+# Problems (unreadable file, a record without its key, a section of another type) are listed in ADDITIONS_ERRORS
+# (Level > Project Settings, Preferences, the console): the rest is merged, the add-on still loads.
+
+ADDITIONS_ENV = "OPENGOAL_TOOLS_DB_ADDITIONS"
+SECTION_KEYS = {"Actors": "etype", "Parents": "etype", "OrphanEtypes": "etype", "VertexExportTypes": "etype",
+                "Levels": "name", "MusicBanks": "bank", "ObjectTypes": ("prefix", "variant")}
+ADDITIONS_PATH: Path | None = None        # the file merged (None: no additions set)
+ADDITIONS_KEY: tuple = ("", None)         # (path asked for, its mtime) at the last load: sync_blend_db compares it
+ADDITIONS_ERRORS: list = []
+ADDITIONS_SUMMARY: str = ""
+
+
+def additions_key(path: str) -> tuple:
+    """(path, mtime or None) of an additions file: a different key means the database must be loaded again."""
+    if not path:
+        return ("", None)
+    try:
+        return (path, os.stat(path).st_mtime_ns)
+    except OSError:
+        return (path, None)
+
+
+def _rec_key(section, rec, key):
+    if isinstance(key, tuple):
+        return tuple(rec.get(k) for k in key)
+    return rec.get(key)
+
+
+def _list_key(section, base, new):
+    """The identity key of a list of records: SECTION_KEYS, else "id" / "etype" / "name" when the records have it."""
+    if section in SECTION_KEYS:
+        return SECTION_KEYS[section]
+    recs = [r for r in list(base) + list(new) if isinstance(r, dict)]
+    for k in ("id", "etype", "name"):
+        if recs and all(k in r for r in recs):
+            return k
+    return None
+
+
+def _merge_list(section, base, new, errors, counts):
+    if not any(isinstance(r, dict) for r in list(base) + list(new)):
+        for v in new:
+            if v not in base:
+                base.append(v)
+                counts["added"] += 1
+        return
+    key = _list_key(section, base, new)
+    if key is None:
+        errors.append(f"{section}: its records have no common key (id / etype / name): not merged")
+        return
+    for i, r in enumerate(new):
+        if not isinstance(r, dict):
+            errors.append(f"{section} #{i + 1}: not an object")
+            continue
+        k = _rec_key(section, r, key)
+        if k is None or (isinstance(k, tuple) and k[0] is None):
+            errors.append(f"{section} #{i + 1}: no \"{key if isinstance(key, str) else '/'.join(key)}\"")
+            continue
+        at = next((j for j, b in enumerate(base) if isinstance(b, dict) and _rec_key(section, b, key) == k), None)
+        if r.get("_remove"):
+            if at is None:
+                errors.append(f"{section}: {k} to remove isn't there")
+            else:
+                del base[at]
+                counts["removed"] += 1
+            continue
+        if at is None:
+            base.append(r)
+            counts["added"] += 1
+        else:
+            base[at] = r
+            counts["replaced"] += 1
+
+
+def merge_additions(data: dict, add: dict) -> tuple[str, list]:
+    """Merge an additions object into the database data (in place). Returns (summary, errors)."""
+    errors, parts = [], []
+    if not isinstance(add, dict):
+        return "", ["not a JSON object"]
+    for sec, val in add.items():
+        if sec.startswith("_"):
+            continue
+        counts = {"added": 0, "replaced": 0, "removed": 0}
+        if sec not in data:
+            data[sec] = val
+            parts.append(f"{sec} (new section)")
+            continue
+        base = data[sec]
+        if isinstance(base, list) and isinstance(val, list):
+            _merge_list(sec, base, val, errors, counts)
+        elif isinstance(base, dict) and isinstance(val, dict):
+            for k, v in val.items():
+                if k.startswith("_"):
+                    continue
+                if isinstance(base.get(k), list) and isinstance(v, list):
+                    _merge_list(f"{sec} > {k}", base[k], v, errors, counts)
+                elif k in base and isinstance(base[k], (list, dict)) != isinstance(v, (list, dict)):
+                    errors.append(f"{sec} > {k}: a {type(v).__name__}, the database has a {type(base[k]).__name__}")
+                else:
+                    counts["replaced" if k in base else "added"] += 1
+                    base[k] = v
+        elif type(base) is not type(val):
+            errors.append(f"{sec}: a {type(val).__name__}, the database has a {type(base).__name__}: not merged")
+            continue
+        else:
+            data[sec] = val
+            counts["replaced"] += 1
+        c = ", ".join(f"{n} {w}" for w, n in counts.items() if n)
+        if c:
+            parts.append(f"{sec}: {c}")
+    return "; ".join(parts), errors
+
+
+def apply_additions(data: dict) -> None:
+    """Merge the additions file asked for (ADDITIONS_ENV) into data; sets ADDITIONS_*."""
+    global ADDITIONS_PATH, ADDITIONS_KEY, ADDITIONS_ERRORS, ADDITIONS_SUMMARY
+    want = os.environ.get(ADDITIONS_ENV, "").strip()
+    ADDITIONS_KEY = additions_key(want)
+    ADDITIONS_PATH = Path(want) if want else None
+    ADDITIONS_ERRORS, ADDITIONS_SUMMARY = [], ""
+    if not want:
+        return
+    try:
+        add = _parse(Path(want))
+    except FileNotFoundError:
+        ADDITIONS_ERRORS = [f"not found: {want}"]
+    except Exception as e:
+        ADDITIONS_ERRORS = [f"unreadable ({type(e).__name__}: {e})"]
+    else:
+        ADDITIONS_SUMMARY, ADDITIONS_ERRORS = merge_additions(data, add)
+    print(f"[OpenGOAL] database additions {Path(want).name}: {ADDITIONS_SUMMARY or 'nothing merged'}")
+    for e in ADDITIONS_ERRORS:
+        print(f"[OpenGOAL] database additions {Path(want).name}: {e}")
 
 
 # ── Module-level cache ──────────────────────────────────────────────────────

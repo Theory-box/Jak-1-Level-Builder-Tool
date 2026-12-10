@@ -132,6 +132,23 @@ def draw_db_status(layout):
               icon="CHECKMARK" if not _db.DB_OVERRIDE_ERROR else "ERROR")
     if _db.DB_OVERRIDE_ERROR:
         sub.label(text=_db.DB_OVERRIDE_ERROR, icon="ERROR")
+    draw_additions_status(sub)
+
+
+def draw_additions_status(layout, setting=None):
+    """Database additions (Level > Project Settings): the file merged, what it changed, its problems."""
+    from . import db as _db
+    if _db.ADDITIONS_PATH is not None:
+        layout.label(text=f"+ additions {_db.ADDITIONS_PATH.name}: {_db.ADDITIONS_SUMMARY or 'nothing merged'}",
+                     icon="CHECKMARK" if not _db.ADDITIONS_ERRORS else "ERROR")
+        for e in _db.ADDITIONS_ERRORS[:6]:
+            r = layout.row(); r.alert = True
+            r.label(text=e, icon="BLANK1")
+        if len(_db.ADDITIONS_ERRORS) > 6:
+            layout.label(text=f"... {len(_db.ADDITIONS_ERRORS) - 6} more (console)", icon="BLANK1")
+    if setting is not None and str(setting or "") != str(_db.ADDITIONS_PATH or ""):
+        layout.label(text="Not merged yet: Reload Database" if setting else "Additions removed: Reload Database",
+                     icon="INFO")
 
 
 # --- OGPreferences ---
