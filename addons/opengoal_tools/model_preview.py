@@ -882,12 +882,14 @@ def _snap_skip_own_previews(vl):
     Returns how many previews were changed."""
     global _SNAP_SEL
     from .paths_core import pref
-    if not pref("snap_skip_own_preview", True) or not _select_via_preview():
+    on = pref("snap_skip_own_preview", True) and _select_via_preview()
+    if not on and not _SNAP_SEL:
         return 0
     sc0 = bpy.context.scene
     # (only while snapping is on: each flip makes Blender rebuild the whole scene graph, ~0.4 s in a file
     # of 8000 objects, on every actor click; turning snapping on / off re-applies it: _on_snap_toggle)
-    snapping = sc0 is not None and sc0.tool_settings.use_snap
+    snapping = on and sc0 is not None and sc0.tool_settings.use_snap
+    # (option turned off: the previews it made unselectable get back, else they stayed so for good)
     sel = {o.name for o in bpy.context.selected_objects if o.name.startswith("ACTOR_")} if snapping else set()
     if not sel and not _SNAP_SEL:
         return 0
@@ -1036,6 +1038,16 @@ def _on_snap_toggle(*_args):
 def _subscribe_snap(*_args):
     # (a load clears every message bus subscription: made again after each one)
     bpy.msgbus.clear_by_owner(_SNAP_OWNER)
+    # previews left unselectable in the saved file (by the snapping option at save time) are selectable again:
+    # clicking a preview selects its actor; the selected ones are made unselectable again when needed
+    global _SNAP_SEL
+    _SNAP_SEL = set()
+    try:                                   # (at add-on register bpy.data can't be read: nothing to do then)
+        for o in bpy.data.objects:
+            if o.hide_select and o.library is None and o.get(_PREVIEW_PROP):
+                o.hide_select = False
+    except AttributeError:
+        pass
     bpy.msgbus.subscribe_rna(key=(bpy.types.ToolSettings, "use_snap"), owner=_SNAP_OWNER, args=(),
                              notify=_on_snap_toggle)
 
