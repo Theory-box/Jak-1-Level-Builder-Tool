@@ -885,6 +885,13 @@ def write_level_files(name, scene, depsgraph=None, state=None, navmesh=True):
             log(f"WARNING: [shared code] {_t}")
     except Exception as e:
         log(f"[shared code] not checked: {e}")
+    # particle commands its code uses that only a file it doesn't load defines: a warning (export/part_commands.py)
+    try:
+        from .export.part_commands import check as _pc_check
+        for _r in (_pc_check(scene, _col, _code) if _col is not None else []):
+            log(("[particle commands] " if _r["soft"] else "WARNING: [particle commands] ") + _r["text"])
+    except Exception as e:
+        log(f"[particle commands] not checked: {e}")
     # the project file: this level's record in this .blend's section (og-project.jsonc)
     from . import project_file as _pf
     _pf.record_level(scene, name, _pf.level_record(scene, name, list(actors) + list(_trig), spawns, _boundaries,
