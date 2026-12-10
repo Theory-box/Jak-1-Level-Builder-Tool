@@ -34,6 +34,7 @@ class OG_OT_SelectAndFrame(Operator):
     bl_idname = "og.select_and_frame"
     bl_label  = "View"
     bl_description = "Select this object and frame it in the viewport"
+    og_ui_only = True               # (selection + view: required.track_operators rechecks nothing)
 
     obj_name: bpy.props.StringProperty()
 

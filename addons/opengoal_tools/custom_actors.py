@@ -1976,6 +1976,7 @@ class OG_OT_CaSelect(bpy.types.Operator):
     bl_idname = "og.ca_select"
     bl_label = "Select"
     bl_options = {"REGISTER", "UNDO"}
+    og_ui_only = True               # (a selection change: required.track_operators rechecks nothing)
     name: StringProperty(options={"SKIP_SAVE"})
 
     def execute(self, ctx):
@@ -3296,6 +3297,7 @@ class OG_OT_CaSelectModels(bpy.types.Operator):
     bl_idname = "og.ca_select_models"
     bl_label = "Select Models"
     bl_options = {"REGISTER", "UNDO"}
+    og_ui_only = True               # (a selection change)
 
     all_actors: BoolProperty(name="All actors", default=False)
 

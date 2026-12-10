@@ -714,6 +714,7 @@ class OG_OT_WaypointSourceFrame(Operator):
     bl_idname  = "og.waypoint_source_frame"
     bl_label   = "Frame Waypoint Source"
     bl_options = {"INTERNAL"}
+    og_ui_only = True               # (selection + view: required.track_operators rechecks nothing)
 
     path_index: bpy.props.IntProperty(default=-1)
 

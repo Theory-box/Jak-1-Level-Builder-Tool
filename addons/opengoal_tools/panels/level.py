@@ -633,6 +633,7 @@ class OG_OT_AuditSelectObject(Operator):
     bl_idname  = "og.audit_select_object"
     bl_label   = "Select"
     bl_options = {"REGISTER", "UNDO"}
+    og_ui_only = True               # (selection + view: required.track_operators rechecks nothing)
 
     obj_name: bpy.props.StringProperty()
 

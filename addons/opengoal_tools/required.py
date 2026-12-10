@@ -596,29 +596,34 @@ def actor_soft(o, scene=None):
 
 def track_operators(classes):
     """Every addon operator marks the level checks dirty when it finishes
-    (call before the classes are registered)."""
-    def wrap(f):
+    (call before the classes are registered), and redraws the sidebars: an operator that only sets ID
+    properties / list entries sends Blender no notifier, so its panel showed the result only at the next
+    redraw (a mouse move). An operator class with og_ui_only = True only changes the selection or the UI
+    (WindowManager properties): nothing is marked (a selection change is handled by the depsgraph handlers)."""
+    def wrap(f, ui_only):
         def execute(self, ctx):
             try:
                 return f(self, ctx)
             finally:
-                _CACHE["dirty"] = True
-                try:                      # the panels' cached scans too (an operator may only set ID properties)
-                    from .custom_actors import bump
-                    bump()
-                except Exception:
-                    pass
-                try:                      # race-ring circles inside this operator's undo step
-                    from . import race_rings
-                    race_rings.sync_now(ctx)
-                except Exception:
-                    pass
+                if not ui_only:
+                    _CACHE["dirty"] = True
+                    try:                      # the panels' cached scans too (an operator may only set ID properties)
+                        from .custom_actors import bump
+                        bump()
+                    except Exception:
+                        pass
+                    try:                      # race-ring circles inside this operator's undo step
+                        from . import race_rings
+                        race_rings.sync_now(ctx)
+                    except Exception:
+                        pass
+                _redraw_sidebars()
         execute._og_dirty = True
         execute.__doc__ = f.__doc__
         return execute
     for c in classes:
         if issubclass(c, bpy.types.Operator) and "execute" in c.__dict__ and not getattr(c.execute, "_og_dirty", False):
-            c.execute = wrap(c.execute)
+            c.execute = wrap(c.execute, bool(c.__dict__.get("og_ui_only", False)))
 
 
 def level_soft(scene):

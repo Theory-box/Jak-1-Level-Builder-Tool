@@ -170,6 +170,7 @@ class OG_OT_LinkUtilsTop(bpy.types.Operator):
     """Put this actor in the top slot: it gets the direct link, the others link to it"""
     bl_idname = "og.link_utils_top"
     bl_label = "Top Slot"
+    og_ui_only = True               # (required.track_operators: nothing to recheck)
     actor: StringProperty()
 
     def execute(self, ctx):
@@ -182,6 +183,7 @@ class OG_OT_LinkUtilsDrop(bpy.types.Operator):
     bl_idname = "og.link_utils_drop"
     bl_label = "Leave Out"
     bl_options = {"REGISTER", "UNDO"}
+    og_ui_only = True               # (a selection change)
     actor: StringProperty()
 
     def execute(self, ctx):
@@ -240,6 +242,7 @@ class OG_OT_LinkUtilsFind(bpy.types.Operator):
     bl_idname = "og.link_utils_find"
     bl_label = "Find Actors On It"
     bl_options = {"REGISTER", "UNDO"}
+    og_ui_only = True               # (a selection change)
     kind: EnumProperty(items=_KINDS)
     target: StringProperty()
 
