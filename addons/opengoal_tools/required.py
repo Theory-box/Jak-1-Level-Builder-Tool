@@ -286,6 +286,8 @@ def linked_index(objects):
     (built once per level check instead of scanning every object per actor)."""
     out = {}
     for x in objects:
+        if not x.name.startswith("ACTOR_"):
+            continue                          # (not an actor: most of the scene's objects)
         et = actor_etype(x)
         if et:
             for e in getattr(x, "og_actor_links", ()):
@@ -559,7 +561,10 @@ def _rebuild(scene):
     objs = _level_objects(scene)
     banks = _sound_banks(scene)
     senders = trigger_senders(scene, objs)
-    linked = linked_index(scene.objects)
+    # (the scene's links are only read for an actor with a "soft_linked_by" rule: none in most levels)
+    lb = _db._cached("soft_linked_by", 0,
+                     lambda: {e for e, r in _db._index("actor").items() if r.get("soft_linked_by")})
+    linked = linked_index(scene.objects) if any(actor_etype(o) in lb for o in objs) else {}
     sres = {}
     for o in objs:
         m = missing(o, scene, banks=banks)

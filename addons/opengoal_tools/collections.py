@@ -175,10 +175,12 @@ def is_waypoint(o_or_name) -> bool:
 def actor_etype(o_or_name):
     """etype of an ACTOR_<etype>_<uid> empty (or name), None for anything else
     (waypoints, other objects)."""
-    n = _name(o_or_name)
-    if not n.startswith("ACTOR_") or is_waypoint(n):
+    # (_name / is_waypoint inline: called for every object by the level checks, thousands per redraw)
+    is_str = isinstance(o_or_name, str)
+    n = o_or_name if is_str else (getattr(o_or_name, "name", "") or "")
+    if not n.startswith("ACTOR_") or "_wp_" in n or "_wpb_" in n:
         return None
-    if not isinstance(o_or_name, str) and getattr(o_or_name, "type", "EMPTY") != "EMPTY":
+    if not is_str and getattr(o_or_name, "type", "EMPTY") != "EMPTY":
         return None
     parts = n.split("_", 2)
     return parts[1] if len(parts) >= 3 and parts[1] else None
