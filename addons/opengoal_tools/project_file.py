@@ -219,9 +219,10 @@ def blend_section(scene, sec=None):
     return sec
 
 
-def level_record(scene, name, actors=(), spawns=(), boundaries=(), navmesh=()):
+def level_record(scene, name, actors=(), spawns=(), boundaries=(), navmesh=(), code=None):
     """A level's record from its export (index, nick, actor ids, checkpoints, load boundaries, the levels they
-    load ("neighbours", "load_pairs": particles_export.level_neighbours), nav-mesh actors, its folders)."""
+    load ("neighbours", "load_pairs": particles_export.level_neighbours), the code files its DGO loads ("code":
+    shared_code.actors_code), nav-mesh actors, its folders)."""
     from .collections import _active_level_col, _resolve_vis_nick
     col = _active_level_col(scene)
     base = int(col.get("og_base_id", 10000)) if col is not None else 10000
@@ -239,6 +240,7 @@ def level_record(scene, name, actors=(), spawns=(), boundaries=(), navmesh=()):
             "load_boundaries": len(boundaries),
             "neighbours": nb,
             **({"load_pairs": pairs} if pairs else {}),
+            **({"code": list(code)} if code else {}),
             "nav_mesh_actors": [aid for aid, _m in navmesh],
             "custom_actors": _placed_custom(scene),
             "pov_groups": _pov_groups(scene),

@@ -872,9 +872,21 @@ def write_level_files(name, scene, depsgraph=None, state=None, navmesh=True):
     errs = export_oceans(scene)
     if errs:
         raise RuntimeError("Oceans: " + "; ".join(errs[:3]))
+    # the code files its DGO loads (the record's "code"); a code file also loaded by a level that can be loaded
+    # with it: a warning, not blocking (export/shared_code.py)
+    from .export import shared_code as _sc
+    _code = _sc.actors_code(scene, actors, _col)
+    try:
+        _codes = _sc.level_codes(scene)
+        _codes[name] = _code
+        for _a, _b, _f, _t in _sc.level_warnings(scene, name, codes=_codes):
+            log(f"WARNING: [shared code] {_t}")
+    except Exception as e:
+        log(f"[shared code] not checked: {e}")
     # the project file: this level's record in this .blend's section (og-project.jsonc)
     from . import project_file as _pf
-    _pf.record_level(scene, name, _pf.level_record(scene, name, list(actors) + list(_trig), spawns, _boundaries, navmesh_actors))
+    _pf.record_level(scene, name, _pf.level_record(scene, name, list(actors) + list(_trig), spawns, _boundaries,
+                                                   navmesh_actors, code=_code))
     return navmesh_actors
 
 

@@ -470,6 +470,17 @@ def check_shared_part_files(scene):
     return [_issue("WARNING", t, None) for _f, a, b, t in w if me in (a, b)]
 
 
+def check_shared_code(scene):
+    """A code file (.o) this level's DGO loads that a level which can be loaded with it loads too (not in
+    GAME.CGO): when one unloads, the other's actors use freed code. A warning: the build goes on."""
+    from .collections import _active_level_col, level_name
+    from .export.shared_code import level_warnings
+    try:
+        return [_issue("WARNING", t, None) for _a, _b, _f, t in level_warnings(scene, level_name(_active_level_col(scene)))]
+    except Exception:
+        return []
+
+
 def check_stray_geometry(scene):
     """Only the Geometry collection is exported to the level GLB."""
     from .collections import _active_level_col
@@ -586,6 +597,7 @@ _REGISTERED_CHECKS = [
     check_sound_banks,
     check_particle_files,
     check_shared_part_files,
+    check_shared_code,
     check_stray_geometry,
     check_scene_summary,   # always last
 ]

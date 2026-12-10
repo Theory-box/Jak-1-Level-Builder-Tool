@@ -208,6 +208,18 @@ class OG_PT_BuildPlay(Panel):
                 box.alert = True
                 box.label(text=f"{len(stray)} mesh(es) outside Geometry aren't exported", icon="ERROR")
                 box.operator("og.move_to_geometry", text="Move to Geometry", icon="FORWARD")
+            # code files also loaded by a level that can be loaded with this one (export/shared_code.py; cached)
+            from ..export.shared_code import cached_warnings
+            from ..collections import level_name as _ln
+            me = _ln(level_col)
+            sw = [t for a, b, _f, t in cached_warnings(ctx.scene) if me in (a, b)]
+            if sw:
+                import textwrap
+                box = layout.box()
+                for t in sw:
+                    c = box.column(align=True); c.scale_y = 0.8
+                    for k, line in enumerate(textwrap.wrap(t, 58)):
+                        c.label(text=line, icon="ERROR" if k == 0 else "BLANK1")
 
 
 def _find_layer_col(lc, col):
