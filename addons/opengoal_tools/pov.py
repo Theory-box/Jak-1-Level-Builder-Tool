@@ -163,7 +163,9 @@ def art_file(group_id: str, scene=None) -> str:
 # ── which objects use which camera ─────────────────────────────────────────
 
 def fields_of(etype: str) -> list:
-    return [f for f in _db.inherited_fields(etype) if f.get("type") == "pov_camera"]
+    """The etype's pov_camera fields (cached with the database's lookups: callers don't change the list)."""
+    return _db._cached("pov_fields", etype,
+                       lambda: [f for f in _db.inherited_fields(etype) if f.get("type") == "pov_camera"])
 
 
 def _active(o, f) -> bool:
@@ -181,8 +183,10 @@ def _active(o, f) -> bool:
 
 
 def _etype(o):
-    from .collections import actor_etype
-    return actor_etype(o) or ""
+    return _actor_etype(o) or ""
+
+
+from .collections import actor_etype as _actor_etype     # (module level: _etype runs for every object)
 
 
 def used(o) -> list[tuple[str, str]]:

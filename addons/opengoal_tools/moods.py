@@ -551,9 +551,23 @@ def timeline_slots(m):
     return {k for k, t in enumerate(m.times) if t.enabled}
 
 
-def actor_slots(scene, col):
+_ACT_SLOTS: dict = {}
+
+
+def actor_slots(scene, col, cached=False):
     """{slot: {labels}} of the level's actors that set a palette slot (Light switch, Cave
-    Crystal with a slot picked; chained crystals use their chain place + 1)."""
+    Crystal with a slot picked; chained crystals use their chain place + 1). cached (panel draws, on every
+    redraw): walked again only after an edit (custom_actors._SGEN: not a click / move)."""
+    if not cached:
+        return _actor_slots(scene, col)
+    from .custom_actors import _SGEN
+    key = (scene.name, col.name if col is not None else None, _SGEN[0])
+    if _ACT_SLOTS.get("key") != key:
+        _ACT_SLOTS.update(key=key, v=_actor_slots(scene, col))
+    return {k: set(v) for k, v in _ACT_SLOTS["v"].items()}
+
+
+def _actor_slots(scene, col):
     from .collections import _level_objects, actor_etype
     out = {}
     for o in _level_objects(scene, col):
@@ -567,10 +581,10 @@ def actor_slots(scene, col):
     return out
 
 
-def undriven_slots(scene, col):
+def undriven_slots(scene, col, cached=False):
     """[(slot, labels)] set by the level's actors but not copied by its mood function (no
     Triggered slot effect on it, or not one of this file's functions): they won't light."""
-    acts = actor_slots(scene, col)
+    acts = actor_slots(scene, col, cached)
     if not acts:
         return []
     f = level_func(scene, col)

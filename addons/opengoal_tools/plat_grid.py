@@ -117,7 +117,8 @@ def refresh(ctx, o):
         return
     mp.remove_preview(o)
     if mp.special_on(o):        # Show preview off: nothing built while editing
-        build_preview(ctx, o)
+        # (a colour not in the file yet: loaded right after, from a timer)
+        mp.try_attach_preview(ctx, o.name.split("_", 2)[1], o, "plat grid preview", defer=True)
 
 
 def _upd(self, ctx):

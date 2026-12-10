@@ -91,6 +91,7 @@ class OG_OT_SelectLevelGeometry(bpy.types.Operator):
     bl_idname = "og.select_level_geometry"
     bl_label = "Select Level Geometry"
     bl_options = {"REGISTER", "UNDO"}
+    og_ui_only = True               # (a selection change: required.track_operators rechecks nothing)
 
     def execute(self, ctx):
         from ..collections import _active_level_col
