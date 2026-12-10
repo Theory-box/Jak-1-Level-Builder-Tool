@@ -132,9 +132,11 @@ def _sync():
         _on_deleted(gone)
     if added:
         _on_added([o for o in added if o is not None])
-    _STATE["objs"] = _tracked()
+    changed = len(bpy.data.objects) != n0 or names0 != {o.name for o in added if o is not None}
+    # (nothing deleted, removed or renamed here: the tracked objects are the ones just read)
+    _STATE["objs"] = _tracked() if gone or changed else now
     _STATE["count"] = len(bpy.data.objects)
-    if len(bpy.data.objects) != n0 or names0 != {o.name for o in added if o is not None}:
+    if changed:
         _undo_push("OpenGOAL: copies / clean up")
     return None
 

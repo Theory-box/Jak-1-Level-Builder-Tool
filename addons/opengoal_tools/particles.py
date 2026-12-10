@@ -21,7 +21,7 @@ from bpy.props import (BoolProperty, BoolVectorProperty, CollectionProperty, Enu
                        FloatVectorProperty, IntProperty, StringProperty)
 
 from . import particles_lib as L
-from .custom_actors import _GEN
+from .custom_actors import _GEN, _SGEN
 
 LOADING = [("LEVEL", "With its levels", "Loaded with each level that uses one of its groups"),
            ("ALWAYS", "Always loaded", "In GAME.CGO: every level can use its groups (a change means a full build)")]
@@ -68,6 +68,7 @@ def edited(self=None, ctx=None):
     """The particle data changed (a property's update, a data operator): the draw caches (custom_actors._GEN) are
     dropped and the hooks run."""
     _GEN[0] += 1
+    _SGEN[0] += 1
     for h in EDIT_HOOKS:
         h()
 

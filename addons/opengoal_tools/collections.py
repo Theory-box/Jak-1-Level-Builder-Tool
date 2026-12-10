@@ -175,10 +175,12 @@ def is_waypoint(o_or_name) -> bool:
 def actor_etype(o_or_name):
     """etype of an ACTOR_<etype>_<uid> empty (or name), None for anything else
     (waypoints, other objects)."""
-    n = _name(o_or_name)
-    if not n.startswith("ACTOR_") or is_waypoint(n):
+    # (_name / is_waypoint inline: called for every object by the level checks, thousands per redraw)
+    is_str = isinstance(o_or_name, str)
+    n = o_or_name if is_str else (getattr(o_or_name, "name", "") or "")
+    if not n.startswith("ACTOR_") or "_wp_" in n or "_wpb_" in n:
         return None
-    if not isinstance(o_or_name, str) and getattr(o_or_name, "type", "EMPTY") != "EMPTY":
+    if not is_str and getattr(o_or_name, "type", "EMPTY") != "EMPTY":
         return None
     parts = n.split("_", 2)
     return parts[1] if len(parts) >= 3 and parts[1] else None
@@ -505,10 +507,12 @@ def _feature_cols(level_col):
     return out
 
 
-def mesh_feature_use(obj, level_col, feature_cols=None, ignore_tags=()):
+def mesh_feature_use(obj, level_col, feature_cols=None, ignore_tags=(), level_cols=None):
     """Why obj isn't plain level geometry ("" = it is: Sort & Clean / Move to
     Geometry may put it in the level's Geometry). feature_cols: _feature_cols
-    (level_col), worked out once by callers looping over many objects."""
+    (level_col), worked out once by callers looping over many objects; level_cols: the
+    level's collections holding obj (users_collection walks every collection of the file:
+    slow per object), in any order (the "in <collection>" text may then name another one)."""
     if obj.type != "MESH":
         return "not a mesh"
     if obj.name.startswith(_FEATURE_MESH_PREFIXES):
@@ -530,8 +534,11 @@ def mesh_feature_use(obj, level_col, feature_cols=None, ignore_tags=()):
         return "parented to " + p.name
     if level_col is None:
         return "no level"
-    tree = {level_col, *level_col.children_recursive}
-    cols = [c for c in obj.users_collection if c in tree]
+    if level_cols is not None:
+        cols = list(level_cols)
+    else:
+        tree = {level_col, *level_col.children_recursive}
+        cols = [c for c in obj.users_collection if c in tree]
     if not cols:
         return "outside the level"
     fc = _feature_cols(level_col) if feature_cols is None else feature_cols
@@ -549,9 +556,10 @@ def mesh_panels(obj):
     """Object Settings sub-panels that apply to this mesh, by what it is (same detection as
     mesh_feature_use): plain geometry: Collision, NavMesh, Export As; a nav-mesh: NavMesh; an Export As
     mesh: Export As; a custom actor's mesh: Collision (build-actor reads it); a load boundary, volume, water,
-    ocean grid, preview ...: none. Cached until the scene changes (custom_actors._GEN): drawn per redraw."""
-    from .custom_actors import _GEN
-    key = (obj.as_pointer(), obj.name, _GEN[0])
+    ocean grid, preview ...: none. Cached until something is edited (custom_actors._SGEN: not a click, a move or
+    a plain mesh's geometry): drawn per redraw."""
+    from .custom_actors import _SGEN
+    key = (obj.as_pointer(), obj.name, _SGEN[0])
     hit = _MESH_PANELS.get(key)
     if hit is not None:
         return hit

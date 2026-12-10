@@ -31,12 +31,13 @@ _SCANS: dict = {}
 
 
 def _scan_cached(key, fn):
-    """fn() (a scan of the scene's objects) worked out again only after the
-    scene changed (custom_actors._GEN), not on every panel redraw."""
-    from ..custom_actors import _GEN
-    if _SCANS.get("__gen__") != _GEN[0]:
+    """fn() (a scan of the scene's objects' names, links, properties) worked out again only after an edit
+    (custom_actors._SGEN: not a click, a move or a plain mesh's geometry), not on every panel redraw. A scan
+    that also follows positions / geometry puts custom_actors._GEN in its key."""
+    from ..custom_actors import _SGEN
+    if _SCANS.get("__gen__") != _SGEN[0] or len(_SCANS) > 512:
         _SCANS.clear()
-        _SCANS["__gen__"] = _GEN[0]
+        _SCANS["__gen__"] = _SGEN[0]
     if key not in _SCANS:
         _SCANS[key] = fn()
     return _SCANS[key]
@@ -678,7 +679,8 @@ def _draw_selected_navmesh(layout, sel):
     except Exception:
         pass
     from ..export.navmesh import nav_issues, nav_soft_issues
-    hard, soft = _scan_cached(("nav_issues", sel.name), lambda: (nav_issues(sel), nav_soft_issues(sel)))
+    from ..custom_actors import _GEN                 # (its triangles in world space: follows moves too)
+    hard, soft = _scan_cached(("nav_issues", sel.name, _GEN[0]), lambda: (nav_issues(sel), nav_soft_issues(sel)))
     for issue in hard:
         w = layout.row(); w.alert = True
         w.label(text=issue, icon="ERROR")

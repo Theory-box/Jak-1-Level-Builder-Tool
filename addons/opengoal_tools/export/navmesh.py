@@ -272,8 +272,26 @@ def nav_mesh_static(mesh, indent="  "):
     return "\n".join(L)
 
 
-_NAV_MEMO: dict = {}      # nav-mesh object name -> (triangles hash, nav_compute(full=False))
+_NAV_MEMO: dict = {}      # nav-mesh object name -> (_nav_key, nav_compute(full=False))
 _NAV_PASS: list = [None]  # {name: summary} while one level check runs (many actors, one mesh)
+
+
+def _nav_key(obj):
+    """Everything nav_tris() reads (vertex positions, triangles and their materials, the object's matrix and
+    material names), as bytes read in one go: a nav-mesh that didn't change isn't walked triangle by triangle
+    again (every level check after any edit asked for each linked nav-mesh's triangles: ~1 ms each)."""
+    from array import array
+    me = obj.data
+    me.calc_loop_triangles()
+    co = array("f", bytes(4 * 3 * len(me.vertices)))
+    me.vertices.foreach_get("co", co)
+    nt = len(me.loop_triangles)
+    tv = array("i", bytes(4 * 3 * nt))
+    me.loop_triangles.foreach_get("vertices", tv)
+    tm = array("i", bytes(4 * nt))
+    me.loop_triangles.foreach_get("material_index", tm)
+    return (co.tobytes(), tv.tobytes(), tm.tobytes(), tuple(tuple(r) for r in obj.matrix_world),
+            tuple(s.material.name if s.material else "" for s in obj.material_slots))
 
 
 def nav_pass(on: bool):
@@ -289,11 +307,10 @@ def nav_summary(nav_obj):
     p = _NAV_PASS[0]
     if p is not None and nav_obj.name in p:
         return p[nav_obj.name]
-    tris = nav_tris(nav_obj)
-    key = hash(tuple(tris))
+    key = _nav_key(nav_obj)
     hit = _NAV_MEMO.get(nav_obj.name)
     if hit is None or hit[0] != key:
-        hit = _NAV_MEMO[nav_obj.name] = (key, nav_compute(tris, full=False))
+        hit = _NAV_MEMO[nav_obj.name] = (key, nav_compute(nav_tris(nav_obj), full=False))
     if p is not None:
         p[nav_obj.name] = hit[1]
     return hit[1]

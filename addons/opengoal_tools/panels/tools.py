@@ -198,8 +198,8 @@ class OG_PT_BuildPlay(Panel):
             sub = row.row(align=True); sub.scale_x = 0.6
             sub.alert = ctx.scene.og_props.og_quick_no_glb
             sub.prop(ctx.scene.og_props, "og_quick_no_glb", toggle=True)
-            from ..custom_actors import _GEN
-            key = (level_col.name, _GEN[0])          # (walked again only after the scene changed)
+            from ..custom_actors import _SGEN
+            key = (level_col.name, _SGEN[0])         # (walked again only after an edit: not a click / move)
             if _STRAY.get("key") != key:
                 _STRAY.update(key=key, v=stray_meshes(level_col))
             stray = _STRAY["v"]
