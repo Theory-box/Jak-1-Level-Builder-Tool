@@ -68,7 +68,8 @@ With the add-on preference **Preview Models** on (the default), a spawned actor 
 Other preferences for previews:
 
 - **Select actors by their preview model** (on by default): clicking the model selects the actor. Turn it off to select the preview meshes themselves.
-- **Snapping skips the moved actor's preview** (on by default): while you move an actor with snapping on, it doesn't snap to its own model. Other actors' models can still be snapped to.
+- Snapping never snaps a moved actor onto its own model. Other actors' models can still be snapped to. **Skip own preview with Ctrl snapping too** (on by default) also covers snapping with Ctrl while the snapping toggle is off; turn it off in very big files if clicking actors feels slow (each click then costs Blender a full scene rebuild only while the snapping toggle is on).
+- A new actor appears at once and can be moved right away; a model it hasn't used yet loads a moment later (or when you let go of a drag). Each game model is imported once per install, then loaded from a small cache.
 
 **OpenGOAL › Object Settings › Mesh Preview Settings** (with the actor or its preview selected):
 

@@ -22,3 +22,4 @@ them below. When the release is made: merge `claude/guide-next`, check this list
 | More Spawnables sub-collections (one per Spawn Objects category, Crates / Money / Eco / Particles, Custom Types) | interface.md | Outliner not retaken | yes |
 | Water Anim with No look: crash entering the water fixed | troubleshooting.md | none | yes |
 | Moods: Pulse's Swing (±), Flicker / Pulse "Slot goes a → b" | moods.md | none | yes |
+| Performance: snapping option renamed "Skip own preview with Ctrl snapping too" (always skips the own preview; off = only with the snapping toggle on); previews load after spawning and are cached per install | actors.md, install.md | none | yes |
