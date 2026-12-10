@@ -882,14 +882,16 @@ def _snap_skip_own_previews(vl):
     Returns how many previews were changed."""
     global _SNAP_SEL
     from .paths_core import pref
-    on = pref("snap_skip_own_preview", True) and _select_via_preview()
+    on = _select_via_preview()
     if not on and not _SNAP_SEL:
         return 0
     sc0 = bpy.context.scene
-    # (only while snapping is on: each flip makes Blender rebuild the whole scene graph, ~0.4 s in a file
-    # of 8000 objects, on every actor click; turning snapping on / off re-applies it: _on_snap_toggle)
-    snapping = on and sc0 is not None and sc0.tool_settings.use_snap
-    # (option turned off: the previews it made unselectable get back, else they stayed so for good)
+    # Kuitar: snapping always skips the moved actor's own preview. The option "also with Ctrl" (on by default)
+    # keeps it skipped all the time, so Ctrl-snapping (the toggle off) skips it too; off: only while the snapping
+    # toggle is on (each flip makes Blender rebuild the whole scene graph, ~0.4 s per actor click in a file of
+    # 8000 objects; turning the toggle on / off re-applies it: _on_snap_toggle)
+    always = pref("snap_skip_own_preview", True)
+    snapping = on and sc0 is not None and (always or sc0.tool_settings.use_snap)
     sel = {o.name for o in bpy.context.selected_objects if o.name.startswith("ACTOR_")} if snapping else set()
     if not sel and not _SNAP_SEL:
         return 0
