@@ -285,9 +285,9 @@ def cached_warnings(scene):
 # they edit): an edited actor deriving from a type in a level's code stays in the levels (listed under the setting
 # and in the warning). A Custom code folder file without an ";; edits:" line stays too (its dependencies aren't known).
 # Project-wide (og-project.jsonc's user section, "shared_code_in_game"): a file can't be in GAME.CGO for one .blend's
-# levels and in the DGOs of another's. sync() (every export, and when the setting changes) makes the install follow
-# it: game.gd gets / loses the files, every custom level's .gd on disk loses them / gets them back (the levels whose
-# record lists them in "code").
+# levels and in the DGOs of another's. On by default (unset = on: only "false" is written). sync() (every export,
+# and when the setting changes) makes the install follow it: game.gd gets / loses the files, every custom level's .gd
+# on disk loses them / gets them back (the levels whose record lists them in "code").
 
 SETTING = "shared_code_in_game"
 OPTION_LABEL = "Add-on shared code in GAME.CGO"
@@ -298,7 +298,8 @@ _GP: dict = {}
 
 
 def enabled():
-    """The project's setting (cached by the project file's mtime)."""
+    """The project's setting (cached by the project file's mtime). On by default: a project that never set it (no
+    key: older projects too) has it on; the next export (sync) moves the files and fixes the levels' .gd on disk."""
     from .. import project_file as PF
     try:
         p = PF.path()
@@ -307,9 +308,9 @@ def enabled():
         key = None
     if key is None or _EN.get("key") != key:
         try:
-            v = bool((PF.load().get("user") or {}).get(SETTING, False))
+            v = bool((PF.load().get("user") or {}).get(SETTING, True))
         except Exception:
-            v = False
+            v = True
         _EN.update(key=key, v=v)
     return _EN["v"]
 
@@ -317,7 +318,7 @@ def enabled():
 def set_enabled(on):
     """Write the setting (project file, user section) and make the install follow it (sync)."""
     from .. import project_file as PF
-    if PF.set_user({SETTING: (bool(on), False)}) is None:
+    if PF.set_user({SETTING: (bool(on), True)}) is None:        # (on: the default, not written)
         raise RuntimeError("the project file (og-project.jsonc) couldn't be written: no data folder?")
     _EN.clear()
     return sync()

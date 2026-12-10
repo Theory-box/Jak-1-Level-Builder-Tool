@@ -508,7 +508,7 @@ def _shared_code_get():
         from .export.shared_code import enabled
         return enabled()
     except Exception:
-        return False
+        return True
 
 
 def _shared_code_set(v):
@@ -698,7 +698,8 @@ class OGProperties(PropertyGroup):
                      "other's copy. Only files whose dependencies are in GAME.CGO (an edited actor deriving from a "
                      "level's code stays in the levels). For the whole project (og-project.jsonc: every .blend of "
                      "the install); the levels' .gd follow at once. GAME.CGO changes: restart the game after the "
-                     "compile. Off: each level's DGO lists them (the default)"),
+                     "compile. On by default (older projects too: their levels' .gd are fixed at the next "
+                     "export). Off: each level's DGO lists them"),
         get=lambda self: _shared_code_get(),
         set=lambda self, v: _shared_code_set(v),
     )
