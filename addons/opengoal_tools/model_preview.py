@@ -661,14 +661,16 @@ def _snap_skip_own_previews(vl):
     """Snapping ignores the selected actors' own previews (they move with the
     actor, so it snapped onto itself) but still uses the others': selected
     actors' previews are made non-selectable and Blender's snapping excludes
-    non-selectable objects. Only the actors whose selection changed are touched."""
+    non-selectable objects. Only the actors whose selection changed are touched.
+    Returns how many previews were changed."""
     global _SNAP_SEL
     from .paths_core import pref
     if not pref("snap_skip_own_preview", True) or not _select_via_preview():
-        return
+        return 0
     sel = {o.name for o in bpy.context.selected_objects if o.name.startswith("ACTOR_")}
     if not sel and not _SNAP_SEL:
-        return
+        return 0
+    flipped = 0
     # every selected actor (a preview rebuilt while selected too), the deselected ones back
     for n, hide in [(n, True) for n in sel] + [(n, False) for n in _SNAP_SEL - sel]:
         o = bpy.data.objects.get(n)
@@ -677,6 +679,7 @@ def _snap_skip_own_previews(vl):
         for c in o.children:
             if c.get(_PREVIEW_PROP) and c.hide_select != hide:
                 c.hide_select = hide
+                flipped += 1
     if sel and bpy.context.scene is not None:
         sc = bpy.context.scene
         ts = sc.tool_settings
@@ -687,6 +690,45 @@ def _snap_skip_own_previews(vl):
             from .export.paths import log
             log("snapping: 'Exclude Non-Selectable' turned on (selected actors' previews skipped)")
     _SNAP_SEL = sel
+    return flipped
+
+
+_SNAP_DUE = [False]
+_SNAP_DEFER = [not bpy.app.background]   # (a script / test without an event loop: done at once)
+
+
+def _snap_schedule(vl):
+    """_snap_skip_own_previews after a selection change, from a timer: changing hide_select makes Blender
+    rebuild the depsgraph relations and evaluate every object again (~100+ ms in a file with thousands of
+    objects); done in the click's own update, the click waited for it. From the timer the selection is drawn
+    first."""
+    if not _SNAP_DEFER[0]:
+        _snap_skip_own_previews(vl)
+        return
+    if not _SNAP_DUE[0]:
+        _SNAP_DUE[0] = True
+        bpy.app.timers.register(_snap_later, first_interval=0.0)
+
+
+def _snap_later():
+    _SNAP_DUE[0] = False
+    vl = getattr(bpy.context, "view_layer", None)
+    if vl is None:
+        return None
+    try:
+        if _snap_skip_own_previews(vl):
+            # evaluated here, so the add-on's handlers know this update (every object: the relations) is only
+            # these flags (custom_actors.classify: a selection change, no cache rebuilt)
+            from . import custom_actors as CA
+            CA.EXPECT_FLIP[0] = True
+            try:
+                vl.update()
+            finally:
+                CA.EXPECT_FLIP[0] = False
+    except Exception as e:
+        from .export.paths import log
+        log(f"snapping previews: {e}")
+    return None
 
 
 def _is_any_preview(obj) -> bool:
@@ -740,8 +782,11 @@ def _on_depsgraph_update(scene, depsgraph):
         _redirect_preview_selection()
         vl = getattr(bpy.context, "view_layer", None)
         if vl is not None:
-            _snap_skip_own_previews(vl)
+            _snap_schedule(vl)
         _SEL_SIG[0] = _selection_signature()      # after the redirect changed it
+    from .custom_actors import CHANGE
+    if CHANGE[0] == "select":
+        return                                     # (no actor / path edited)
     from . import race_rings, distribute
     objs, curves = race_rings.changed(depsgraph)   # only edited actors / paths are looked at
     if objs or curves:

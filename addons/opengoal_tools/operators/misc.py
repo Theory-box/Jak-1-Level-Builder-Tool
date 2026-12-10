@@ -238,6 +238,9 @@ def _on_depsgraph_water(scene, depsgraph):
     while its "Manual surface height" is off (the water panel greys the
     field out). Only runs when a VOL_ object / mesh changed."""
     from .. import db as _wdb
+    from ..custom_actors import CHANGE
+    if CHANGE[0] == "select":
+        return                          # (a click: no volume changed)
     names = set()
     for u in depsgraph.updates:
         idb = getattr(u.id, "original", u.id)

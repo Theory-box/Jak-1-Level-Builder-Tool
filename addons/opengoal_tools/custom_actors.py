@@ -153,6 +153,7 @@ _EXPORTING = []
 #   "edit":   anything else
 CHANGE = ["edit"]
 _SEL = [None]                 # selection signature at the last update
+EXPECT_FLIP = [False]         # model_preview._snap_later's own update (previews' hide_select) is running
 
 
 def _sel_sig():
@@ -179,6 +180,13 @@ def classify(depsgraph):
     ups = list(depsgraph.updates)
     if not ups:
         return "edit"
+    if EXPECT_FLIP[0] and all(
+            (isinstance(u.id, bpy.types.Scene) and not (u.is_updated_transform or u.is_updated_geometry
+                                                         or u.is_updated_shading))
+            or (isinstance(u.id, bpy.types.Collection) and not (u.is_updated_transform or u.is_updated_shading))
+            or (isinstance(u.id, bpy.types.Object) and not (u.is_updated_transform or u.is_updated_geometry))
+            for u in ups):
+        return "select"           # (model_preview's snapping flags after a click: the relations, nothing edited)
     if all(isinstance(u.id, bpy.types.Scene) and not (u.is_updated_transform or u.is_updated_geometry
                                                       or u.is_updated_shading) for u in ups):
         return "select" if sel_changed else "edit"
@@ -226,7 +234,7 @@ def bump():
 
 def _on_depsgraph(scene, depsgraph):
     """Marks custom actors whose objects / actions changed (needs exporting again)."""
-    if _EXPORTING or not getattr(scene, "og_custom_actors", None):
+    if _EXPORTING or CHANGE[0] == "select" or not getattr(scene, "og_custom_actors", None):
         return
     ids = set()
     for u in depsgraph.updates:
