@@ -884,7 +884,11 @@ def _snap_skip_own_previews(vl):
     from .paths_core import pref
     if not pref("snap_skip_own_preview", True) or not _select_via_preview():
         return 0
-    sel = {o.name for o in bpy.context.selected_objects if o.name.startswith("ACTOR_")}
+    sc0 = bpy.context.scene
+    # (only while snapping is on: each flip makes Blender rebuild the whole scene graph, ~0.4 s in a file
+    # of 8000 objects, on every actor click; turning snapping on / off re-applies it: _on_snap_toggle)
+    snapping = sc0 is not None and sc0.tool_settings.use_snap
+    sel = {o.name for o in bpy.context.selected_objects if o.name.startswith("ACTOR_")} if snapping else set()
     if not sel and not _SNAP_SEL:
         return 0
     flipped = 0
@@ -1018,6 +1022,22 @@ def _on_depsgraph_update(scene, depsgraph):
 
 
 _LOAD_HANDLERS = ("undo_post", "redo_post", "load_post")
+_SNAP_OWNER = object()
+
+
+def _on_snap_toggle(*_args):
+    """Snapping turned on / off: the selected actors' previews out of / back into snapping."""
+    vl = getattr(bpy.context, "view_layer", None)
+    if vl is not None:
+        _snap_schedule(vl)
+
+
+@bpy.app.handlers.persistent
+def _subscribe_snap(*_args):
+    # (a load clears every message bus subscription: made again after each one)
+    bpy.msgbus.clear_by_owner(_SNAP_OWNER)
+    bpy.msgbus.subscribe_rna(key=(bpy.types.ToolSettings, "use_snap"), owner=_SNAP_OWNER, args=(),
+                             notify=_on_snap_toggle)
 
 
 def register_handler() -> None:
@@ -1028,6 +1048,9 @@ def register_handler() -> None:
         hs = getattr(bpy.app.handlers, h)
         if _requeue_due not in hs:
             hs.append(_requeue_due)
+    _subscribe_snap()
+    if _subscribe_snap not in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.append(_subscribe_snap)
 
 
 def unregister_handler() -> None:
@@ -1038,6 +1061,9 @@ def unregister_handler() -> None:
         hs = getattr(bpy.app.handlers, h)
         if _requeue_due in hs:
             hs.remove(_requeue_due)
+    if _subscribe_snap in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.remove(_subscribe_snap)
+    bpy.msgbus.clear_by_owner(_SNAP_OWNER)
     if bpy.app.timers.is_registered(_snap_later):
         bpy.app.timers.unregister(_snap_later)
     _SNAP_DUE[0] = False
