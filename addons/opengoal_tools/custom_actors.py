@@ -174,8 +174,9 @@ def _plain_mesh(o):
 
 def classify(depsgraph):
     """"select" / "light" / "edit" (see CHANGE) for this depsgraph update."""
-    sig = _sel_sig()
-    sel_changed = sig != _SEL[0]
+    sig, old = _sel_sig(), _SEL[0]
+    # (the selection changed, the active level didn't: switching levels counts as an edit)
+    sel_changed = sig is not None and old is not None and sig[:2] != old[:2] and sig[2] == old[2]
     _SEL[0] = sig
     ups = list(depsgraph.updates)
     if not ups:

@@ -784,6 +784,8 @@ def _on_depsgraph_update(scene, depsgraph):
         if vl is not None:
             _snap_schedule(vl)
         _SEL_SIG[0] = _selection_signature()      # after the redirect changed it
+        from . import custom_actors as CA
+        CA._SEL[0] = CA._sel_sig()                 # (so the next update doesn't count the redirect as a click)
     from .custom_actors import CHANGE
     if CHANGE[0] == "select":
         return                                     # (no actor / path edited)
