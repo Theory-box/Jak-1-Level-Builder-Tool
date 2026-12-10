@@ -68,15 +68,30 @@ A load boundary tells the game to load, show or hide levels when Jak (or the cam
 2. Shape it in Edit Mode. An **edge or polyline** is a vertical wall (crossing it fires the commands). A **flat face** with **Closed Area** on is an area.
 3. Select it and open **Object Settings › Load Boundary**. Set the **Forward** and **Backward** commands.
 
-In the viewport the boundary is drawn as a wall or filled area with arrows (a viewport-only modifier, not exported). **Forward** is crossing in the direction of the mesh normal, **Backward** the other way. Load boundaries live in the level's **Triggers** collection (⑤ in the [Outliner](images/outliner.png)).
+In the viewport a wall is drawn from its line by two viewport-only modifiers (`OG Boundary Viz` and `OG Boundary Viz Offset`, removed while the level is exported); an area is drawn as its face. For a wall, **Forward** is crossing in the direction of the wall's normals, **Backward** the other way; for an area, **Forward** is going down through it, **Backward** going up. The normals are kept pointing along a forward crossing for you (also after you edit the line), unless **Flip** is on. To see which way they point, turn on **Face Orientation** in the viewport's Overlays (there are no arrows).
+
+Each side of the boundary is coloured by the command that fires when you cross **from** that side, as squares over a see-through surface (seen in Material Preview / Rendered mode):
+
+| Colour | Command |
+|---|---|
+| Grey | **(None)** |
+| White | **Load** |
+| Yellow (dim: **Display** with **Off**) | **Display** |
+| Red | **Vis** |
+| Dark red | **Force Vis** |
+| Blue | **Checkpoint** |
+
+The forward side (where you start a forward crossing, so the back of a wall's faces) has big, strong squares, the backward side small, faint ones. In Solid mode the whole boundary takes the forward command's colour, or the backward one's when forward is **(None)**. The colours follow the commands as you change them. Boundaries made with older versions are given the new look when the file is opened.
+
+Load boundaries live in the level's **Triggers** collection (⑤ in the [Outliner](images/outliner.png)).
 
 | Field | What it does |
 |---|---|
 | **Closed Area** | Off: the points are a wall. On: a flat area (the first face). |
 | **Player Cross** | On: fires when Jak crosses. Off: when the camera crosses. |
 | **Top** / **Bottom** | Height of the wall above / below the line, in metres (default 400 / -400). Top must be above Bottom. |
-| **Flip** / **Wireframe** | Viewport only: flip the drawn wall and arrows, draw it as wires. |
-| **Forward (cross +normal)** / **Backward (cross -normal)** | The command for each direction (below). |
+| **Flip** / **Wireframe** | Viewport only. **Flip** turns the wall's normals round (the colours stay on their sides). **Wireframe** draws it as wires. |
+| **Forward (wall: cross +normal · area: going down)** / **Backward (wall: cross -normal · area: going up)** | The command for each direction (below). The grey lines under them repeat the colours. |
 | **Custom Flags** | Advanced: extra load-boundary flag names your OpenGOAL build knows. |
 
 Commands:

@@ -168,6 +168,12 @@ A few slots (for example the dark plant's neighbours) have **Connect all**. Sele
 
 **Other links** (collapsed at the bottom) holds the general slots every actor has, such as `alt-actor`, `prev-actor`, `next-actor` and `nav-mesh-actor`, when this actor isn't known to use them. They are there for code that reads them in less obvious ways.
 
+**Add custom link** (inside **Other links**; every actor has the Entity Links panel for it) adds a link of your own,
+for example for your own GOAL code: type its **Lump Name** (one word, e.g. `my-target-actor`) and tick **Multiple**
+if it takes a list of actors. It gets a box like the other links, marked **(custom)**, with an **X** that removes it
+and its links. It is exported like the other links: `"my-target-actor": ["string", "<actor name>", ...]`. A name the
+actor already has as a link is refused; a custom lump row with the same name replaces it at export.
+
 ## Options
 
 **Actor Settings › Options** holds the actor's option flags (the `options` lump, from the game's `fact-h.gc`): for example **Has power cell** (drops a cell when killed), **Wrap phase** (for platforms) or **Vent blocked**.

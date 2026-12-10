@@ -71,6 +71,16 @@ steeper than this are walls, default 45°) and **Double Sided Collision**. See [
 
 The **NavMesh** sub-panel below Collision is for enemy nav-meshes: see [Enemies & nav-meshes](enemies-and-navmesh.md).
 
+Object Settings only shows the mesh panels that apply to the selected mesh:
+
+| Mesh | Panels |
+|---|---|
+| Plain level geometry | **Collision**, **NavMesh**, **Export As** |
+| A nav-mesh | **NavMesh** |
+| An **Export As** mesh | **Export As** |
+| A custom actor's mesh (OpenGOAL Actors tab) | **Collision** |
+| A load boundary, trigger volume, water volume, ocean grid, preview model and the other meshes the add-on uses for something else | none of them |
+
 ## Textures
 
 Give your meshes materials with an **Image Texture** node, as usual in Blender. The level builder takes the images

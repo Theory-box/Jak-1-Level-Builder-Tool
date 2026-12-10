@@ -83,7 +83,7 @@ uses a slot for time of day that its function also uses for an effect.
 | Effect | What it does | Settings |
 |---|---|---|
 | **Flicker** | The slots stay at Base; now and then one flares up, like the game's fires. Torches, lamps, campfires. | First slot, Slots (1-4), Base, Strength, Speed |
-| **Pulse** | The slot goes up and down around Base. Glowing plants, beacons, slow neon. | Slot, Base, Up / down, Period (s), Phase |
+| **Pulse** | The slot goes up and down around Base. Glowing plants, beacons, slow neon. | Slot, Base, Swing (±) (it goes from Base - Swing to Base + Swing), Period (s), Phase |
 | **Lightning + thunder** | Now and then a flash: the sky slots switch to their flash textures, the palette slots light up (their lights entries light actors too), then thunder. Needs a sky with flash textures. | Distant, Flash slots, Sky slot, First palette slot |
 | **Lava glow** | A flickering coloured light from below on actors, and 4 slots cross-fading at random. | Colour, Strength, Speed, Cross-fade 4 slots |
 | **Caustics** | 4 slots take turns, fading one into the next: light rippling under water. | First slot, Speed |
@@ -94,7 +94,8 @@ uses a slot for time of day that its function also uses for an effect.
 **Active hours** (every effect): the effect only runs from **Start** to **End** (game hours, over midnight if End
 is earlier), fading in and out over **Fade** hours. Defaults 19 to 7, 1 hour: a night-only effect.
 
-A slot's strength is kept between 0 and 2. An effect whose slots go past slot 7 stops the export.
+A slot's strength is kept between 0 and 2. **Flicker** and **Pulse** show a grey line **Slot goes a → b**: the range
+the slot really goes through, with a note when a part below 0 or above 2 is held there. An effect whose slots go past slot 7 stops the export.
 
 ## Switchable lights
 

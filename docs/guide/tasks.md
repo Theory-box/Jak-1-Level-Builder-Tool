@@ -83,6 +83,11 @@ New IDs and text ids skip the ones other groups, mods and the game already use.
 
 Actors that give or check a task have a **Game Task** panel (**Object Settings › Actor Settings › Game Task**): power cells, scout flies, crates, NPCs that give cells, enemies with **Has power cell**, the Battle Controller ... Click the button to search every vanilla task and your custom ones. **Custom…** lets you type a task name, a number or a `(GOAL expression)`. Alt+click sets it on all selected actors.
 
+When the Custom task is a number, a **Direct value** option shows under it (on by default, and set by the GOAL
+import for a raw number): the number is written as it is, for a task number that has no name in the game's
+`game-task` list. Off, it is written as `(game-task N)` like a task name (the build fails when no task has that
+name).
+
 - A **scout fly** also has **Scout fly (1-7)**: which of the task's 7 flies it is.
 - A cell plays its pickup animation at Jak, or at the actor's **Movie Position** if you set one.
 - Some actors are gated by a second task: the **Oracle** has a **Left eye task** (the second cell; None = one eye only) next to its Game Task (the right eye), plus **Price (orbs)** and **Speeches**. Other actors show a **Task Settings** panel for theirs.

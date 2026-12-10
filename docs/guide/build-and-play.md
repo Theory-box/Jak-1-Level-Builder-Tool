@@ -33,6 +33,7 @@ For small changes to your own level, **Quick Level Export** is faster (see below
 | **Boot into spawn (mod-base)** | mod-base only. See [Start checkpoint](#start-checkpoint). On other OpenGOAL kinds it's greyed out with the reason under it. |
 | **Boot** (④) | How the game starts: **Debug Mode**, **Debug Mode (attached debugger)** or **Retail Mode**. See [Boot modes](#boot-modes). |
 | **GLB Export Settings** | Opens the glTF exporter of the level's Geometry collection (**Properties › Collection › Exporters**). Draco compression and the other glTF options are set there. |
+| **No GLB** | Right of **GLB Export Settings**, red while on. Every export (**Export & Compile**, **All levels**, **Quick Level Export**, **Only Export**, Export, Build & Play) then writes the code and `.jsonc` only, not the levels' `.glb` (geometry and collision): faster on big levels when only actors, settings or code changed. A level that has no `.glb` yet still gets one, with a warning. Turn it off after editing geometry. |
 | **Move to Geometry** | Only shown when some of the level's meshes are outside the Geometry collection (they aren't exported). Moves them to **Geometry**. Meshes the add-on uses for something else (ocean grids, custom actors' meshes ...) aren't counted or moved, see [Geometry](geometry.md#what-isnt-moved-into-geometry). |
 
 If the panel says **Missing paths — open Developer Tools**, the add-on can't find `gk`, `goalc` or `game.gp`. See [Install](install.md#point-the-add-on-at-opengoal).
