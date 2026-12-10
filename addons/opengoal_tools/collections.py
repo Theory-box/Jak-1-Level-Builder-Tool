@@ -505,10 +505,12 @@ def _feature_cols(level_col):
     return out
 
 
-def mesh_feature_use(obj, level_col, feature_cols=None, ignore_tags=()):
+def mesh_feature_use(obj, level_col, feature_cols=None, ignore_tags=(), level_cols=None):
     """Why obj isn't plain level geometry ("" = it is: Sort & Clean / Move to
     Geometry may put it in the level's Geometry). feature_cols: _feature_cols
-    (level_col), worked out once by callers looping over many objects."""
+    (level_col), worked out once by callers looping over many objects; level_cols: the
+    level's collections holding obj (users_collection walks every collection of the file:
+    slow per object), in any order (the "in <collection>" text may then name another one)."""
     if obj.type != "MESH":
         return "not a mesh"
     if obj.name.startswith(_FEATURE_MESH_PREFIXES):
@@ -530,8 +532,11 @@ def mesh_feature_use(obj, level_col, feature_cols=None, ignore_tags=()):
         return "parented to " + p.name
     if level_col is None:
         return "no level"
-    tree = {level_col, *level_col.children_recursive}
-    cols = [c for c in obj.users_collection if c in tree]
+    if level_cols is not None:
+        cols = list(level_cols)
+    else:
+        tree = {level_col, *level_col.children_recursive}
+        cols = [c for c in obj.users_collection if c in tree]
     if not cols:
         return "outside the level"
     fc = _feature_cols(level_col) if feature_cols is None else feature_cols
