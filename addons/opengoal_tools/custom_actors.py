@@ -157,13 +157,15 @@ EXPECT_FLIP = [False]         # model_preview._snap_later's own update (previews
 
 
 def _sel_sig():
+    """(active object, number selected, active level): cheap on every update (no list of the selection; a
+    selection change it misses only counts as an edit: caches rebuilt, as before)."""
     ctx = bpy.context
     vl = getattr(ctx, "view_layer", None)
     if vl is None:
         return None
     act = vl.objects.active
     props = getattr(getattr(ctx, "scene", None), "og_props", None)
-    return (act.as_pointer() if act is not None else 0, tuple(o.as_pointer() for o in ctx.selected_objects),
+    return (act.as_pointer() if act is not None else 0, len(vl.objects.selected),
             str(getattr(props, "active_level", "") or "") if props is not None else "")
 
 
