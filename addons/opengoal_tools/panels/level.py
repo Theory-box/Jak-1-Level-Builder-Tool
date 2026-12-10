@@ -160,7 +160,7 @@ class OG_PT_LevelSettings(Panel):
                 h.label(text=f"Slot {', '.join(map(str, clash))}: the mood's time of day and an effect both use it",
                         icon="ERROR")
             from ..moods import undriven_slots, level_func
-            for slot, labels in ([] if _ignored_w(ctx.scene, "mood_undriven") else undriven_slots(ctx.scene, col)):
+            for slot, labels in ([] if _ignored_w(ctx.scene, "mood_undriven") else undriven_slots(ctx.scene, col, cached=True)):
                 h = body.row(); h.alert = True; h.scale_y = 0.8
                 h.label(text=f"Slot {slot} ({', '.join(labels)}) won't light: "
                              + ("add a Triggered slot effect on it to the mood function" if level_func(ctx.scene, col)
@@ -329,12 +329,25 @@ def _draw_sound(layout, props):
     hint.label(text=f"{n_common} common  +  {n_level} level  =  {n_common + n_level} sounds", icon="INFO")
 
 
+_CPS: dict = {}
+
+
 def _draw_checkpoint_list(layout, scene):
     """The level's checkpoints; clicking one selects it."""
     from ..collections import _level_objects, spawn_uid
-    cps = sorted((o for o in _level_objects(scene)
-                  if o.name.startswith("CHECKPOINT_") and o.type == "EMPTY" and not o.name.endswith("_CAM")),
-                 key=lambda o: (spawn_uid(o) != "start", o.name))
+    from ..custom_actors import _SGEN
+    key = (scene.name, str(getattr(scene.og_props, "active_level", "")), _SGEN[0])
+    cps = _CPS.get("v") if _CPS.get("key") == key else None   # (the level walked again only after an edit)
+    try:
+        if cps is not None and any(o.name is None for o in cps):
+            cps = None
+    except ReferenceError:                # (an object removed without an update yet)
+        cps = None
+    if cps is None:
+        cps = sorted((o for o in _level_objects(scene)
+                      if o.name.startswith("CHECKPOINT_") and o.type == "EMPTY" and not o.name.endswith("_CAM")),
+                     key=lambda o: (spawn_uid(o) != "start", o.name))
+        _CPS.update(key=key, v=cps)
     hd, body = layout.panel("og_lvl_checkpoints", default_closed=True)
     head = hd.row(align=True)
     head.label(text=f"Checkpoints ({len(cps)})", icon="EMPTY_SINGLE_ARROW")
