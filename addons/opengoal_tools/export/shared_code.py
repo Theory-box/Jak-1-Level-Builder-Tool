@@ -9,7 +9,8 @@ A level's code list (code_objects / actors_code): its actors' code (the database
 battlecontroller's lurkers, the add-on's shared edited files lt-<stem>.o and lt-pov-play.o), Always Include .o files,
 the custom actors' own files (lt-ca-<name>.o) and the game particle files they need. Left out: the level's own files
 (<level>-obs / -part / -nav), this .blend's part files lt-part-<file>.o (their own warning, particles_export) and the
-game's GAME.CGO files (Defaults > game_gd_files). Recorded in og-project.jsonc's level record ("code"), so other
+game's GAME.CGO files (Defaults > game_gd_files), and what the level's Always Include ignores (ignore_gd: never in
+its .gd). Recorded in og-project.jsonc's level record ("code"), so other
 .blends see it; this .blend's levels are read live.
 
 GAME.CGO (game_cgo): the database's game_gd_files and what the install's dgos/game.gd lists (the add-on's always
@@ -113,14 +114,15 @@ def object_code(scene, o):
 
 def _includes_code(col):
     """Always Include .o files of a level (its include text)."""
-    import bpy
-    if col is None or not col.get("og_include_enabled", False):
-        return []
-    t = bpy.data.texts.get(str(col.get("og_include_text", "") or ""))
-    if t is None:
-        return []
     from . import includes as _inc
-    return [f for f in _inc.parse(t.as_string())[0]["gd"] if f.endswith(".o")]
+    return [f for f in _inc.col_data(col)["gd"] if f.endswith(".o")]
+
+
+def _drop_ignored(out, col):
+    """Without what the level's Always Include ignores (ignore_gd: never in its .gd)."""
+    from . import includes as _inc
+    ig = _inc.ignored_gd(col)
+    return [f for f in out if f not in ig] if ig else out
 
 
 def _custom_code(scene, objs):
@@ -141,7 +143,7 @@ def code_objects(scene, col):
         _add(out, _custom_code(scene, objs))
     except Exception:
         pass
-    return out
+    return _drop_ignored(out, col)
 
 
 def actors_code(scene, actors, col=None):
@@ -162,7 +164,7 @@ def actors_code(scene, actors, col=None):
         _add(out, _custom_code(scene, _level_objects(scene, col)))
     except Exception:
         pass
-    return out
+    return _drop_ignored(out, col)
 
 
 # ── the warning ───────────────────────────────────────────────────────────────
@@ -263,7 +265,13 @@ def cached_warnings(scene):
         gm = _game_gd_path().stat().st_mtime_ns
     except Exception:
         gm = None
-    key = (scene.name, _SGEN[0], pm, gm)
+    try:                                       # (Always Include ignore_gd: a text edit isn't a scene edit)
+        from . import includes as _inc
+        from ..collections import _all_level_collections
+        ik = tuple(sorted(_inc.ignored_gd(c)) for c in _all_level_collections(scene))
+    except Exception:
+        ik = None
+    key = (scene.name, _SGEN[0], pm, gm, ik)
     if _DRAW.get("key") != key:
         try:
             v = warnings(scene)
