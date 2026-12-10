@@ -907,6 +907,14 @@ def draw(layout, scene):
     want = db_additions_path() if p is not None else None
     g = layout.column(); g.scale_y = 0.8
     draw_additions_status(g, str(want) if want else "")
+    # the template shipped with the add-on: copy it, edit the copy, pick the copy here
+    tpl = Path(__file__).parent / "database_additions_template.jsonc"
+    b = layout.box().column(align=True); b.scale_y = 0.8
+    b.label(text="Template: database_additions_template.jsonc, in the add-on's folder:", icon="INFO")
+    r = b.row(align=True)
+    r.label(text=str(tpl.parent))
+    r.operator("og.open_folder", text="", icon="FILE_FOLDER").folder = str(tpl.parent)
+    b.label(text="Copy it somewhere of your own, edit the copy and pick it above (updates replace the template)")
     r = layout.row(align=True)
     r.operator("og.project_scan", icon="VIEWZOOM")
     r.operator("og.project_open", icon="TEXT")

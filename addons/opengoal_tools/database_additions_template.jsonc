@@ -1,0 +1,53 @@
+// OpenGOAL Level Tools: database additions template
+//
+// Copy this file somewhere of your own (e.g. next to your project's og-project.jsonc in the data folder),
+// edit the copy, and pick it in Level > Project Settings > Database additions. Don't edit this file in place:
+// updating the add-on replaces it.
+//
+// The copy is merged on top of the add-on's game database every time it's loaded (Reload Database, a file
+// change, opening a .blend), so your actors stay separate from the add-on's and survive add-on updates.
+// Every .blend of the project uses it (the setting is kept in og-project.jsonc).
+//
+// How sections merge:
+// - Record lists are matched by their key: Actors / Parents / OrphanEtypes / VertexExportTypes by "etype",
+//   Levels by "name", MusicBanks by "bank", ObjectTypes by "prefix" + "variant", the others by "id".
+//   A record with the key of an existing one REPLACES it (the whole record, not field by field: copy the add-on's
+//   record from jak1_game_database.jsonc and change what you need); a new key is added;
+//   {"etype": "...", "_remove": true} removes the add-on's record.
+// - Lists of names (e.g. HardcodedLumpKeys): new names are added.
+// - Objects (Defaults, PovCameras, TextureSlots ...): each key is set; a list inside is merged
+//   (e.g. Defaults > game_gd_files gets your files added).
+// - A section the database doesn't have is added. Keys starting with "_" are notes (skipped).
+// Only whole-line // comments are allowed (as here). Problems show under the field in Project Settings and in the
+// console; the rest of the file is still merged.
+//
+// Look at jak1_game_database.jsonc (next to this file) for every key an actor record can use: panels, fields,
+// lumps, variants, links ...
+{
+  "Actors": [
+    // A new actor type: your own GOAL deftype "my-plat" (a child of plat), its code in my-plat.o and its art group.
+    // {
+    //   "etype": "my-plat",
+    //   "label": "My Platform",
+    //   "category": "Platforms",
+    //   "parent": "plat",
+    //   "art_group": "my-plat-ag.go",
+    //   "code": "my-plat.o",
+    //   "panels": [
+    //     {"panel": "path", "min-points": 2},
+    //     {"panel": "sync"}
+    //   ]
+    // },
+    //
+    // An actor whose code you moved into your level's -obs: a new etype, so the game's file isn't loaded too
+    // (no "code": its code is in your level).
+    // {"etype": "my-crystal-light", "label": "Crystal Light (mine)", "category": "Visuals", "parent": "cavecrystal-light"},
+    //
+    // Remove one of the add-on's actors from the lists:
+    // {"etype": "babak", "_remove": true}
+  ],
+  "Defaults": {
+    // Files your mod already has in GAME.CGO: levels never add them to their own DGO.
+    // "game_gd_files": ["my-mod-code.o"]
+  }
+}
