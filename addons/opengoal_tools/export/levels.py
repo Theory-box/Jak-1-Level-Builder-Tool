@@ -33,8 +33,12 @@ from .paths import (
 def _in_game_gd(f):
     """True if `f` ships in GAME.CGO and the "Ignore game.gd files" toggle is on
     (default). Such files are always loaded, so they never need to go in the
-    level's .gd or .jsonc."""
-    if f not in GAME_GD_FILES:
+    level's .gd or .jsonc. The install's game.gd counts too (the add-on's always loaded files, a mod's own); the
+    add-on's shared code moved there (Add-on shared code in GAME.CGO) is never in a level, whatever the toggle."""
+    from .shared_code import install_game_gd, moved
+    if f in moved():
+        return True
+    if f not in GAME_GD_FILES and f not in install_game_gd():
         return False
     try:
         return bool(bpy.context.scene.og_props.og_ignore_game_gd)

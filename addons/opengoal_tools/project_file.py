@@ -24,8 +24,10 @@ VERSION = 1
 HEADER = """// OpenGOAL Level Tools project file (one per OpenGOAL install).
 // "blends": one section per .blend (written by the add-on: each .blend only rewrites its own).
 // "user": yours: levels / custom actors made without the add-on ("levels": {"name": {"index": 40,
-//   "nick": "abc"}}), notes. The add-on reads it; it only writes "part_table_size" / "group_table_size"
-//   there (Level > Project Settings > Particle id tables).
+//   "nick": "abc"}}), notes. The add-on reads it; it only writes the project-wide settings there:
+//   "part_table_size" / "group_table_size" (Level > Project Settings > Particle id tables),
+//   "shared_code_in_game" (Developer Tools > Build Settings), "db_additions" (Level > Project Settings >
+//   Database additions: a .jsonc merged on top of the game database, relative to this folder or absolute).
 // "found": what Scan Project saw on disk that no section claims (move entries to "user" or remove).
 """
 
@@ -219,9 +221,10 @@ def blend_section(scene, sec=None):
     return sec
 
 
-def level_record(scene, name, actors=(), spawns=(), boundaries=(), navmesh=()):
+def level_record(scene, name, actors=(), spawns=(), boundaries=(), navmesh=(), code=None):
     """A level's record from its export (index, nick, actor ids, checkpoints, load boundaries, the levels they
-    load ("neighbours", "load_pairs": particles_export.level_neighbours), nav-mesh actors, its folders)."""
+    load ("neighbours", "load_pairs": particles_export.level_neighbours), the code files its DGO loads ("code":
+    shared_code.actors_code), nav-mesh actors, its folders)."""
     from .collections import _active_level_col, _resolve_vis_nick
     col = _active_level_col(scene)
     base = int(col.get("og_base_id", 10000)) if col is not None else 10000
@@ -239,6 +242,7 @@ def level_record(scene, name, actors=(), spawns=(), boundaries=(), navmesh=()):
             "load_boundaries": len(boundaries),
             "neighbours": nb,
             **({"load_pairs": pairs} if pairs else {}),
+            **({"code": list(code)} if code else {}),
             "nav_mesh_actors": [aid for aid, _m in navmesh],
             "custom_actors": _placed_custom(scene),
             "pov_groups": _pov_groups(scene),
@@ -369,13 +373,66 @@ def table_sizes(data=None):
     return num("part_table_size", PART_MAX, PART_FLOOR), num("group_table_size", GROUP_MAX, GROUP_FLOOR)
 
 
+ADDITIONS_KEY = "db_additions"
+_ADD: dict = {}
+
+
+def db_additions_setting():
+    """The user section's "db_additions" as written ('' when none / no project file; cached by the file's mtime:
+    panels read it on every redraw)."""
+    p = path()
+    try:
+        key = (str(p), p.stat().st_mtime_ns) if p is not None and p.exists() else (str(p), None)
+    except OSError:
+        key = None
+    if key is None or _ADD.get("key") != key:
+        v = (load(p).get("user") or {}).get(ADDITIONS_KEY, "") if p is not None else ""
+        _ADD.update(key=key, v=v if isinstance(v, str) else "")
+    return _ADD["v"]
+
+
+def db_additions_path():
+    """The project's database additions file (Level > Project Settings > Database additions): the setting relative
+    to the data folder (or absolute). None when not set."""
+    v = db_additions_setting().strip()
+    p = path()
+    if not v or p is None:
+        return None
+    f = Path(v)
+    return f if f.is_absolute() else p.parent / f
+
+
+def set_db_additions(value):
+    """Write the setting (user section): a path in the data folder is kept relative to it (portable), a "//"
+    (.blend relative) one made absolute."""
+    v = str(value or "").strip()
+    p = path()
+    if p is None:
+        raise RuntimeError("no OpenGOAL data folder set")
+    if v.startswith("//") or os.path.isabs(v):
+        a = Path(bpy.path.abspath(v)).resolve()
+        try:
+            v = a.relative_to(p.parent.resolve()).as_posix()
+        except ValueError:
+            v = str(a)
+    if set_user({ADDITIONS_KEY: (v, "")}, p) is None:
+        raise RuntimeError(f"{p.name} couldn't be written")
+    _ADD.clear()
+    return v
+
+
 def id_top(kind, data=None):
     """The table size (exclusive top) of "parts" / "groups"."""
     return table_sizes(data)[0 if kind == "parts" else 1]
 
 
 def set_table_sizes(parts, groups, p=None):
-    """Write the table sizes into the user section (the only thing the add-on writes there)."""
+    """Write the table sizes into the user section."""
+    return set_user({"part_table_size": (int(parts), PART_MAX), "group_table_size": (int(groups), GROUP_MAX)}, p)
+
+
+def set_user(values, p=None):
+    """Write project-wide settings into the user section: {key: (value, default)} (the default: not written)."""
     p = p or path()
     if p is None:
         return None
@@ -385,11 +442,11 @@ def set_table_sizes(parts, groups, p=None):
             if data.get("_unreadable"):
                 return None
             u = data.setdefault("user", {})
-            for k, v, d in (("part_table_size", parts, PART_MAX), ("group_table_size", groups, GROUP_MAX)):
-                if int(v) == d:
-                    u.pop(k, None)                # (the game's: not written)
+            for k, (v, d) in values.items():
+                if v == d:
+                    u.pop(k, None)                # (the default: not written)
                 else:
-                    u[k] = int(v)
+                    u[k] = v
             tmp = p.with_suffix(".tmp")
             tmp.write_text(_dump(data), encoding="utf-8", newline="\n")
             os.replace(tmp, p)
@@ -842,6 +899,22 @@ def draw(layout, scene):
     if (tp, tg) != (PART_MAX, GROUP_MAX):
         g = layout.column(); g.enabled = False; g.scale_y = 0.7
         g.label(text="Change *part-id-table* / *part-group-id-table* in sparticle-launcher.gc to match", icon="INFO")
+    # Database additions (the user section's "db_additions": every .blend of the project)
+    r = layout.row(align=True)
+    r.prop(ps, "db_additions")
+    r.operator("og.reload_database", text="", icon="FILE_REFRESH")
+    from .properties import draw_additions_status
+    want = db_additions_path() if p is not None else None
+    g = layout.column(); g.scale_y = 0.8
+    draw_additions_status(g, str(want) if want else "")
+    # the template shipped with the add-on: copy it, edit the copy, pick the copy here
+    tpl = Path(__file__).parent / "database_additions_template.jsonc"
+    b = layout.box().column(align=True); b.scale_y = 0.8
+    b.label(text="Template: database_additions_template.jsonc, in the add-on's folder:", icon="INFO")
+    r = b.row(align=True)
+    r.label(text=str(tpl.parent))
+    r.operator("og.open_folder", text="", icon="FILE_FOLDER").folder = str(tpl.parent)
+    b.label(text="Copy it somewhere of your own, edit the copy and pick it above (updates replace the template)")
     r = layout.row(align=True)
     r.operator("og.project_scan", icon="VIEWZOOM")
     r.operator("og.project_open", icon="TEXT")

@@ -134,7 +134,7 @@ def build(scene, depsgraph, objs, opts=None):
                         f"(define *nav-{sym}*", "  " + nav_mesh_static(mesh, indent="    ").replace("\n", "\n  ") + ")",
                         ";; in a level's -nav.gc (joins the list when the level loads):",
                         f"(unless (custom-nav<-name '{sym})",
-                        f"  (set! *custom-nav-list* (cons '({sym} *nav-{sym}*) *custom-nav-list*)))", ""]
+                        f"  (set! *custom-nav-list* (cons (list '{sym} '*nav-{sym}*) *custom-nav-list*)))", ""]
         else:
             out.append(";; ===== Nav-meshes (current system): entries of the (case (-> this aid)) in entity.gc =====")
             entries = _aid_entries(scene, {nm.name for nm in meshes})

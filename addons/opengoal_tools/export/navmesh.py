@@ -491,7 +491,10 @@ def write_nav_gc(name, scene):
         L.append(f"(define *nav-{sym}*")
         L.append("  " + nav_mesh_static(mesh, indent="    ").replace("\n", "\n  ") + ")")
         L.append(f"(unless (custom-nav<-name '{sym})")
-        L.append(f"  (set! *custom-nav-list* (cons '({sym} *nav-{sym}*) *custom-nav-list*)))")
+        # (the entry is built of global pairs holding only symbols: a quoted '(a b) is static data in this level's
+        # object file, freed when the level unloads, and the list then pointed into whatever loaded there next:
+        # custom-nav<-name crashed walking it)
+        L.append(f"  (set! *custom-nav-list* (cons (list '{sym} '*nav-{sym}*) *custom-nav-list*)))")
         L.append("")
         log(f"[navmesh] {nm.name} -> custom-nav '{sym}' ({mesh['poly_count']} polys, {len(mesh['nodes'])} nodes)")
     p.parent.mkdir(parents=True, exist_ok=True)

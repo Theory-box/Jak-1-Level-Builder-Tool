@@ -17,6 +17,16 @@
 #                 added to the .jsonc "custom_models" and as <name>-ag.go to the .gd
 #                 (names). Their (build-actor ...) line in game.gp is the user's.
 #
+# Ignore categories: "ignore_<category>" REMOVES entries from what the export writes for that category, even when
+# the actors / the add-on want them (applied where the final list is written):
+#   ignore_gd            file names left out of the level .gd (code .o, -ag.go, tpage-N.go ...)
+#   ignore_json_ag       art groups left out of the .jsonc "art_groups" (no .go)
+#   ignore_json_texture  .jsonc "textures" entries: a tpage name (every entry of that tpage) or [tpage, texture, ...]
+#   ignore_goal_src      game.gp (goal-src ...) lines of the level's code (actor code, the include's goal_src):
+#                        a path ("levels/x/a.gc") or a file name / stem ("a.gc", "a.o", "a")
+#   ignore_custom_models custom models left out of the .jsonc "custom_models" (and their <name>-ag.go in the .gd)
+# (actors / ambients / cameras: nothing to ignore, the .blend places them.)
+#
 # level-info.gc and game.gp entries of OTHER levels are never touched by an
 # export (each level only replaces its own block), so there are no keys for
 # those files.
@@ -27,10 +37,15 @@ import re
 import bpy
 
 KEYS = ("gd", "json_ag", "json_texture", "goal_src", "actors", "ambients", "cameras", "custom_models")
+IGNORE_KEYS = ("gd", "json_ag", "json_texture", "goal_src", "custom_models")     # ignore_<key>
 
 TEMPLATE = """// Always-included content for this level (OpenGOAL Level Tools).
 // Everything here is ADDED to what the actors in the .blend already need.
 // JSONC: // comments and trailing commas are fine. Delete what you don't use.
+// Ignore categories: "ignore_<category>" REMOVES entries from what the export writes, even when actors or the
+// add-on add them, e.g. "ignore_gd": ["cavecrystal-light.o"] (that .o is never written in the level .gd).
+// Categories: ignore_gd, ignore_json_ag, ignore_json_texture (tpage name or [tpage, texture]),
+// ignore_goal_src (game.gp line: path or file name), ignore_custom_models.
 {
   // Files added to the level's .gd (DGO): code .o files and art groups (-ag.go)
   "gd": [
@@ -88,7 +103,19 @@ TEMPLATE = """// Always-included content for this level (OpenGOAL Level Tools).
 }
 """
 
-_EMPTY = {k: [] for k in KEYS}
+def _empty():
+    d = {k: [] for k in KEYS}
+    d["ignore"] = {k: [] for k in IGNORE_KEYS}
+    return d
+
+
+def _model_name(v):
+    """A custom model name (no .glb / -ag.go / -ag), "" when not one."""
+    nm = v.strip() if isinstance(v, str) else ""
+    for suf in (".glb", "-ag.go", "-ag"):
+        if nm.endswith(suf):
+            nm = nm[:-len(suf)]
+    return nm if nm and re.fullmatch(r"[A-Za-z0-9_.-]+", nm) else ""
 
 
 def strip_jsonc(text: str) -> str:
@@ -122,7 +149,7 @@ def strip_jsonc(text: str) -> str:
 def parse(text: str) -> tuple[dict, list[str]]:
     """Parse + normalise an include text. Returns (data, errors); data always
     has every key (lists), errors are human-readable."""
-    data = {k: [] for k in KEYS}
+    data = _empty()
     errors = []
     if not text.strip():
         return data, errors
@@ -133,7 +160,11 @@ def parse(text: str) -> tuple[dict, list[str]]:
     if not isinstance(raw, dict):
         return data, ["Top level must be { ... }"]
     for k in raw:
-        if k not in KEYS:
+        if k.startswith("ignore_"):
+            if k[len("ignore_"):] not in IGNORE_KEYS:
+                errors.append(f"Unknown ignore category '{k}' (ignored): "
+                              + ", ".join(f"ignore_{c}" for c in IGNORE_KEYS))
+        elif k not in KEYS:
             errors.append(f"Unknown key '{k}' (ignored)")
 
     def _strs(key):
@@ -162,11 +193,8 @@ def parse(text: str) -> tuple[dict, list[str]]:
         else:
             errors.append(f"'goal_src': {v!r} must be a path or [path, dependency]")
     for v in raw.get("custom_models") or []:
-        nm = v.strip() if isinstance(v, str) else ""
-        for suf in (".glb", "-ag.go", "-ag"):
-            if nm.endswith(suf):
-                nm = nm[:-len(suf)]
-        if not nm or not re.fullmatch(r"[A-Za-z0-9_.-]+", nm):
+        nm = _model_name(v)
+        if not nm:
             errors.append(f"'custom_models': {v!r} must be a model name")
         elif nm not in data["custom_models"]:
             data["custom_models"].append(nm)
@@ -178,7 +206,77 @@ def parse(text: str) -> tuple[dict, list[str]]:
             if missing:
                 errors.append(f"'{key}' #{i}: missing {', '.join(missing)}"); continue
             data[key].append(v)
+    # ignore categories (ignore_<key>): entries left out of what the export writes
+    ig = data["ignore"]
+    ig["gd"] = _strs("ignore_gd")
+    ig["json_ag"] = [s[:-3] if s.endswith(".go") else s for s in _strs("ignore_json_ag")]
+    ig["goal_src"] = _strs("ignore_goal_src")
+    for v in raw.get("ignore_json_texture") or []:
+        if isinstance(v, str) and v.strip():
+            ig["json_texture"].append(v.strip())
+        elif isinstance(v, list) and v and all(isinstance(x, str) for x in v):
+            ig["json_texture"].append(list(v))
+        else:
+            errors.append(f"'ignore_json_texture': {v!r} must be a tpage name or [tpage, texture, ...]")
+    for v in raw.get("ignore_custom_models") or []:
+        nm = _model_name(v)
+        if not nm:
+            errors.append(f"'ignore_custom_models': {v!r} must be a model name")
+        elif nm not in ig["custom_models"]:
+            ig["custom_models"].append(nm)
     return data, errors
+
+
+def _stem(s):
+    s = s.rsplit("/", 1)[-1]
+    for suf in (".gc", ".o"):
+        if s.endswith(suf):
+            return s[:-len(suf)]
+    return s
+
+
+def ignores(data, cat, v):
+    """True if the include's ignore_<cat> leaves v out. v: a file / art group / model name; json_texture: an entry
+    ([tpage, texture, ...]); goal_src: a game.gp path."""
+    ig = ((data or {}).get("ignore") or {}).get(cat) or ()
+    if not ig:
+        return False
+    if cat == "json_texture":
+        v = [v] if isinstance(v, str) else list(v or [])
+        return any((isinstance(i, str) and v and v[0] == i) or (isinstance(i, list) and v == i) for i in ig)
+    if cat == "goal_src":
+        return any((i == v) if "/" in i else (_stem(i) == _stem(v)) for i in ig)
+    return v in ig
+
+
+def drop_ignored(data, cat, items, key=None):
+    """(kept, dropped) of items for ignore_<cat> (key: item -> the value compared)."""
+    kept, dropped = [], []
+    for it in items:
+        (dropped if ignores(data, cat, key(it) if key else it) else kept).append(it)
+    return kept, dropped
+
+
+_COL: dict = {}
+
+
+def col_data(col):
+    """The parsed include of a level collection (its own text, enabled or not: {} lists), cached by the text."""
+    if col is None or not col.get("og_include_enabled", False):
+        return _empty()
+    t = bpy.data.texts.get(str(col.get("og_include_text", "") or ""))
+    if t is None:
+        return _empty()
+    s = t.as_string()
+    key = (t.name, hash(s))
+    if _COL.get(col.name, (None,))[0] != key:
+        _COL[col.name] = (key, parse(s)[0])
+    return _COL[col.name][1]
+
+
+def ignored_gd(col):
+    """The .gd entries a level ignores (ignore_gd)."""
+    return frozenset(col_data(col)["ignore"]["gd"])
 
 
 # ── Scene access ────────────────────────────────────────────────────────────
@@ -195,13 +293,16 @@ def include_text(scene):
 def load(scene) -> tuple[dict, list[str]]:
     """Included content for the active level ({} lists when off/unset)."""
     if scene is None:
-        return {k: [] for k in KEYS}, []
+        return _empty(), []
     txt = include_text(scene)
     if txt is None:
-        return {k: [] for k in KEYS}, []
+        return _empty(), []
     return parse(txt.as_string())
 
 
 def summary(data: dict) -> str:
     parts = [f"{len(data[k])} {k}" for k in KEYS if data.get(k)]
+    n = sum(len(v) for v in (data.get("ignore") or {}).values())
+    if n:
+        parts.append(f"{n} ignored")
     return ", ".join(parts) if parts else "nothing to include yet"

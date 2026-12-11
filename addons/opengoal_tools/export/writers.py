@@ -619,7 +619,8 @@ def write_jsonc(name, actors, ambients, camera_actors=None, base_id=10000, scene
     if _incl["custom_models"]:
         from .actors_export import glb_path as _ca_glb
         # the level build reads each custom_models .glb (build_level add_model_to_level): missing -> failed build
-        _miss = [n for n in _incl["custom_models"] if not _ca_glb(n).exists()]
+        _miss = [n for n in _incl["custom_models"] if not _ca_glb(n).exists()
+                 and not _inc.ignores(_incl, "custom_models", n)]
         if _miss:
             raise RuntimeError(f"Always Include: custom model(s) {', '.join(_miss)}: no "
                                f"custom_assets/jak1/models/custom_levels/<name>.glb")
@@ -628,6 +629,12 @@ def write_jsonc(name, actors, ambients, camera_actors=None, base_id=10000, scene
         log(f"  [include] .jsonc: +{len(_incl['json_ag'])} art groups, +{len(_incl['json_texture'])} textures, "
             f"+{len(_incl['actors'])} actors, +{len(_incl['ambients'])} ambients, +{len(_incl['cameras'])} cameras, "
             f"+{len(_incl['custom_models'])} custom models")
+    # Always Include ignore_<category>: left out of the final lists, whoever added them
+    _ag_names, _d1 = _inc.drop_ignored(_incl, "json_ag", _ag_names)
+    _textures, _d2 = _inc.drop_ignored(_incl, "json_texture", _textures)
+    _models, _d3 = _inc.drop_ignored(_incl, "custom_models", _models)
+    if _d1 or _d2 or _d3:
+        log(f"  [include] .jsonc: ignored {', '.join([*_d1, *(t[0] for t in _d2), *_d3])}")
     data = {
         "long_name": name, "iso_name": _iso(name), "nickname": _effective_nick(scene, name),
         "gltf_file": f"custom_assets/jak1/levels/{name}/{name}.glb",
@@ -739,6 +746,13 @@ def write_gd(name, ags, code_deps, tpages=None, scene=None, extras_ags=None):
         + extras_lines + inc_go
         + [f'  "{name}.go"']
     )
+    # Always Include ignore_gd (and ignore_custom_models' <name>-ag.go): left out, whoever added them
+    _ig_ag = {f"{m}-ag.go" for m in _incl["ignore"]["custom_models"]}
+    files, _ign = _inc.drop_ignored(_incl, "gd", files, key=lambda l: l.strip().strip('"'))
+    _ign += [l for l in files if l.strip().strip('"') in _ig_ag]
+    files = [l for l in files if l.strip().strip('"') not in _ig_ag]
+    if _ign:
+        log(f"  [include] .gd: ignored {', '.join(l.strip() for l in _ign)}")
     lines = (
         [f';; DGO for {name}', f'("{dgo_name}"', ' (']
         + files
@@ -1126,6 +1140,10 @@ def patch_game_gp(name, code_deps=None, scene=None):
 
     # goal-src lines for enemy code (de-duplicated)
     # Skip entries with no gc (all DB code) — vanilla game.gp already has their goal-src lines.
+    # Always Include: ignore_goal_src leaves lines out (the actors' code, the include's own)
+    from . import includes as _inc
+    _incl, _ = _inc.load(scene)
+    _ign = []
     extra_goal_src = ""
     if code_deps:
         seen_gc = set()
@@ -1134,15 +1152,19 @@ def patch_game_gp(name, code_deps=None, scene=None):
                 continue  # .o injected into DGO only, no goal-src needed
             if gc not in seen_gc:
                 seen_gc.add(gc)
+                if _inc.ignores(_incl, "goal_src", gc):
+                    _ign.append(gc); continue
                 extra_goal_src += f'(goal-src "{gc}" "{dep}")\n'
 
     # Always Include goal_src lines, tagged so the next export of this level
     # replaces them (other levels' lines are never touched).
-    from . import includes as _inc
-    _incl, _ = _inc.load(scene)
     _tag = f"; og-include {name}"
     for _gc, _dep in _incl["goal_src"]:
+        if _inc.ignores(_incl, "goal_src", _gc):
+            _ign.append(_gc); continue
         extra_goal_src += f'(goal-src "{_gc}" "{_dep}") {_tag}\n'
+    if _ign:
+        log(f"  [include] game.gp: ignored {', '.join(_ign)}")
 
     # a generated battlecontroller type in the -obs needs its parents compiled first
     _obs_deps = '"process-drawable"'

@@ -132,6 +132,23 @@ def draw_db_status(layout):
               icon="CHECKMARK" if not _db.DB_OVERRIDE_ERROR else "ERROR")
     if _db.DB_OVERRIDE_ERROR:
         sub.label(text=_db.DB_OVERRIDE_ERROR, icon="ERROR")
+    draw_additions_status(sub)
+
+
+def draw_additions_status(layout, setting=None):
+    """Database additions (Level > Project Settings): the file merged, what it changed, its problems."""
+    from . import db as _db
+    if _db.ADDITIONS_PATH is not None:
+        layout.label(text=f"+ additions {_db.ADDITIONS_PATH.name}: {_db.ADDITIONS_SUMMARY or 'nothing merged'}",
+                     icon="CHECKMARK" if not _db.ADDITIONS_ERRORS else "ERROR")
+        for e in _db.ADDITIONS_ERRORS[:6]:
+            r = layout.row(); r.alert = True
+            r.label(text=e, icon="BLANK1")
+        if len(_db.ADDITIONS_ERRORS) > 6:
+            layout.label(text=f"... {len(_db.ADDITIONS_ERRORS) - 6} more (console)", icon="BLANK1")
+    if setting is not None and str(setting or "") != str(_db.ADDITIONS_PATH or ""):
+        layout.label(text="Not merged yet: Reload Database" if setting else "Additions removed: Reload Database",
+                     icon="INFO")
 
 
 # --- OGPreferences ---
@@ -485,6 +502,24 @@ def _launch_checkpoint_items(self, context):
 # Spawn picker — backing PropertyGroups
 # ---------------------------------------------------------------------------
 
+def _shared_code_get():
+    """Add-on shared code in GAME.CGO: the project's setting (export/shared_code.py)."""
+    try:
+        from .export.shared_code import enabled
+        return enabled()
+    except Exception:
+        return True
+
+
+def _shared_code_set(v):
+    from .export.paths import log
+    try:
+        from .export.shared_code import set_enabled
+        set_enabled(v)
+    except Exception as e:
+        log(f"[shared code] setting not changed: {e}")
+
+
 class OGSpawnListRow(PropertyGroup):
     """One row in the unified spawn picker UIList.
 
@@ -652,8 +687,21 @@ class OGProperties(PropertyGroup):
     og_ignore_game_gd: BoolProperty(
         name="Ignore game.gd files",
         description="Don't add code / art group files that are already in GAME.CGO (game.gd) to the level's .gd or .jsonc — they're always loaded. "
-                    "The list lives in the database (Defaults > game_gd_files). Turn off to get the old behaviour",
+                    "The list: the database's (Defaults > game_gd_files) and the install's game.gd. Turn off to get the old behaviour",
         default=True,
+    )
+    og_shared_code_game: BoolProperty(
+        name="Add-on shared code in GAME.CGO",
+        description=("The add-on's shared code files (lt-actor-light, lt-light-switch, lt-camera-animation, "
+                     "lt-pov-play, lt-part-spawner-rot, edited actors placed shared) go in GAME.CGO (always loaded) "
+                     "instead of in the DGO of every level using them: two levels loaded together can't free each "
+                     "other's copy. Only files whose dependencies are in GAME.CGO (an edited actor deriving from a "
+                     "level's code stays in the levels). For the whole project (og-project.jsonc: every .blend of "
+                     "the install); the levels' .gd follow at once. GAME.CGO changes: restart the game after the "
+                     "compile. On by default (older projects too: their levels' .gd are fixed at the next "
+                     "export). Off: each level's DGO lists them"),
+        get=lambda self: _shared_code_get(),
+        set=lambda self, v: _shared_code_set(v),
     )
     entity_type:    EnumProperty(name="Entity Type",    items=ENTITY_ENUM_ITEMS)
     # Search bar (Spawn Objects panel)

@@ -210,6 +210,14 @@ def loaded_together(scene, level_objs, data=None):
     return out
 
 
+def _ignored_gd(scene, ln):
+    """What level ln (of this .blend) leaves out of its .gd: Always Include ignore_gd."""
+    from ..collections import _all_level_collections, level_name
+    from .includes import ignored_gd
+    col = next((c for c in _all_level_collections(scene) if level_name(c) == ln), None)
+    return ignored_gd(col) if col is not None else frozenset()
+
+
 def shared_message(fname, a, b):
     return (f"Part file '{fname}' is used by levels {a} and {b}, which can be loaded together: when one unloads, the "
             f"other's particles break. Give each level its own part file (recommended), or set the file to Always "
@@ -228,7 +236,10 @@ def shared_file_warnings(scene, data=None, uses=None):
         uses = {ln: level_files(scene, objs) for ln, objs in level_objs.items()}
     by_file = {}
     for ln, fs in uses.items():
+        ig = _ignored_gd(scene, ln)
         for f in fs:
+            if f"{stem(f)}.o" in ig:
+                continue                           # (Always Include ignore_gd: not in the level's .gd)
             by_file.setdefault(f, []).append(ln)
     if not any(len(v) > 1 for v in by_file.values()):
         return []                                  # (no shared file: the boundaries aren't read)
@@ -715,6 +726,10 @@ def _finish(sc, PF, old_files, written, rec, names, fixed_lists, uses, aname, me
         log(f"[particles] {stem(n)}.gc removed (no longer written)")
     mine = [f"{stem(n)}.o" for n in sorted(written | old_files)]
     level_obj = {ln: [f"{stem(f)}.o" for f in fs if f in written] for ln, fs in uses.items()}
+    for ln in level_obj:
+        ig = _ignored_gd(sc, ln)                  # (Always Include ignore_gd: not put in that level's .gd)
+        if ig:
+            level_obj[ln] = [o for o in level_obj[ln] if o not in ig]
     for ln, want in level_obj.items():
         if ln == aname:
             continue                              # (write_gd writes the active level's)
