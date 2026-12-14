@@ -28,10 +28,26 @@ _TAG = "; og-level-tools custom-actor"
 
 # ── glb (binary glTF) editing ──────────────────────────────────────────────
 
+class GlbError(ValueError):
+    """A glb the exporter wrote that can't be used (not a glb / no binary chunk: no geometry)."""
+
+
+def _has_bin(data):
+    """The glb has its binary chunk (Blender's exporter leaves it out when it exported no mesh / animation)."""
+    if len(data) < 20 or data[:4] != b"glTF":
+        return False
+    boff = 20 + struct.unpack_from("<I", data, 12)[0]
+    return len(data) >= boff + 8 and struct.unpack_from("<I", data, boff + 4)[0] == 0x004E4942
+
+
 def _chunks(data):
+    if len(data) < 20 or data[:4] != b"glTF":
+        raise GlbError(f"not a glb file ({len(data)} bytes)")
     jlen = struct.unpack_from("<I", data, 12)[0]
     js = json.loads(data[20:20 + jlen])
     boff = 20 + jlen
+    if not _has_bin(data):
+        raise GlbError("the glb has no binary chunk (no geometry)")
     blen = struct.unpack_from("<I", data, boff)[0]
     return js, bytearray(data[boff + 8:boff + 8 + blen])
 
@@ -327,6 +343,22 @@ def apply_extras(js, extras):
             m["extras"] = mats[m["name"]]
 
 
+def _missing_geometry(data, expect):
+    """Why the exporter's glb lacks geometry ('' when it has every mesh of expect, the object names)."""
+    if data is None:
+        return "no file written"
+    if not _has_bin(data):
+        return ("its glb has no binary data (no mesh, skin or animation: the objects weren't exported"
+                + (f"; expected {', '.join(expect[:3])}" if expect else "") + ")")
+    try:
+        js = json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]])
+    except ValueError as e:
+        return f"its glb is unreadable ({e})"
+    got = {n.get("name") for n in js.get("nodes", []) if "mesh" in n}
+    miss = [n for n in expect if n not in got]
+    return f"the mesh '{miss[0]}' is missing from its glb" if miss else ""
+
+
 def post_process(data, anim_names, fix, coll_bones=None, spheres=None, extras=None):
     """Returns (glb bytes, [(collision mesh, joint)] in build-actor's order, [(sphere joint, centre)])."""
     js, binb = _chunks(data)
@@ -354,29 +386,78 @@ def glb_path(name):
     return _data().joinpath(*MODEL_DIR) / f"{name}.glb"
 
 
+def _layer_paths(vl, objs):
+    """The view layer's layer collections on the way to each collection holding one of objs (their parents too:
+    a parent's Disable in Viewports / Disable Selection applies to its children)."""
+    names = {o.name for o in objs}
+    out = []
+
+    def walk(lc, path):
+        path = path + [lc]
+        if any(o.name in names for o in lc.collection.objects):
+            out.extend(x for x in path if x not in out)
+        for ch in lc.children:
+            if not ch.exclude:
+                walk(ch, path)
+    walk(vl.layer_collection, [])
+    return out
+
+
+def _make_selectable(vl, objs):
+    """The exporter's use_selection only takes selectable objects: an object / collection disabled in viewports
+    (monitor icon) or with selection disabled (arrow icon), or a hidden collection (eye), wasn't exported (Kuitar:
+    a glb with no geometry). Those flags off for the export; returns the restore steps."""
+    undo = []
+
+    def off(owner, attr):
+        if getattr(owner, attr, False):
+            setattr(owner, attr, False)
+            undo.append(lambda owner=owner, attr=attr: setattr(owner, attr, True))
+    for lc in _layer_paths(vl, objs):
+        off(lc, "hide_viewport")
+        if lc.collection != vl.layer_collection.collection:       # (the scene collection has none)
+            off(lc.collection, "hide_viewport")
+            off(lc.collection, "hide_select")
+    for o in objs:
+        off(o, "hide_viewport")
+        off(o, "hide_select")
+    return undo
+
+
 def _export_glb(scene, objs, path):
-    """Blender's glTF exporter on just these objects (selection restored after)."""
+    """Blender's glTF exporter on just these objects (selection, hide / select flags restored after).
+    Returns the names of the objects that couldn't be selected (not exported)."""
     vl = bpy.context.view_layer
     sel = [o for o in bpy.context.selected_objects]
     act = vl.objects.active
     mode = act.mode if act is not None else "OBJECT"
     if mode != "OBJECT":
         bpy.ops.object.mode_set(mode="OBJECT")             # (edits in Edit Mode reach the mesh)
+    flags = []
     try:
         for o in sel:
             o.select_set(False)
+        flags = _make_selectable(vl, objs)
+        if flags:
+            vl.update()
         for o in objs:
             o.hide_set(False)
             o.select_set(True)
+        unselected = [o.name for o in objs if not o.select_get()]
+        if unselected:
+            return unselected
         vl.objects.active = objs[0]
         bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, export_yup=True,
                                   export_apply=scene.og_ca_settings.apply_modifiers,   # (the skin's Armature one isn't)
                                   export_skins=True, export_animations=True,
                                   export_animation_mode="NLA_TRACKS", export_extras=False,
                                   export_vertex_color="ACTIVE", export_cameras=False, export_lights=False)
+        return []
     finally:
         for o in objs:
             o.select_set(False)
+        for step in reversed(flags):
+            step()
         for o in sel:
             if o.name in vl.objects:
                 o.select_set(True)
@@ -455,12 +536,18 @@ def _export_one(scene, a, glb_only=False, checked=False):
     hidden = [o.name for o in objs if o.name not in vl.objects]
     if hidden:
         return f"'{hidden[0]}' is in a collection excluded from the view layer: include it to export"
+    gone = [o.name for o in objs if o.name not in scene.objects]
+    if gone:
+        return f"'{gone[0]}' is not in the scene '{scene.name}': link it to export"
+    if a.template != "camera" and not any(o.type == "MESH" and o.data and len(o.data.polygons) for o in objs):
+        return "no mesh with faces in the Model collection: nothing to export"
     if not CA.is_view(a):                                 # (a variant's: the actor's list, synced once)
         CA.sync_anims(a)
     anims = CA.export_tracks(a)
     ad = a.armature.animation_data if a.armature is not None else None
     undo = []                                             # restore steps, run in reverse
     data = None
+    expect = []                                           # the meshes with faces the glb must have
     try:
         if ad is not None and ad.use_tweak_mode:          # (the exporter wants the tracks as they are)
             ad.use_tweak_mode = False
@@ -532,7 +619,11 @@ def _export_one(scene, a, glb_only=False, checked=False):
         fd, tmp = tempfile.mkstemp(suffix=".glb")
         os.close(fd)
         try:
-            _export_glb(scene, objs, tmp)
+            expect = [o.name for o in objs if o.type == "MESH" and o.data and len(o.data.polygons)]
+            unselected = _export_glb(scene, objs, tmp)
+            if unselected:
+                return (f"'{unselected[0]}' can't be selected (a locked / linked object, or local view?): "
+                        "Blender's glTF exporter only exports selected objects")
             data = open(tmp, "rb").read()
         finally:
             try:
@@ -546,6 +637,9 @@ def _export_one(scene, a, glb_only=False, checked=False):
             except Exception as e:                        # keep restoring the rest
                 log(f"[custom actor] restore step failed: {e}")
         vl.update()
+    why = _missing_geometry(data, expect)
+    if why:
+        return f"Blender's glTF exporter wrote no geometry for {name}: {why}; see Blender's console (Window > Toggle System Console)"
     data, joints, sj = post_process(data, anims, CA.bone_fix_on(scene), coll_bones,
                                     [(b, c) for _o, b, c, _r in sph], extras)
     js_out, _bb = _chunks(data)
