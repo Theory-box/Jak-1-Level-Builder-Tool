@@ -14,7 +14,9 @@ with the game's water actors), drawn with its art group. Each frame:
   - update! (water-vol's, every frame): while Jak is in its volume his water's base height is the wave height under
     him (use-ripple-offset stays off: that one needs the game's ripple data), and Pushes Jak moves him along the waves
     while he touches it (like the whirlpool), faded by his depth under the surface: 0 above the wade depth, wade ->
-    swim depth 0 -> full, full deeper / swimming (the goggles' view follows the push).
+    swim depth 0 -> full, full deeper / swimming (the goggles' view follows the push). The goggles (first person
+    view) end with the game's 'no-look-around event when he's in them at the swim depth / swimming, and once when he
+    leaves the volume (wv-in: in it last frame).
 Its process heap: an entity's process gets its type's entity-info heap size, cached in method-table 13 and copied from
 water-vol's (3 KB: the skeleton's nodes / bones didn't fit, process-drawable-art-error "memory"), so the code points
 that slot at its own entity-info sized for its bones (in game: 100 bones -> 17 KB).
@@ -76,6 +78,7 @@ def water_gc(scene, a):
            "   (wv-amp    float)              ; game units per wave scale unit now (fade, pulse)",
            "   (wv-fade   float)",
            "   (wv-last   float)              ; last frame's wv-amp (one more ja-post once the waves stop)",
+           "   (wv-in     symbol)             ; Jak in its volume last frame (the goggles end when he leaves)",
            "   (wv-frame  time-frame)))       ; the frame counter at the last phase update",
            _def_actor(a, n, b, art, anims),
            # its process heap: an entity's heap comes from its type's entity-info (cached in method-table 13,
@@ -218,10 +221,24 @@ def water_gc(scene, a):
     out += [f"(defmethod get-ripple-height ((this {n}) (arg0 vector))",
             f"  (+ (-> this water-height) ({n}-wave this (-> arg0 x) (-> arg0 z))))"]
     # ---- Jak in it: his water follows the waves (+ the push)
+    # (the goggles (target-look-around) end like the game's 'no-look-around event does it (target-handler.gc 156:
+    # a short no-goggles wait + 'end-mode if he's in them): once at the frame he leaves the volume (wv-in: in it last
+    # frame; nothing while he's elsewhere), and while he's in them at the swim depth (his depth under the wave
+    # surface >= the swim depth, or swimming: the game's own 'swim only comes once it marks him swimming). Wading:
+    # left alone, their view follows the push)
     out += [f"(defmethod update! ((this {n}))",
             "  (call-parent-method this)",
-            "  (when (and *target* (= (handle->process (-> this target)) *target*))",
-            "    (set! (-> *target* water base-height) (get-ripple-height this (-> *target* control trans)))"]
+            "  (let ((in (if (and *target* (= (handle->process (-> this target)) *target*)) #t #f)))",
+            "    (if (and (-> this wv-in) (not in) *target*)",
+            "      (send-event *target* 'no-look-around (seconds 0.1)))",
+            "    (set! (-> this wv-in) in))",
+            "  (when (-> this wv-in)",
+            "    (set! (-> *target* water base-height) (get-ripple-height this (-> *target* control trans)))",
+            "    (if (and (= (-> *target* next-state name) 'target-look-around)",
+            "             (or (logtest? (-> *target* water flag) (water-flag swimming))",
+            "                 (and (< 0.0 (-> this swim-height))",
+            "                      (>= (- (-> *target* water base-height) (-> *target* control trans y)) (-> this swim-height)))))",
+            "      (send-event *target* 'no-look-around (seconds 0.1)))"]
     if push > 0:
         # (k: the push's share by his depth under the surface here (his water base height - his feet): 0 above the
         # wade depth, wade -> swim depth 0 -> 1, 1 deeper / swimming)
@@ -295,6 +312,7 @@ def water_gc(scene, a):
             "  (dotimes (i 4) (set! (-> this wv-offs i) 0.0))",
             "  (set! (-> this wv-frame) (-> *display* integral-frame-counter))",
             "  (set! (-> this wv-last) 1.0)",
+            "  (set! (-> this wv-in) #f)",
             "  (ja-post)",
             "  (none))"]
     out += [f"(defstate water-vol-idle ({n})",
