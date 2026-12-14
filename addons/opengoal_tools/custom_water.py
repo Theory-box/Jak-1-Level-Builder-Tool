@@ -95,8 +95,8 @@ def label(liquid):
 class OGCaWave(bpy.types.PropertyGroup):
     """One of the game's ripple waves (merc-h.gc ripple-wave)."""
     scale: FloatProperty(name="Height", default=40.0, min=0.0, max=127.0,
-                         description="The wave's height (the game's ripple scale, 0-127: the waves' sum is clamped to "
-                                     "127, then x Global scale / 128)")
+                         description="The wave's height (the game's ripple scale, 0-127: the waves' sum is limited to "
+                                     "127, softly above 100, then x Global scale / 128)")
     xdiv: IntProperty(name="X div", default=1, min=-16, max=16,
                       description="Waves across the X axis in 16 cells of the Wave grid (with Z div: the direction "
                                   "and length; Angle / Center: only the length)")
@@ -299,9 +299,31 @@ def drift(w):
     return (sum(s * v * d[0] for s, _L, d, v in terms) / tot, sum(s * v * d[1] for s, _L, d, v in terms) / tot)
 
 
+# The waves' sum (scale units) is limited to 127 like the game's ripples, but softly: above KNEE it bends toward 127
+# (KNEE + C u / (u + C), C = 127 - KNEE, u = the part over KNEE) instead of the game's hard clip, whose flat crests have
+# a kink where the tilted bones snapped flat in one frame (in game: up to 6.6 deg a frame). Heights up to KNEE (all
+# the presets' sums) are unchanged.
+KNEE = 100.0
+
+
+def knee(h):
+    """The waves' sum softly limited to 127 (the GOAL's <name>-knee)."""
+    u = abs(h) - KNEE
+    if u <= 0:
+        return h
+    c = 127.0 - KNEE
+    return math.copysign(KNEE + c * u / (u + c), h)
+
+
+def knee_slope(h):
+    """d knee(h) / dh (1 up to KNEE, then (C / (u + C))^2)."""
+    c = 127.0 - KNEE
+    return (c / (max(0.0, abs(h) - KNEE) + c)) ** 2
+
+
 def max_height(w):
     """The highest the waves get (m)."""
-    s = min(127.0, sum(x[0] for x in used_waves(w)))
+    s = knee(sum(x[0] for x in used_waves(w)))
     return s / 128.0 * w.global_scale * (2.0 if w.pulse else 1.0)
 
 
@@ -317,7 +339,7 @@ def height(w, gx, gz, t, center=(0.0, 0.0)):
         else:
             p = (gx * d[0] + gz * d[1]) / L - v * t / L
         h += s * math.cos(2 * math.pi * p)
-    return max(-127.0, min(127.0, h)) / 128.0 * w.global_scale * _pulse(w, t)
+    return knee(h) / 128.0 * w.global_scale * _pulse(w, t)
 
 
 def _pulse(w, t):
@@ -326,7 +348,7 @@ def _pulse(w, t):
 
 def slope(w, gx, gz, t, center=(0.0, 0.0)):
     """Python reference of the waves' slope (dh/dx, dh/dz) at plane-local game x / z, t seconds (no fade): the
-    analytic derivative the GOAL's <name>-wave-slope tilts the bones by ((0, 0) where the sum is clamped)."""
+    analytic derivative the GOAL's <name>-wave-slope tilts the bones by (x the knee's slope above KNEE)."""
     h = sx = sz = 0.0
     for (s, L, d, v), (ox, oz) in zip(wave_terms(w), ring_offsets(w)):
         if _radial(w):
@@ -342,9 +364,7 @@ def slope(w, gx, gz, t, center=(0.0, 0.0)):
         k = -s * math.sin(2 * math.pi * p) * 2 * math.pi
         sx += k * px
         sz += k * pz
-    if abs(h) >= 127.0:
-        return 0.0, 0.0
-    f = w.global_scale / 128.0 * _pulse(w, t)
+    f = w.global_scale / 128.0 * _pulse(w, t) * knee_slope(h)
     return sx * f, sz * f
 
 

@@ -2,10 +2,12 @@
 
 Code: <name> is a child of the game's water-vol (so floaters' water-actor links, Jak's water and the liquids work as
 with the game's water actors), drawn with its art group. Each frame:
-  - <name>-tick: the waves' phases from the clock (each wave's period), their fade by the camera's distance to the
+  - <name>-tick: the waves' phases (each one an accumulator, + its turn a tick x the ticks since the last frame,
+    wrapped every frame: smooth at any game time / frame rate), their fade by the camera's distance to the
     plane (Fade start / end), the dark eco pulse, hidden when the camera is 2 m under the surface (like water-anim);
   - the skeleton's prebind function moves each wave bone (the root's children) up / down by <name>-wave at its world
-    x / z (the game's ripple formula: the waves' sum clamped to 127, x global scale / 128) and turns it to the
+    x / z (the game's ripple formula: the waves' sum limited to 127 (softly: CW.knee), x global scale / 128; the
+    phases relative to the plane's origin / ring centers) and turns it to the
     surface's slope there (<name>-wave-slope: the formula's derivative), so the skinned normals (the env map's
     reflection) follow the waves;
   - get-ripple-height (floaters: rigid bodies, ogre-steps ... linked to it) = the water height + <name>-wave;
@@ -59,7 +61,7 @@ def water_gc(scene, a):
            + (f" (spread {math.degrees(w.spread):.0f} deg)" if w.direction == "ANGLE" else "")
            + (f" (irregularity {w.irregular:.2f}: ring centers off by "
               + ", ".join(f"{math.hypot(*o):.1f}" for o in rings) + " m)" if radial else "")
-           + f"; height = the water height + clamp(sum scale cos(phase), 127) x {_f(w.global_scale)} m / 128"
+           + f"; height = the water height + (sum scale cos(phase), limited to 127) x {_f(w.global_scale)} m / 128"
            + (" x the pulse" if w.pulse else ""),
            f"(deftype {n} (water-vol)",
            "  ((wv-offs   float 4)            ; each wave's phase now (rotation units)",
@@ -71,7 +73,8 @@ def water_gc(scene, a):
            "   (wv-push   vector :inline)     ; Pushes Jak: his push (units / s, world)",
            "   (wv-amp    float)              ; game units per wave scale unit now (fade, pulse)",
            "   (wv-fade   float)",
-           "   (wv-last   float)))            ; last frame's wv-amp (one more ja-post once the waves stop)",
+           "   (wv-last   float)              ; last frame's wv-amp (one more ja-post once the waves stop)",
+           "   (wv-frame  time-frame)))       ; the frame counter at the last phase update",
            _def_actor(a, n, b, art, anims),
            # its process heap: an entity's heap comes from its type's entity-info (cached in method-table 13,
            # copied from water-vol's: #xc00 bytes, too small for a skeleton: its nodes need 128 bytes each)
@@ -79,37 +82,56 @@ def water_gc(scene, a):
            f"(set! (-> {n} method-table 13)",
            f"      (the-as function (new 'static 'entity-info :package \"game\" :art-group '() :pool '*16k-dead-pool* :heap-size {heap})))"]
     # ---- the wave height at a world x / z
+    # (the phases relative to the plane's origin (linear) / the ring centers (Center): small numbers, so float32 keeps
+    # them exact wherever the level is; the sum softly limited to 127 (CW.knee) when the heights can pass KNEE)
+    knee = sum(s for s, *_ in terms) > CW.KNEE
+    K, C = CW.KNEE, 127.0 - CW.KNEE
     sum_terms = []
     for i, (s, L, d, v) in enumerate(terms):
         # (Center: the distance to the wave's ring center, rotation units)
         arg = (f"(* (sqrtf (+ (square (- x (-> this wv-cx {i}))) (square (- z (-> this wv-cz {i}))))) (-> this wv-xmul {i}))"
-               if radial else f"(* x (-> this wv-xmul {i})) (* z (-> this wv-zmul {i}))")
+               if radial else f"(* lx (-> this wv-xmul {i})) (* lz (-> this wv-zmul {i}))")
         sum_terms.append(f"(* {_f(s)} (cos (+ (-> this wv-offs {i}) {arg})))")
+    if knee:
+        out += [f"(defun {n}-knee ((h float))",
+                f"  \"The waves' sum softly limited to 127: above {_f(K)} it is {_f(K)} + {_f(C)} u / (u + {_f(C)}) (u: the part over "
+                f"{_f(K)}), so the surface and its slope stay smooth (a hard clip flattens the crests with a kink: the tilted "
+                "bones jumped there).\"",
+                f"  (let ((u (- (fabs h) {_f(K)})))",
+                "    (if (<= u 0.0)",
+                "      h",
+                f"      (let ((s (+ {_f(K)} (/ (* {_f(C)} u) (+ u {_f(C)})))))",
+                "        (if (< h 0.0) (- s) s)))))"]
     out += [f"(defun {n}-wave ((this {n}) (x float) (z float))",
             "  \"The waves' height (game units) at world x z.\""]
     if not sum_terms:
         out += ["  0.0)"]
     else:
         body = (f"(+ {' '.join(sum_terms)})" if len(sum_terms) > 1 else sum_terms[0])
+        if knee:
+            body = f"({n}-knee {body})"
+        if not radial:
+            body = f"(let ((lx (- x (-> this root trans x))) (lz (- z (-> this root trans z)))) {body})"
         out += ["  (if (= (-> this wv-amp) 0.0)",
                 "    0.0",
-                f"    (* (fmax -127.0 (fmin 127.0 {body})) (-> this wv-amp))))"]
+                f"    (* {body} (-> this wv-amp))))"]
     # ---- the same + its slope (the bones' tilt): d/dx of s cos(p) = -s sin(p) dp/dx (rotation units: x 2 pi / 65536)
+    # (x the knee's slope: C^2 / (u + C)^2 above K)
     out += [f"(defun {n}-wave-slope ((this {n}) (x float) (z float) (g vector))",
-            "  \"The waves' height (game units) at world x z, and in g x / z its slope (dh/dx, dh/dz; 0 where clamped).\"",
+            "  \"The waves' height (game units) at world x z, and in g x / z its slope (dh/dx, dh/dz).\"",
             "  (set! (-> g x) 0.0)",
             "  (set! (-> g z) 0.0)"]
     if not terms:
         out += ["  0.0)"]
     else:
-        binds = []
+        binds = [] if radial else ["(lx (- x (-> this root trans x)))", "(lz (- z (-> this root trans z)))"]
         for i, (s, L, d, v) in enumerate(terms):
             if radial:
                 binds += [f"(dx{i} (- x (-> this wv-cx {i})))", f"(dz{i} (- z (-> this wv-cz {i})))",
                           f"(r{i} (sqrtf (+ (* dx{i} dx{i}) (* dz{i} dz{i}))))",
                           f"(p{i} (+ (-> this wv-offs {i}) (* r{i} (-> this wv-xmul {i}))))"]
             else:
-                binds += [f"(p{i} (+ (-> this wv-offs {i}) (* x (-> this wv-xmul {i})) (* z (-> this wv-zmul {i}))))"]
+                binds += [f"(p{i} (+ (-> this wv-offs {i}) (* lx (-> this wv-xmul {i})) (* lz (-> this wv-zmul {i}))))"]
         hsum = " ".join(f"(* {_f(s)} (cos p{i}))" for i, (s, L, d, v) in enumerate(terms))
         binds.append(f"(h (+ {hsum} 0.0))")
         if radial:      # (dp/dx = xmul dx / r: the sine terms over r, x dx / dz)
@@ -121,23 +143,32 @@ def water_gc(scene, a):
             qs = [f"(q{i} (* {_f(s)} (sin p{i})))" for i, (s, L, d, v) in enumerate(terms)]
             gx = " ".join(f"(* q{i} (-> this wv-xmul {i}))" for i in range(len(terms)))
             gz = " ".join(f"(* q{i} (-> this wv-zmul {i}))" for i in range(len(terms)))
+        kd = (f"(* -0.0000958738 (-> this wv-amp) (/ {_f(C * C)} (square (+ (fmax 0.0 (- (fabs h) {_f(K)})) {_f(C)}))))"
+              if knee else "(* -0.0000958738 (-> this wv-amp))")
         out += ["  (if (= (-> this wv-amp) 0.0)",
                 "    0.0",
                 "    (let* (" + "\n           ".join(binds) + ")",
-                "      (when (< (fabs h) 127.0)",
-                f"        (let* (" + "\n               ".join(qs + ["(k (* -0.0000958738 (-> this wv-amp)))"]) + ")",
-                f"          (set! (-> g x) (* k (+ {gx} 0.0)))",
-                f"          (set! (-> g z) (* k (+ {gz} 0.0)))))",
-                "      (* (fmax -127.0 (fmin 127.0 h)) (-> this wv-amp)))))"]
+                f"      (let* (" + "\n             ".join(qs + [f"(k {kd})"]) + ")",
+                f"        (set! (-> g x) (* k (+ {gx} 0.0)))",
+                f"        (set! (-> g z) (* k (+ {gz} 0.0))))",
+                f"      (* {f'({n}-knee h)' if knee else 'h'} (-> this wv-amp)))))"]
     # ---- each frame: phases, fade, pulse, hidden under the surface
-    out += [f"(defbehavior {n}-tick {n} ()",
-            "  (let ((tt (the float (logand (current-time) #xffffff))))"]
-    for i, (s, L, d, v) in enumerate(terms):
-        if abs(v) > 1e-6:
-            P = 300.0 * L / v                          # ticks a period (negative: travels backward)
-            out += [f"    (set! (-> self wv-offs {i}) (* -65536.0 (/ (- tt (* {_f(P)} (the float (the int (/ tt {_f(P)}))))) {_f(P)})))"]
-    out += ["    tt)",
-            "  (let ((p (vector-! (new 'stack-no-clear 'vector) (math-camera-pos) (-> self root trans)))",
+    # (phases: per-wave accumulators like the game's ripples (ripple-update-waveform-offs): + the frames since the
+    # last update x ticks a frame (time-factor: 5 at 60 fps, 300 / fps at custom rates) x the wave's turn a tick,
+    # wrapped to one turn every frame. Was a fraction of the clock masked to 24 bits: every 2^24 ticks (15.5 h of
+    # the save's game time) all bones jumped)
+    out += [f"(defbehavior {n}-tick {n} ()"]
+    moving = [(i, -65536.0 * v / (300.0 * L)) for i, (s, L, d, v) in enumerate(terms) if abs(v) > 1e-6]
+    if moving:          # (rotation units a tick; negative: travels forward)
+        out += ["  (let ((df (- (-> *display* integral-frame-counter) (-> self wv-frame))))",
+                "    (set! (-> self wv-frame) (-> *display* integral-frame-counter))",
+                "    (when (> df 0)",
+                "      (let ((tk (* (the float df) (-> *display* time-factor))))"]
+        for i, dt in moving:
+            out += [f"        (let ((o (+ (-> self wv-offs {i}) (* tk {_f(dt)}))))",
+                    f"          (set! (-> self wv-offs {i}) (- o (* 65536.0 (the float (the int (* o 0.0000152587890625)))))))"]
+        out[-1] += ")))"
+    out += ["  (let ((p (vector-! (new 'stack-no-clear 'vector) (math-camera-pos) (-> self root trans)))",
             "        (q (quaternion-conjugate! (new 'stack-no-clear 'quaternion) (-> self root quat))))",
             "    (vector-orient-by-quat! p p q)                    ; (the camera in the plane's space)",
             f"    (let* ((dx (fmax 0.0 (- (fabs (- (-> p x) {_f(cx)})) {_f(hx)})))",
@@ -252,6 +283,8 @@ def water_gc(scene, a):
         out += [f"    (set-vector! v {_f(px * push * M)} 0.0 {_f(pz * push * M)} 1.0)",
                 "    (vector-orient-by-quat! (-> this wv-push) v (-> this root quat))"]
     out += ["    0)",
+            "  (dotimes (i 4) (set! (-> this wv-offs i) 0.0))",
+            "  (set! (-> this wv-frame) (-> *display* integral-frame-counter))",
             "  (set! (-> this wv-last) 1.0)",
             "  (ja-post)",
             "  (none))"]
