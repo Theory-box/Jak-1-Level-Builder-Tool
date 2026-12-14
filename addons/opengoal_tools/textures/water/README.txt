@@ -5,7 +5,8 @@ A water plane's default material ("OG Water - <liquid>") takes each texture from
 
   1. the game's own texture, when the decompiler extracted the textures (the add-on's texture folder:
      decompiler_out/jak1/textures/<tpage>/<name>.png):
-       water     cv-water (training-vis-water ...),       reflects environment-ocean (environment-generic)
+       water     v1-bch-water (common), else cv-water (training-vis-water ...),
+                                                           reflects environment-ocean (environment-generic)
        dark eco  cv-darkecowater (maincave-vis-pris ...),  reflects environment-darkeco (maincave-vis-pris ...)
        lava      lava-thicklava (lavatube-vis-tfrag), else lava-floor
        tar       swp-tar (swamp-vis-tfrag)

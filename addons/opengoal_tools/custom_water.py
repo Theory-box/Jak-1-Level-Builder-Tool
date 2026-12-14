@@ -450,8 +450,9 @@ def grid_mesh(name, sx, sy, res):
 # The game's textures of each liquid (textures.gc def-tex: tpage, name), looked for in the add-on's texture folder
 # (decompiler_out/jak1/textures/<tpage>/<name>.png, the decompiler's texture PNGs; then any tpage folder holding it)
 GAME_TEX = {
-    "WATER": (("training-vis-water", "cv-water"), ("jungle-vis-water", "cv-water"), ("village1-vis-water", "cv-water"),
-              ("sunken-vis-water", "cv-water"), ("maincave-vis-water", "cv-water")),
+    # water: the common tpage's beach water (textures.gc: v1-bch-water common 79), else the cv-water of the levels
+    "WATER": (("common", "v1-bch-water"), ("training-vis-water", "cv-water"), ("jungle-vis-water", "cv-water"),
+              ("village1-vis-water", "cv-water"), ("sunken-vis-water", "cv-water"), ("maincave-vis-water", "cv-water")),
     "MUD": (("misty-vis-tfrag", "mis-quicksand-temp"),),
     "TAR": (("swamp-vis-tfrag", "swp-tar"),),
     "LAVA": (("lavatube-vis-tfrag", "lava-thicklava"), ("village3-vis-pris", "lava-floor"),
