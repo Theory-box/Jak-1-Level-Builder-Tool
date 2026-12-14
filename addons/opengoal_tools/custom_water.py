@@ -8,7 +8,8 @@ scale, fading with the camera's distance), floaters linked to it (water-actor) a
 formula. Custom models can't use the game's ripple effect itself (build-actor writes no ripple data), hence the bones.
 
 Liquids: water / mud / tar / lava / dark eco: the Water Volume liquids' flags and attack event, a default material each
-(a generated texture: change the material freely), the vanilla wave settings of that liquid.
+(the game's texture when extracted, else the add-on's file, else generated; water and dark eco reflect: build-actor's
+env map from a metallic texture + a Specular Tint texture; change the material freely), the vanilla wave settings.
 """
 from __future__ import annotations
 
@@ -363,7 +364,7 @@ GAME_ENV = {
     "DARK_ECO": (("maincave-vis-pris", "environment-darkeco"), ("sunken-vis-pris", "environment-darkeco"),
                  ("misty-vis-tfrag", "environment-darkeco"), ("ogre-vis-pris", "environment-darkeco")),
 }
-ENV_LIQUIDS = ()                      # the liquids whose default material reflects
+ENV_LIQUIDS = ("WATER", "DARK_ECO")   # the liquids whose default material reflects
 ADDON_TEX = ("textures", "water")     # the add-on's own files: <add-on>/textures/water/<liquid>[_env|_metal].png
 
 
@@ -423,26 +424,67 @@ def texture_sources(liquid):
     return {k: find_texture(liquid, k) for k in kinds}
 
 
-def _texture(liquid, src=None):
-    """The liquid's default texture: the game's / the add-on's file (find_texture), else a generated 64 x 64 image
-    (packed into the .blend)."""
-    p, _s = src if src is not None else find_texture(liquid)
+# generated reflections (sphere maps): (sky top, horizon, below); how much reflects (metallic) min / max
+ENV_LOOKS = {"WATER": ((0.30, 0.50, 0.85), (0.85, 0.92, 1.0), (0.10, 0.18, 0.28)),
+             "DARK_ECO": ((0.35, 0.05, 0.55), (0.95, 0.55, 1.0), (0.08, 0.0, 0.15))}
+METAL_LOOKS = {"WATER": (0.8, 1.0), "DARK_ECO": (0.9, 1.0)}
+
+
+def _ripple(x, y, n):
+    t = 2 * math.pi / n
+    f = (math.sin(t * (2 * x + y)) + math.sin(t * (x - 3 * y) + 1.3) + 0.6 * math.sin(t * (5 * x + 2 * y))) / 2.6
+    return max(0.0, min(1.0, 0.5 + 0.5 * f))
+
+
+def _gen_pixels(liquid, kind, n):
+    px = []
+    if kind == "env":                 # a sphere map: up = the sky, the rim = the horizon, down = below
+        top, hor, low = ENV_LOOKS[liquid]
+        for y in range(n):
+            for x in range(n):
+                u, v = (x + 0.5) / n * 2 - 1, (y + 0.5) / n * 2 - 1
+                r = min(1.0, math.hypot(u, v))
+                if v >= 0:
+                    c = [hor[k] + (top[k] - hor[k]) * (1 - r) ** 0.7 for k in range(3)]
+                else:
+                    c = [hor[k] + (low[k] - hor[k]) * min(1.0, -v * 2.5) for k in range(3)]
+                if liquid == "DARK_ECO":      # glowing swirls
+                    s = 0.5 + 0.5 * math.sin(9 * math.atan2(v, u) + 12 * r)
+                    c = [min(1.0, c[k] * (0.6 + 0.6 * s ** 3)) for k in range(3)]
+                else:                         # a sun / bright clouds
+                    s = math.exp(-((u - 0.35) ** 2 + (v - 0.45) ** 2) * 30)
+                    c = [min(1.0, c[k] + s) for k in range(3)]
+                px += c + [1.0]
+        return px
+    if kind == "metal":               # glTF metallic-roughness: blue = metallic (how much reflects), green = roughness
+        lo, hi = METAL_LOOKS[liquid]
+        for y in range(n):
+            for x in range(n):
+                px += [0.0, 0.2, lo + (hi - lo) * _ripple(x, y, n), 1.0]
+        return px
+    base, hi, alpha = LOOKS[liquid]
+    for y in range(n):
+        for x in range(n):
+            f = _ripple(x, y, n) ** (3.0 if liquid in ("LAVA", "DARK_ECO") else 1.5)
+            px += [base[k] + (hi[k] - base[k]) * f for k in range(3)] + [min(1.0, alpha + 0.25 * f) if alpha < 1 else 1.0]
+    return px
+
+
+def _texture(liquid, src=None, kind=""):
+    """The liquid's default texture (kind '' its colour, 'env' what it reflects, 'metal' how much): the game's /
+    the add-on's file (find_texture), else a generated 64 x 64 image (packed into the .blend)."""
+    p, _s = src if src is not None else find_texture(liquid, kind)
     if p is not None:
         return _load(p)
-    name = f"og-water-{liquid.lower().replace('_', '-')}"
+    name = f"og-water-{liquid.lower().replace('_', '-')}" + (f"-{kind}" if kind else "")
     img = bpy.data.images.get(name)
     if img is not None:
         return img
-    base, hi, alpha = LOOKS[liquid]
     n = 64
     img = bpy.data.images.new(name, n, n, alpha=True)
-    px = []
-    for y in range(n):
-        for x in range(n):
-            t = 2 * math.pi / n
-            f = (math.sin(t * (2 * x + y)) + math.sin(t * (x - 3 * y) + 1.3) + 0.6 * math.sin(t * (5 * x + 2 * y))) / 2.6
-            f = max(0.0, min(1.0, 0.5 + 0.5 * f)) ** (3.0 if liquid in ("LAVA", "DARK_ECO") else 1.5)
-            px += [base[k] + (hi[k] - base[k]) * f for k in range(3)] + [min(1.0, alpha + 0.25 * f) if alpha < 1 else 1.0]
+    if kind == "metal":
+        img.colorspace_settings.name = "Non-Color"
+    px = _gen_pixels(liquid, kind, n)
     img.pixels.foreach_set(px)
     img.update()
     try:
@@ -483,6 +525,20 @@ def default_material(liquid):
         bsdf.inputs["Roughness"].default_value = 0.2
         if LOOKS[liquid][2] < 1.0:
             nt.links.new(tex.outputs["Alpha"], bsdf.inputs["Alpha"])    # (glTF BLEND: build-actor alpha blends it)
+    if liquid in ENV_LIQUIDS:
+        # build-actor's reflection (env map): the glTF metallic-roughness texture (blue: how much reflects; it also
+        # becomes the colour texture's alpha in game) + KHR_materials_specular's colour texture (what is reflected)
+        mt = nt.nodes.new("ShaderNodeTexImage")
+        mt.image = _texture(liquid, srcs["metal"], "metal")
+        mt.location = (-700, 0)
+        sep = nt.nodes.new("ShaderNodeSeparateColor")
+        sep.location = (-400, 0)
+        nt.links.new(mt.outputs["Color"], sep.inputs["Color"])
+        nt.links.new(sep.outputs["Blue"], bsdf.inputs["Metallic"])
+        et = nt.nodes.new("ShaderNodeTexImage")
+        et.image = _texture(liquid, srcs["env"], "env")
+        et.location = (-400, -300)
+        nt.links.new(et.outputs["Color"], bsdf.inputs["Specular Tint"])
     if LOOKS[liquid][2] < 1.0:
         try:
             m.surface_render_method = "BLENDED"
@@ -852,6 +908,10 @@ def draw(l, a):
         parts = [x.split("=", 2) for x in src.split("|")]
         g.label(text="  textures: " + ", ".join(f"{what.get(p[0], p[0])} {p[1]}" for p in parts if len(p) == 3),
                 icon="BLANK1")
+    if w.liquid in ENV_LIQUIDS:
+        g.label(text="It reflects: a Metallic texture (its blue: how much) + a", icon="BLANK1")
+        g.label(text="Specular Tint texture (what: an environment map). In game", icon="BLANK1")
+        g.label(text="the metallic map's blue replaces the colour's alpha (~blue / 2)", icon="BLANK1")
     g.label(text="(game textures: decompile with textures; else textures/water in", icon="BLANK1")
     g.label(text="the add-on's folder, see its README.txt; else generated)", icon="BLANK1")
     box = l.box()
