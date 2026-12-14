@@ -17,8 +17,11 @@ A water plane's default material ("OG Water - <liquid>") takes each texture from
        water_metal.png, dark_eco_metal.png                    how much they reflect: the BLUE channel (glTF
                                                               metallic). In game this also replaces the colour
                                                               texture's alpha (about blue / 2: blue 255 = half
-                                                              transparent)
-  3. a generated texture.
+                                                              transparent) and the reflection is added x that
+                                                              alpha. Scaled by the actor's Reflection setting
+                                                              (a scaled copy is used). Water is alpha blended (that
+                                                              see-through), dark eco opaque (only its reflection)
+  3. a generated texture (the env maps: their colours divided by build-actor's warm env tint, so they show as made).
 
 The material is made again (the same material, its nodes replaced) when you pick the liquid or press Generate Water
 Plane and the files found changed. Your own material on the plane is never replaced.

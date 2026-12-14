@@ -69,12 +69,18 @@ PRESETS = {
     "DARK_ECO": dict(waves=((40, 2, 0, 0.5), (15, -2, 2, 2.0), (3, 5, 3, 2.0)), scale=1.5, cell=2.0,
                      fade=(40.0, 60.0), wade=0.0, swim=1.0, depth=4.0, pulse=True),
 }
-# default materials: (base colour, highlight colour, alpha)
-LOOKS = {"WATER": ((0.05, 0.25, 0.45), (0.35, 0.65, 0.85), 0.6),
+# default materials: (base colour, highlight colour, alpha: < 1 = alpha blended; only water: the game's only
+# see-through liquid)
+LOOKS = {"WATER": ((0.05, 0.28, 0.40), (0.38, 0.70, 0.80), 0.6),
          "MUD": ((0.22, 0.14, 0.07), (0.36, 0.25, 0.13), 1.0),
          "TAR": ((0.02, 0.02, 0.025), (0.12, 0.12, 0.14), 1.0),
          "LAVA": ((0.75, 0.12, 0.01), (1.0, 0.7, 0.1), 1.0),
-         "DARK_ECO": ((0.12, 0.02, 0.25), (0.45, 0.2, 0.85), 0.85)}
+         "DARK_ECO": ((0.12, 0.02, 0.25), (0.45, 0.2, 0.85), 1.0)}
+# Reflection (the reflecting liquids, per actor): the metallic texture's blue. In game (build-actor) that blue / 4
+# replaces the colour texture's alpha: the surface's alpha ~ blue / 2, and the env map is added x that alpha
+# (emerc: blend DST_ALPHA, ONE); alpha blended water is also that see-through (alpha = how opaque), opaque dark eco
+# only reflects that much.
+REFLECTION = {"WATER": 0.55, "DARK_ECO": 0.6}
 
 
 def label(liquid):
@@ -109,11 +115,17 @@ def _owner(w):
 
 def _liquid_changed(self, ctx):
     apply_preset(self, self.liquid)
-    a = _owner(self)
+    self["reflection"] = REFLECTION.get(self.liquid, REFLECTION["WATER"])
+    _material_again(self)
+
+
+def _material_again(w, ctx=None):
+    """The plane's default material for its liquid / Reflection (a material of its own stays)."""
+    a = _owner(w)
     if a is not None:
         me = water_mesh(a)
         if me is not None:
-            set_default_material(me, self.liquid, replace_user=False)
+            set_default_material(me, w.liquid, replace_user=False, refl=w.reflection)
     _bump()
 
 
@@ -129,6 +141,11 @@ class OGCaWater(bpy.types.PropertyGroup):
     """The Water template's settings (custom actor .water)."""
     liquid: EnumProperty(name="Liquid", items=LIQUIDS, default="WATER", update=_liquid_changed,
                          description="Its flags / attack (as the Water Volume liquids), default material and waves")
+    reflection: FloatProperty(name="Reflection", default=REFLECTION["WATER"], min=0.0, max=1.0, subtype="FACTOR",
+                              update=_material_again,
+                              description="Water / dark eco: how much it reflects (the default material's metallic "
+                                          "texture blue). In game it is also the surface's alpha (about half of it): "
+                                          "water is that opaque (lower: clearer and less shiny); dark eco stays opaque")
     size_x: FloatProperty(name="Size X (m)", default=30.0, min=1.0, max=1000.0)
     size_y: FloatProperty(name="Size Y (m)", default=30.0, min=1.0, max=1000.0)
     mesh_res: FloatProperty(name="Mesh resolution (m)", default=2.0, min=0.1, max=50.0,
@@ -482,10 +499,14 @@ def texture_sources(liquid):
     return {k: find_texture(liquid, k) for k in kinds}
 
 
-# generated reflections (sphere maps): (sky top, horizon, below); how much reflects (metallic) min / max
-ENV_LOOKS = {"WATER": ((0.30, 0.50, 0.85), (0.85, 0.92, 1.0), (0.10, 0.18, 0.28)),
-             "DARK_ECO": ((0.35, 0.05, 0.55), (0.95, 0.55, 1.0), (0.08, 0.0, 0.15))}
-METAL_LOOKS = {"WATER": (0.8, 1.0), "DARK_ECO": (0.9, 1.0)}
+# generated reflections (sphere maps): (sky top, horizon, below) as seen in game; the metallic texture's blue
+# (x Reflection) min / max over its ripples
+ENV_LOOKS = {"WATER": ((0.16, 0.30, 0.55), (0.40, 0.55, 0.72), (0.04, 0.09, 0.16)),
+             "DARK_ECO": ((0.30, 0.04, 0.45), (0.70, 0.35, 0.80), (0.06, 0.0, 0.12))}
+METAL_LOOKS = {"WATER": (0.8, 1.0), "DARK_ECO": (0.85, 1.0)}
+# build-actor's env map tint (build_actor.cpp gen_dummy_extra_info: rgb ff a1 66, warm: a blue sky turns grey /
+# white): the generated env textures are divided by it (then scaled to fit) so they show their own colours
+ENV_TINT = (1.0, 0xa1 / 255.0, 0x66 / 255.0)
 
 
 def _ripple(x, y, n):
@@ -494,7 +515,7 @@ def _ripple(x, y, n):
     return max(0.0, min(1.0, 0.5 + 0.5 * f))
 
 
-def _gen_pixels(liquid, kind, n):
+def _gen_pixels(liquid, kind, n, refl=None):
     px = []
     if kind == "env":                 # a sphere map: up = the sky, the rim = the horizon, down = below
         top, hor, low = ENV_LOOKS[liquid]
@@ -511,14 +532,19 @@ def _gen_pixels(liquid, kind, n):
                     c = [min(1.0, c[k] * (0.6 + 0.6 * s ** 3)) for k in range(3)]
                 else:                         # a sun / bright clouds
                     s = math.exp(-((u - 0.35) ** 2 + (v - 0.45) ** 2) * 30)
-                    c = [min(1.0, c[k] + s) for k in range(3)]
+                    c = [min(1.0, c[k] + 0.6 * s) for k in range(3)]
+                c = [c[k] / ENV_TINT[k] for k in range(3)]       # (build-actor's warm tint undone, hue kept)
+                top_c = max(c)
+                if top_c > 1.0:
+                    c = [x_ / top_c for x_ in c]
                 px += c + [1.0]
         return px
     if kind == "metal":               # glTF metallic-roughness: blue = metallic (how much reflects), green = roughness
         lo, hi = METAL_LOOKS[liquid]
+        r = REFLECTION[liquid] if refl is None else refl
         for y in range(n):
             for x in range(n):
-                px += [0.0, 0.2, lo + (hi - lo) * _ripple(x, y, n), 1.0]
+                px += [0.0, 0.2, r * (lo + (hi - lo) * _ripple(x, y, n)), 1.0]
         return px
     base, hi, alpha = LOOKS[liquid]
     for y in range(n):
@@ -528,46 +554,78 @@ def _gen_pixels(liquid, kind, n):
     return px
 
 
-def _texture(liquid, src=None, kind=""):
+def _pct(refl):
+    return int(round(max(0.0, min(1.0, refl)) * 100))
+
+
+def _texture(liquid, src=None, kind="", refl=None):
     """The liquid's default texture (kind '' its colour, 'env' what it reflects, 'metal' how much): the game's /
-    the add-on's file (find_texture), else a generated 64 x 64 image (packed into the .blend)."""
+    the add-on's file (find_texture), else a generated 64 x 64 image (packed into the .blend). 'metal': its blue x
+    Reflection (refl; a file's: a scaled copy)."""
     p, _s = src if src is not None else find_texture(liquid, kind)
+    pct = _pct(REFLECTION.get(liquid, 1.0) if refl is None else refl)
+    base = f"og-water-{liquid.lower().replace('_', '-')}" + (f"-{kind}" if kind else "")
     if p is not None:
-        return _load(p)
-    name = f"og-water-{liquid.lower().replace('_', '-')}" + (f"-{kind}" if kind else "")
+        img = _load(p)
+        if kind != "metal":
+            return img
+        name = f"{base}-{pct}-{p.stem}"
+        old = bpy.data.images.get(name)
+        if old is not None and old.get(MAT_KEY + "_file") == str(p) + "*":
+            return old
+        w_, h_ = img.size
+        px = list(img.pixels[:])
+        for i in range(2, len(px), 4):
+            px[i] *= pct / 100.0
+        out = old or bpy.data.images.new(name, w_, h_, alpha=True)
+        if tuple(out.size) != (w_, h_):
+            out.scale(w_, h_)
+        out[MAT_KEY + "_file"] = str(p) + "*"
+        _fill(out, px, True)
+        return out
+    name = base + (f"-{pct}" if kind == "metal" else "")
     img = bpy.data.images.get(name)
     if img is not None:
         return img
     n = 64
     img = bpy.data.images.new(name, n, n, alpha=True)
-    if kind == "metal":
+    _fill(img, _gen_pixels(liquid, kind, n, pct / 100.0), kind == "metal")
+    return img
+
+
+def _fill(img, px, non_color):
+    if non_color:
         img.colorspace_settings.name = "Non-Color"
-    px = _gen_pixels(liquid, kind, n)
     img.pixels.foreach_set(px)
     img.update()
     try:
         img.pack()
     except RuntimeError:
         pass
-    return img
 
 
 def _sig(srcs):
     return "|".join(f"{k}={s}={p or ''}" for k, (p, s) in sorted(srcs.items()))
 
 
-def default_material(liquid):
-    """The liquid's default material (shared by the actors using it: edit it, or give the plane your own). Made
-    again (the same material) when its texture files changed (a game texture folder / add-on file appeared)."""
+def default_material(liquid, refl=None):
+    """The liquid's default material (shared by the actors using it with the same Reflection: edit it, or give the
+    plane your own). Made again (the same material) when its texture files changed (a game texture folder / add-on
+    file appeared). refl: Reflection (the reflecting liquids; None: the liquid's default)."""
+    env = liquid in ENV_LIQUIDS
+    pct = _pct(REFLECTION.get(liquid, 1.0) if refl is None or not env else refl)
     name = f"OG Water - {label(liquid)}"
+    if env and pct != _pct(REFLECTION[liquid]):
+        name += f" {pct}%"
     srcs = texture_sources(liquid)
+    sig = _sig(srcs) + (f"|refl={pct}" if env else "")
     m = bpy.data.materials.get(name)
-    if m is not None and m.get(MAT_KEY) == liquid and m.get(MAT_KEY + "_src") == _sig(srcs):
+    if m is not None and m.get(MAT_KEY) == liquid and m.get(MAT_KEY + "_src") == sig:
         return m
     if m is None or m.get(MAT_KEY) != liquid:
         m = bpy.data.materials.new(name)
     m[MAT_KEY] = liquid
-    m[MAT_KEY + "_src"] = _sig(srcs)
+    m[MAT_KEY + "_src"] = sig
     m.use_nodes = True
     nt = m.node_tree
     nt.nodes.clear()
@@ -587,7 +645,7 @@ def default_material(liquid):
         # build-actor's reflection (env map): the glTF metallic-roughness texture (blue: how much reflects; it also
         # becomes the colour texture's alpha in game) + KHR_materials_specular's colour texture (what is reflected)
         mt = nt.nodes.new("ShaderNodeTexImage")
-        mt.image = _texture(liquid, srcs["metal"], "metal")
+        mt.image = _texture(liquid, srcs["metal"], "metal", pct / 100.0)
         mt.location = (-700, 0)
         sep = nt.nodes.new("ShaderNodeSeparateColor")
         sep.location = (-400, 0)
@@ -597,11 +655,11 @@ def default_material(liquid):
         et.image = _texture(liquid, srcs["env"], "env")
         et.location = (-400, -300)
         nt.links.new(et.outputs["Color"], bsdf.inputs["Specular Tint"])
-    if LOOKS[liquid][2] < 1.0:
-        try:
-            m.surface_render_method = "BLENDED"
-        except (AttributeError, TypeError):
-            m.blend_method = "BLEND"
+    blend = LOOKS[liquid][2] < 1.0                    # (glTF BLEND; else OPAQUE: dark eco only reflects)
+    try:
+        m.surface_render_method = "BLENDED" if blend else "DITHERED"
+    except (AttributeError, TypeError):
+        m.blend_method = "BLEND" if blend else "OPAQUE"
     m.diffuse_color = tuple(LOOKS[liquid][0]) + (LOOKS[liquid][2],)
     return m
 
@@ -610,13 +668,14 @@ def is_default_material(m):
     return m is not None and m.get(MAT_KEY) in LOOKS
 
 
-def set_default_material(o, liquid, replace_user=False):
-    """The plane gets the liquid's default material unless it has one of its own (replace_user: always)."""
+def set_default_material(o, liquid, replace_user=False, refl=None):
+    """The plane gets the liquid's default material (refl: its Reflection) unless it has one of its own
+    (replace_user: always)."""
     me = o.data
     cur = me.materials[0] if len(me.materials) else None
     if cur is not None and not is_default_material(cur) and not replace_user:
         return False
-    m = default_material(liquid)
+    m = default_material(liquid, refl)
     if len(me.materials):
         for i in range(len(me.materials)):
             if me.materials[i] is None or is_default_material(me.materials[i]) or replace_user:
@@ -837,7 +896,7 @@ class OG_OT_CaWaterPlane(bpy.types.Operator):
             o.matrix_basis.identity()
             o[SIG_KEY] = mesh_sig(o.data)
         o[WATER_KEY] = True
-        set_default_material(o, w.liquid)
+        set_default_material(o, w.liquid, refl=w.reflection)
         # the rig: root + the bone grid (bones pointing up, no roll: identity joints once exported)
         xs, ys, used = bone_grid(x0, x1, y0, y1, w.wave_res)
         prev = vl.objects.active
@@ -969,7 +1028,9 @@ def draw(l, a):
     if w.liquid in ENV_LIQUIDS:
         g.label(text="It reflects: a Metallic texture (its blue: how much) + a", icon="BLANK1")
         g.label(text="Specular Tint texture (what: an environment map). In game", icon="BLANK1")
-        g.label(text="the metallic map's blue replaces the colour's alpha (~blue / 2)", icon="BLANK1")
+        g.label(text="the metallic map's blue replaces the colour's alpha (~blue / 2):", icon="BLANK1")
+        g.label(text="water that opaque, dark eco opaque (only its reflection)", icon="BLANK1")
+        box.prop(w, "reflection", slider=True)
     g.label(text="(game textures: decompile with textures; else textures/water in", icon="BLANK1")
     g.label(text="the add-on's folder, see its README.txt; else generated)", icon="BLANK1")
     box = l.box()
