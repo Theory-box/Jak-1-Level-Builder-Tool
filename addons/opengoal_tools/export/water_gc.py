@@ -10,6 +10,9 @@ with the game's water actors), drawn with its art group. Each frame:
   - update! (water-vol's, every frame): while Jak is in its volume his water's base height is the wave height under
     him (use-ripple-offset stays off: that one needs the game's ripple data), and Pushes Jak moves him along the waves
     while he touches it (like the whirlpool).
+Its process heap: an entity's process gets its type's entity-info heap size, cached in method-table 13 and copied from
+water-vol's (3 KB: the skeleton's nodes / bones didn't fit, process-drawable-art-error "memory"), so the code points
+that slot at its own entity-info sized for its bones (in game: 100 bones -> 17 KB).
 Lumps (water_lumps, export/actors.py): water-height = the placed height, the template's wade / swim depths and its
 liquid's flags; attack-event (lava / dark eco); vol = a box over the plane, Volume depth deep, 2 m above, unless a
 VOL_ mesh is linked.
@@ -45,6 +48,9 @@ def water_gc(scene, a):
     code_flag = CW.LIQUID_CODE_FLAG.get(w.liquid)
     attack = CW.LIQUID_ATTACK.get(w.liquid)
     push = w.push if terms else 0.0
+    arm = a.armature
+    nodes = (len(arm.data.bones) if arm is not None and arm.type == "ARMATURE" else CA.MAX_BONES) + 4
+    heap = -(-(4096 + 128 * nodes) // 1024) * 1024     # (+ 3 nodes: the game's, + 1: the GLB's end joint)
     out = ["", f";; ---- custom actor {n} (OpenGOAL Actors tab: Water, {CW.label(w.liquid).lower()}) ----",
            f";; {len(terms)} wave(s), {w.direction.lower().replace('_', ' ')} direction; height = the water height + clamp(sum scale cos(phase), 127) x {_f(w.global_scale)} m / 128"
            + (" x the pulse" if w.pulse else ""),
@@ -57,7 +63,12 @@ def water_gc(scene, a):
            "   (wv-amp    float)              ; game units per wave scale unit now (fade, pulse)",
            "   (wv-fade   float)",
            "   (wv-last   float)))            ; last frame's wv-amp (one more ja-post once the waves stop)",
-           _def_actor(a, n, b, art, anims)]
+           _def_actor(a, n, b, art, anims),
+           # its process heap: an entity's heap comes from its type's entity-info (cached in method-table 13,
+           # copied from water-vol's: #xc00 bytes, too small for a skeleton: its nodes need 128 bytes each)
+           f";; process heap: {heap} bytes (its skeleton: {nodes} nodes x 128 + 4 KB)",
+           f"(set! (-> {n} method-table 13)",
+           f"      (the-as function (new 'static 'entity-info :package \"game\" :art-group '() :pool '*16k-dead-pool* :heap-size {heap})))"]
     # ---- the wave height at a world x / z
     sum_terms = []
     for i, (s, L, d, v) in enumerate(terms):
