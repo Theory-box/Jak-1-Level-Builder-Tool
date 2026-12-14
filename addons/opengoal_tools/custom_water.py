@@ -168,6 +168,11 @@ class OGCaWater(bpy.types.PropertyGroup):
                          description="The water volume reaches this far below the surface (its top: the surface): "
                                      "Jak is in the water while his feet are inside it. A VOL_ mesh linked to a "
                                      "placed one replaces it")
+    dive_floor: BoolProperty(name="Floor for diving", default=True,
+                             description="A diving Jak stops 0.5 m above the volume's bottom (Volume depth - 0.5 m). "
+                                         "Off: no floor (written 10000 m deep: the game's own 8 m floor doesn't "
+                                         "apply either), he dives out through the volume's bottom and falls - put "
+                                         "ground or a death plane under it")
     waves: CollectionProperty(type=OGCaWave)
     wave_count: IntProperty(name="Waves", default=3, min=0, max=MAX_WAVES, update=_bump)
     global_scale: FloatProperty(name="Global scale (m)", default=0.75, min=0.0, max=20.0,
@@ -1064,6 +1069,7 @@ def draw(l, a):
     box.label(text="Jak in it", icon="MOD_FLUIDSIM")
     c = box.column(align=True)
     c.prop(w, "wade"); c.prop(w, "swim"); c.prop(w, "depth")
+    box.prop(w, "dive_floor")
     draw_waves(l, w)
     g = l.column(); g.enabled = False; g.scale_y = 0.7
     g.label(text="Placed: Jak wades / swims at the waves' height; link it as", icon="INFO")
