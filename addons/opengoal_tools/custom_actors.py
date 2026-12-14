@@ -2098,6 +2098,336 @@ class OG_OT_CaDelete(bpy.types.Operator):
         return bpy.ops.og.ca_remove()
 
 
+# ── duplicate / select an actor ────────────────────────────────────────────
+
+_COPY_RE = re.compile(r"^(.*)-copy(?:\.(\d+))?$")
+
+
+def copy_name(scene, name):
+    """The duplicate's name: <name>-copy; a name already ending in -copy (or -copy.N): <base>-copy.1, .2 ... (the
+    first free: no actor of that name or cleaned name, no collection of its cleaned name)."""
+    taken = {x.name for x in scene.og_custom_actors}
+    taken_clean = {clean(x.name) for x in scene.og_custom_actors}
+
+    def free(n):
+        return n not in taken and clean(n) not in taken_clean and clean(n) not in bpy.data.collections
+    m = _COPY_RE.match(name)
+    base = m.group(1) if m else name
+    if not m and free(f"{base}-copy"):
+        return f"{base}-copy"
+    return next(f"{base}-copy.{k}" for k in range(1, 100000) if free(f"{base}-copy.{k}"))
+
+
+def _name_re(old):
+    """old as a whole name part: not inside a longer word (neither letter / digit / '-' before it, nor a letter /
+    digit after it: 'my-actor' in 'my-actor-rig', '*my-actor-count*', not in 'other-my-actor' / 'my-actor2')."""
+    return re.compile(r"(?<![A-Za-z0-9_-])" + re.escape(old) + r"(?![A-Za-z0-9_])")
+
+
+def _copy_record(src, dst, idmap):
+    """Every property of src into dst (raw ID properties: no update callbacks), nested groups / collections too;
+    pointers to IDs through idmap (the copies) when they are in it."""
+    for p in src.bl_rna.properties:
+        k = p.identifier
+        if k == "rna_type":
+            continue
+        if p.type == "COLLECTION":
+            dc = getattr(dst, k)
+            dc.clear()
+            for it in getattr(src, k):
+                _copy_record(it, dc.add(), idmap)
+        elif p.type == "POINTER":
+            v = getattr(src, k)
+            if isinstance(v, bpy.types.ID):
+                dst[k] = idmap.get(v, v)
+            elif v is not None and isinstance(v, bpy.types.PropertyGroup):
+                _copy_record(v, getattr(dst, k), idmap)
+        elif k in src.keys():
+            v = src[k]
+            dst[k] = v.to_list() if hasattr(v, "to_list") else v
+
+
+def _remap(s, idmap, skip=(), depth=0):
+    """s's pointers (and its collections' items', e.g. a constraint's targets) to IDs copied (in idmap) point at
+    the copies."""
+    for p in s.bl_rna.properties:
+        k = p.identifier
+        if k in skip or k == "rna_type":
+            continue
+        if p.type == "POINTER" and not p.is_readonly:
+            v = getattr(s, k, None)
+            if isinstance(v, bpy.types.ID) and v in idmap:
+                try:
+                    setattr(s, k, idmap[v])
+                except (AttributeError, TypeError, ValueError, RuntimeError):
+                    pass
+        elif p.type == "COLLECTION" and depth < 1:
+            for it in getattr(s, k):
+                _remap(it, idmap, depth=depth + 1)
+
+
+def _layer_collection(lc, col):
+    if lc.collection == col:
+        return lc
+    for ch in lc.children:
+        r = _layer_collection(ch, col)
+        if r is not None:
+            return r
+    return None
+
+
+def duplicate_actor(scene, a):
+    """A copy of custom actor a (see OG_OT_CaDuplicate): its record and its collection tree with copies of its
+    objects. Returns (the copy, notes)."""
+    notes = []
+    i = list(scene.og_custom_actors).index(a)
+    old, new_name = clean(a.name), copy_name(scene, a.name)
+    new = clean(new_name)
+    src_root = a.collection
+    old_col = src_root.name if src_root is not None else old
+    rx_obj, rx_col = _name_re(old), _name_re(old_col)
+
+    def rename(rx, s):
+        return rx.sub(new, s) if rx.search(s) else None
+    idmap = {}
+    # collections: the tree under the actor's (<name>, <name>.Model, <name>.Model.<variant> ...)
+    cols = [src_root] + list(src_root.children_recursive) if src_root is not None else []
+    for c in cols:
+        nc = bpy.data.collections.new(new if c == src_root else (rename(rx_col, c.name) or c.name))
+        for attr in ("hide_render", "hide_viewport", "hide_select", "color_tag", "instance_offset", "lineart_usage"):
+            if hasattr(c, attr):
+                try:
+                    setattr(nc, attr, getattr(c, attr))
+                except (AttributeError, TypeError, ValueError):
+                    pass
+        for k in c.keys():
+            v = c[k]
+            nc[k] = v.to_dict() if hasattr(v, "to_dict") else v.to_list() if hasattr(v, "to_list") else v
+        idmap[c] = nc
+    for c in cols:
+        for ch in c.children:
+            if ch in idmap and idmap[ch].name not in idmap[c].children:
+                idmap[c].children.link(idmap[ch])
+    if src_root is not None:
+        parents = [p for p in bpy.data.collections if src_root.name in p.children] or [root_collection(scene, True)]
+        for p in parents:
+            p.children.link(idmap[src_root])
+        if scene.collection.children.get(src_root.name) is not None:
+            scene.collection.children.link(idmap[src_root])
+    # objects: those in the tree, plus the ones the record points at from outside it (armatures, water center)
+    objs = {}
+    for c in cols:
+        for o in c.objects:
+            objs.setdefault(o, []).append(idmap[c])
+    va = variant_views(a)
+    outside = [(a.armature, sub(a, "Model") or src_root)]
+    outside += [(v.armature, v.variant.model or sub(a, "Model") or src_root) for v in va]
+    outside.append((a.water.center, src_root))
+    for o, home in outside:
+        if o is not None and o not in objs and home in idmap:
+            objs[o] = [idmap[home]]
+            notes.append(f"'{o.name}' (outside the actor's collections) copied into '{idmap[home].name}'")
+    datas = {}
+    for o, homes in objs.items():
+        no = o.copy()
+        n = rename(rx_obj, o.name)
+        if n:
+            no.name = n
+        if o.data is not None:
+            d = datas.get(o.data)
+            if d is None:
+                d = datas[o.data] = o.data.copy()
+                dn = rename(rx_obj, o.data.name)
+                if dn:
+                    d.name = dn
+            no.data = d
+        for h in homes:
+            h.objects.link(no)
+        idmap[o] = no
+    for d, nd in datas.items():
+        idmap[d] = nd
+    # references between the copies: parents (bone parents kept), modifiers, constraints, drivers, custom props
+    for o in objs:
+        no = idmap[o]
+        if o.parent is not None and o.parent in idmap:
+            mpi = o.matrix_parent_inverse.copy()
+            ptype, pbone = o.parent_type, o.parent_bone
+            no.parent = idmap[o.parent]
+            no.parent_type, no.parent_bone = ptype, pbone
+            no.matrix_parent_inverse = mpi
+        _remap(no, idmap, skip=("parent", "data"), depth=1)     # (its own pointers: instance collection ...)
+        for m in no.modifiers:
+            _remap(m, idmap)
+        for c in no.constraints:
+            _remap(c, idmap)
+        if no.pose is not None:
+            for pb in no.pose.bones:
+                for c in pb.constraints:
+                    _remap(c, idmap)
+        ad = no.animation_data
+        for fc in (ad.drivers if ad is not None else ()):
+            for var in fc.driver.variables:
+                for t in var.targets:
+                    if t.id is not None and t.id in idmap:
+                        t.id = idmap[t.id]
+        for k in no.keys():
+            v = no[k]
+            if isinstance(v, bpy.types.ID) and v in idmap:
+                no[k] = idmap[v]
+    # view layers: the copy's collections excluded / hidden as the original's
+    if src_root is not None:
+        for vl in scene.view_layers:
+            for c in cols:
+                lc, nlc = _layer_collection(vl.layer_collection, c), _layer_collection(vl.layer_collection, idmap[c])
+                if lc is not None and nlc is not None:
+                    nlc.exclude = lc.exclude
+                    if not lc.exclude:
+                        nlc.hide_viewport = lc.hide_viewport
+    # its own code text: a copy for the new name (a file on disk: dropped, it defines the original's type)
+    if a.code_text is not None:
+        t = a.code_text
+        if t.filepath and not t.is_in_memory:
+            notes.append(f"code file '{t.name}' not copied (it defines '{old}'): the copy uses the generated code")
+        else:
+            nt = bpy.data.texts.new(f"{new}.gc")
+            nt.from_string(_name_re(old).sub(new, t.as_string()))
+            idmap[t] = nt
+    # the record (a stale reference to a dropped code file: none)
+    scene.og_custom_actors.add()
+    a = scene.og_custom_actors[i]                      # (add() may move the items)
+    dst = scene.og_custom_actors[-1]
+    _copy_record(a, dst, idmap)
+    if a.code_text is not None and a.code_text not in idmap:
+        dst.code_text = None
+    dst["name"] = new_name
+    if src_root is not None:
+        dst.collection = idmap[src_root]
+    # not exported yet (like a new actor)
+    for r in [dst] + list(dst.variants):
+        r["needs_export"], r["export_sig"], r["coll_data"], r["anim_reach"] = False, "", "", 0.0
+    dst["code_sig"] = ""
+    scene.og_custom_actors.move(len(scene.og_custom_actors) - 1, i + 1)
+    scene.og_custom_actor_index = i + 1
+    dst = scene.og_custom_actors[i + 1]
+    for an in art_names(dst):
+        _DIRTY.discard((scene.name, an))
+    return dst, notes
+
+
+class OG_OT_CaDuplicate(bpy.types.Operator):
+    """Duplicate the active custom actor: its settings (animations, variants, template settings) and its collections
+    with copies of their objects (models, armatures, collision, helpers), named <name>-copy. The copies' meshes /
+    armatures are their own; the animations (actions) are shared with the original. Not exported yet"""
+    bl_idname = "og.ca_duplicate"
+    bl_label = "Duplicate Custom Actor"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, ctx):
+        return active(ctx.scene) is not None
+
+    def execute(self, ctx):
+        sc = ctx.scene
+        a = active(sc)
+        if a is None:
+            return {"CANCELLED"}
+        if ctx.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+            a = active(sc)
+        old = a.name
+        dst, notes = duplicate_actor(sc, a)
+        _db_changed(dst, ctx)
+        _variants_changed(dst, ctx)
+        msg = f"'{old}' duplicated as '{dst.name}' (its animations' actions are shared with '{old}')"
+        self.report({"WARNING"} if notes else {"INFO"}, msg + ("; " + "; ".join(notes) if notes else ""))
+        return {"FINISHED"}
+
+
+def actor_objects(a):
+    """The actor's models, armatures and collision objects (every variant's)."""
+    out = []
+    for k in ("Model", "Collision"):
+        c = sub(a, k)
+        if c is not None:
+            out += [o for o in c.all_objects if o not in out]
+    views = variant_views(a)
+    for v in views:
+        for c in (v.variant.model, v.variant.collision):
+            if c is not None:
+                out += [o for o in c.all_objects if o not in out]
+    for arm in [a.armature] + [v.armature for v in views]:
+        if arm is not None and arm not in out:
+            out.append(arm)
+    return out
+
+
+def _unselectable(o, vl):
+    """Why object o can't be selected in view layer vl ('' = it can)."""
+    if vl.objects.get(o.name) is None:
+        return "excluded collection"
+    if o.hide_viewport:
+        return "disabled in viewports"
+    if o.hide_get(view_layer=vl):
+        return "hidden"
+    if not o.visible_get(view_layer=vl):
+        return "hidden collection"
+    if o.hide_select:
+        return "not selectable"
+    return ""
+
+
+class OG_OT_CaSelectActor(bpy.types.Operator):
+    """Select the active custom actor's models, armatures and collision objects (every variant's); the armature
+    (else the first model) becomes active. Hidden / unselectable ones are listed"""
+    bl_idname = "og.ca_select_actor"
+    bl_label = "Select Actor's Objects"
+    bl_options = {"REGISTER", "UNDO"}
+    og_ui_only = True               # (a selection change)
+
+    @classmethod
+    def poll(cls, ctx):
+        return active(ctx.scene) is not None
+
+    def execute(self, ctx):
+        a = active(ctx.scene)
+        if a is None:
+            return {"CANCELLED"}
+        if ctx.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        vl = ctx.view_layer
+        objs = actor_objects(a)
+        for o in list(ctx.selected_objects):
+            o.select_set(False)
+        picked, skipped = [], []
+        for o in objs:
+            why = _unselectable(o, vl)
+            if not why:
+                try:
+                    o.select_set(True, view_layer=vl)
+                except RuntimeError as e:
+                    why = str(e)
+            if why:
+                skipped.append(f"{o.name} ({why})")
+            else:
+                picked.append(o)
+        arms = [o for o in picked if o.type == "ARMATURE"]
+        arms.sort(key=lambda o: o != a.armature)
+        mine = set(model_objects(a))              # (with variants: their collections are in it)
+        models = [o for o in picked if o.type == "MESH" and o in mine]
+        first = (arms or models or picked or [None])[0]
+        if first is not None:
+            vl.objects.active = first
+        msg = f"Selected {len(picked)} object(s) of '{a.name}'"
+        if skipped:
+            more = f" and {len(skipped) - 8} more" if len(skipped) > 8 else ""
+            self.report({"WARNING"}, f"{msg}; couldn't select {len(skipped)}: " + ", ".join(skipped[:8]) + more)
+        elif not objs:
+            self.report({"WARNING"}, f"'{a.name}' has no objects")
+        else:
+            self.report({"INFO"}, msg)
+        return {"FINISHED"}
+
+
 class OG_OT_CaSyncAnims(bpy.types.Operator):
     """List the armature's NLA tracks (new ones added at the end, deleted ones removed)"""
     bl_idname = "og.ca_sync_anims"
@@ -3010,11 +3340,14 @@ class OG_PT_CaList(_Tab, bpy.types.Panel):
         sc = ctx.scene
         l = self.layout
         r = l.row()
-        r.template_list("OG_UL_CustomActors", "", sc, "og_custom_actors", sc, "og_custom_actor_index", rows=3)
+        r.template_list("OG_UL_CustomActors", "", sc, "og_custom_actors", sc, "og_custom_actor_index", rows=5)
         c = r.column(align=True)
         c.operator("og.ca_add", text="", icon="ADD")
         c.operator("og.ca_remove", text="", icon="REMOVE")
         c.operator("og.ca_delete", text="", icon="TRASH")
+        c.separator()
+        c.operator("og.ca_duplicate", text="", icon="DUPLICATE")
+        c.operator("og.ca_select_actor", text="", icon="RESTRICT_SELECT_OFF")
         r = l.row(align=True)
         r.operator("og.ca_export", text="Export This", icon="EXPORT").all = False
         op = r.operator("og.ca_export", text="GLB Only")
@@ -4008,7 +4341,8 @@ class OG_PT_CaBake(_Tab, bpy.types.Panel):
 
 
 CLASSES = (*CW.CLASSES, OGCustomActorAnim, OGCustomActorVariant, OGCustomActor, OGCustomActorSettings, OG_OT_CaVariantAdd,
-           OG_OT_CaVariantRemove, OG_OT_CaVariantActive, OG_OT_CaAdd, OG_OT_CaRemove, OG_OT_CaDelete, OG_OT_CaSyncAnims,
+           OG_OT_CaVariantRemove, OG_OT_CaVariantActive, OG_OT_CaAdd, OG_OT_CaRemove, OG_OT_CaDelete, OG_OT_CaDuplicate,
+           OG_OT_CaSelectActor, OG_OT_CaSyncAnims,
            OG_OT_CaMoveAnim, OG_OT_CaPickSound, OG_OT_CaPickPart, OG_OT_CaCopyEnemySounds, OG_OT_CaTrackAdd, OG_OT_CaTrackRemove, OG_OT_CaTrackDuplicate, OG_OT_CaTrackEdit,
            OG_OT_CaTrackPlay, OG_OT_CaTrackStart, OG_OT_CaCodeEdit, OG_OT_CaCodeOpen, OG_OT_CaCodeReset, OG_OT_CaSphereAdd, OG_OT_CaSphereRemove, OG_OT_CaSelect, OG_OT_CaExport,
            OG_OT_CaPlace, OG_OT_CaBridgeRig, OG_OT_CaBridgeHole, OG_OT_CaCameraRig, OG_OT_CaCameraView, OG_OT_CaCameraFov, OG_UL_CustomActors, OG_UL_CaAnims,
