@@ -14,12 +14,12 @@ with the game's water actors), drawn with its art group. Each frame:
   - update! (water-vol's, every frame): while Jak is in its volume his water's base height is the wave height under
     him (use-ripple-offset stays off: that one needs the game's ripple data), and Pushes Jak moves him along the waves
     while he touches it (like the whirlpool), faded by his depth under the surface: 0 above the wade depth, wade ->
-    swim depth 0 -> full, full deeper / swimming.
+    swim depth 0 -> full, full deeper / swimming (the goggles' view follows the push).
 Its process heap: an entity's process gets its type's entity-info heap size, cached in method-table 13 and copied from
 water-vol's (3 KB: the skeleton's nodes / bones didn't fit, process-drawable-art-error "memory"), so the code points
 that slot at its own entity-info sized for its bones (in game: 100 bones -> 17 KB).
 Lumps (water_lumps, export/actors.py): water-height = the placed height, the placed one's wade / swim depths (Water
-Settings panel; unset: the template's), its liquid's flags, the diving floor (Floor for diving: Volume depth - 0.5 m, off: none); attack-event (lava / dark eco); vol = a box over the plane from its surface (the water-height) down
+Settings panel; unset: the template's), its liquid's flags, the diving floor (Floor for diving: Volume depth - 0.5 m, off: none); attack-event (lava / dark eco / tar); vol = a box over the plane from its surface (the water-height) down
 Volume depth, unless a VOL_ mesh is linked (the game tests Jak's position, his feet, against it).
 """
 from __future__ import annotations

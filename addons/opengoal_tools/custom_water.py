@@ -29,7 +29,7 @@ MAT_KEY = "og_water_default"          # the default materials' tag (their liquid
 
 LIQUIDS = [("WATER", "Water", "Wade / swim, splashes; drowning below the surface (the game's water)"),
            ("MUD", "Mud", "Wade only, slows Jak (misty's mud): put ground within the wade depth under it"),
-           ("TAR", "Tar", "Wade only, Jak sinks and gets hurt (the game's only hurts below world Y -0.1 m)"),
+           ("TAR", "Tar", "Wade only, hurts Jak when he touches it (like Boggy Swamp's tar)"),
            ("LAVA", "Lava", "Instant death on touching it"),
            ("DARK_ECO", "Dark eco", "Instant death on touching it; its waves pulse (the game's dark eco pools)")]
 WAVE_DIRS = [("RANDOM", "Random", "The game's way: each wave its own direction (its X / Z div), no main direction"),
@@ -48,9 +48,12 @@ MESH_MODES = [("REPLACE", "Replace it", "A new grid of the Size / Mesh resolutio
               ("KEEP", "Keep my mesh", "Only the rig and the weights again: the bones on a grid over your mesh's bounds")]
 
 # Water-height flags (water-h.gc water-flag bit names wtNN, as the Water Volume panel writes them) and attack event
-LIQUID_FLAGS = {"WATER": ("wt02", "wt03"), "MUD": ("wt02", "wt18"), "TAR": ("wt02", "wt17"),
+# (wt19 deadly: water-vol update! sends Jak 'attack with the attack event while his feet are under the surface).
+# Tar: the game's own tar hurt (water.gc water-control-method-10: 'attack mode 'tar) only fires below world Y -0.1 m
+# (Boggy Swamp's tar water-vols: water-height 0.1 m, flags can-wade + tar), so here deadly + 'tar: hurts at any height
+LIQUID_FLAGS = {"WATER": ("wt02", "wt03"), "MUD": ("wt02", "wt18"), "TAR": ("wt02", "wt17", "wt19"),
                 "LAVA": ("wt03", "wt19"), "DARK_ECO": ("wt03", "wt19")}
-LIQUID_ATTACK = {"LAVA": "lava", "DARK_ECO": "dark-eco-pool"}
+LIQUID_ATTACK = {"LAVA": "lava", "DARK_ECO": "dark-eco-pool", "TAR": "tar"}
 # the flag the game's own liquid actors set in their code (part-water cleared: no water splashes)
 LIQUID_CODE_FLAG = {"MUD": "mud", "LAVA": "lava", "DARK_ECO": "dark-eco"}
 

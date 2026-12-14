@@ -4150,8 +4150,10 @@
               "tar": {
                 "flags": [
                   "wt02",
-                  "wt17"
-                ]
+                  "wt17",
+                  "wt19"
+                ],
+                "attack": "tar"
               },
               "lava": {
                 "flags": [
@@ -4210,7 +4212,7 @@
           "label": "Liquid",
           "type": "enum",
           "default": "water",
-          "note": "Mud, tar and shallow water only let Jak wade: put ground under the surface within the wade depth or he sinks through (vanilla mud is about 0.5 m deep). Tar only hurts below world Y -0.1 m (vanilla check). Lava / dark eco kill on contact.",
+          "note": "Mud, tar and shallow water only let Jak wade: put ground under the surface within the wade depth or he sinks through (vanilla mud is about 0.5 m deep). Tar hurts Jak when he touches it (deadly flag + 'tar attack: the game's own tar check only fires below world Y -0.1 m). Lava / dark eco kill on contact.",
           "choices": [
             {
               "value": "water",
@@ -4230,7 +4232,7 @@
             },
             {
               "value": "tar",
-              "label": "Tar (sinks + hurts; only near world Y 0)"
+              "label": "Tar (hurts)"
             },
             {
               "value": "lava",
