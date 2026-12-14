@@ -386,12 +386,25 @@ def part_props(a):
     return (ip, dp) + (("button_press_part", "button_down_part") if a.template == "button" else ())
 
 
-def part_groups(a):
+def part_groups(a, objs=None):
     """The particle groups its code uses (non-empty values): the Idle & Death / Button ones, an electric water's
-    sparks (their level particle files load with the level, game level groups are copied into its code)."""
+    sparks (their level particle files load with the level, game level groups are copied into its code); objs (a
+    level's objects): + the groups its placed electric waters there picked themselves (Water Settings > Sparks)."""
     if a.template == "water":
         w = a.water
-        return [w.el_part] if w.liquid == "ELECTRIC" and w.el_part else []
+        if w.liquid != "ELECTRIC":
+            return []
+        out = [w.el_part] if w.el_part else []
+        if objs is not None:
+            from .collections import actor_etype
+            from . import custom_water as CW
+            n = clean(a.name)
+            for o in objs:
+                if CW.EL_PART_KEY in o and actor_etype(o) == n:
+                    g = CW.el_value(o, w, CW.EL_PART_KEY, "el_part")
+                    if g and g not in out:
+                        out.append(g)
+        return out
     if a.template not in LIFE:
         return []
     return [g for g in (getattr(a, p) for p in part_props(a)) if g]
@@ -2857,6 +2870,7 @@ class OG_OT_CaPickPart(bpy.types.Operator):
     bl_label = "Pick Particles"
     bl_property = "group"
     prop: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+    obj_key: StringProperty(options={"HIDDEN", "SKIP_SAVE"})     # (a placed actor's own: its custom property)
     group: EnumProperty(name="Particles", items=_part_enum)
 
     def invoke(self, ctx, event):
@@ -2864,6 +2878,13 @@ class OG_OT_CaPickPart(bpy.types.Operator):
         return {"RUNNING_MODAL"}
 
     def execute(self, ctx):
+        if self.obj_key:
+            o = ctx.active_object
+            if o is None:
+                return {"CANCELLED"}
+            o[self.obj_key] = "" if self.group == "__none" else self.group
+            o.update_tag()
+            return {"FINISHED"}
         a = active(ctx.scene)
         *path, last = self.prop.split(".")           # (a sub-record's: "water.el_part")
         for p in path:

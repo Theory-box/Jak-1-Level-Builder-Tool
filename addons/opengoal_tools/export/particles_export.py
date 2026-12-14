@@ -99,7 +99,7 @@ def level_uses(scene, objs):
             a = CA.actor_by_name(scene, n)
             if a is None:
                 continue
-            for g in CA.part_groups(a):   # (idle / dying, button pressing / pressed, electric water's sparks)
+            for g in CA.part_groups(a, objs):   # (idle / dying, button pressing / pressed, electric waters' sparks)
                 if g in groups:
                     add(g)
     except Exception as e:
@@ -811,8 +811,8 @@ def game_uses(scene, objs):
             a = CA.actor_by_name(scene, n)
             if a is None or not ca_copies_ok(a):
                 continue
-            for g in CA.part_groups(a):   # (idle / dying, button pressing / pressed, electric water's sparks)
-                # (a level particle file's group; the electric water's: any game level's group, e.g. sunken's
+            for g in CA.part_groups(a, objs):   # (idle / dying, button pressing / pressed, electric waters' sparks:
+                # the template's and the placed ones' own) (a level particle file's group; the electric water's: any game level's group, e.g. sunken's
                 # sparks in sunken-water.gc: listed in no part file)
                 if (g.startswith("group-") and (CA.part_file(g) or (a.template == "water" and g not in CA.GAME_PARTS))
                         and g not in getattr(scene, "og_part_groups", {})):

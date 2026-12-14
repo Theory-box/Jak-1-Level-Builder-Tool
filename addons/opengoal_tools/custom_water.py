@@ -45,6 +45,7 @@ EL_MODES = [("ALWAYS", "Always on", "Always shocking"),
 # (water-loop while on, water-on / water-off, get-shocked when it hits), the colour (color-emissive 0.33 0.6 0 added
 # while on, seek 8 a second), 5 s period half on (load-params! 1500 ticks, 'percent default 0.5)
 EL_PART = "group-sunken-water-deadly-water"
+EL_THRESHOLD = 0.5      # a placed one following a mood effect: on while the slot is stronger (unless its own)
 EL_SOUNDS = ("water-loop", "water-on", "water-off", "get-shocked")
 WAVE_DIRS = [("RANDOM", "Random", "The game's way: each wave its own direction (its X / Z div), no main direction"),
              ("ANGLE", "Angle", "The waves travel in one direction (Direction, each wave turned a little by Spread) "
@@ -245,9 +246,6 @@ class OGCaWater(bpy.types.PropertyGroup):
                             description="Its on / off cycle starts this much later (the game's clock: waters with the "
                                         "same times and offset switch together; give another one an offset to "
                                         "alternate)")
-    el_threshold: FloatProperty(name="Mood threshold", default=0.5, min=0.0, max=2.0,
-                                description="Placed ones following a mood effect: on while that palette slot is "
-                                            "stronger than this (1 = the slot at full)")
     el_color: FloatVectorProperty(name="On colour", subtype="COLOR", size=3, min=0.0, max=1.0,
                                   default=(0.55, 1.0, 0.0),
                                   description="The colour it turns into while on: its colour multiplier (like a light "
@@ -904,12 +902,23 @@ def placed_depths(o, w):
     return tuple(out)
 
 
-# A placed electric water's own on / off times / offset / mood threshold (unset: the template's) and the mood effect
-# it follows (og_water_el_follow: 1 + the palette slot, 0 / unset: none; the actor light's Follow effect picker)
+# A placed electric water's own settings (unset: the template's): how it turns on (Always on / On / off times), its
+# times and offset, its look (On colour, Glow, Switch time), its sparks (group, rate) and its sounds. Only on placed
+# ones (the level's mood, not the template's): the mood effect it follows (og_water_el_follow: 1 + the palette slot,
+# 0 / unset: none; the actor light's Follow effect picker) and its threshold (unset: EL_THRESHOLD).
 PLACED_EL = (("og_water_el_on", "el_on", "On time (s)"), ("og_water_el_off", "el_off", "Off time (s)"),
-             ("og_water_el_delay", "el_delay", "Offset (s)"), ("og_water_el_threshold", "el_threshold", "Mood threshold"))
+             ("og_water_el_delay", "el_delay", "Offset (s)"))
+PLACED_EL_LOOK = (("og_water_el_color", "el_color", "On colour"), ("og_water_el_glow", "el_glow", "Glow"),
+                  ("og_water_el_switch", "el_switch", "Switch time (s)"))
+EL_MODE_KEY = "og_water_el_mode"
+EL_PART_KEY = "og_water_el_part"
+EL_RATE = ("og_water_el_rate", "el_rate", "Sparks a second")
+EL_SOUND_KEY = "og_water_el_sound"
+EL_THRESHOLD_KEY = "og_water_el_threshold"
 EL_FOLLOW = "og_water_el_follow"
-PLACED_VALUES = PLACED_DEPTHS + PLACED_EL
+PLACED_VALUES = PLACED_DEPTHS + PLACED_EL + PLACED_EL_LOOK + (
+    EL_RATE, (EL_MODE_KEY, "el_mode", "Turns on"), (EL_PART_KEY, "el_part", "Sparks"), (EL_SOUND_KEY, "el_sound", "Sounds"),
+    (EL_THRESHOLD_KEY, None, "Mood threshold"))
 
 
 def _placed(o, w, key, attr):
@@ -918,6 +927,60 @@ def _placed(o, w, key, attr):
         return max(0.0, float(v)) if v is not None else float(getattr(w, attr))
     except (TypeError, ValueError):
         return float(getattr(w, attr))
+
+
+def _template_value(w, attr):
+    """The template's value of an electric setting (attr None: the mood threshold, EL_THRESHOLD)."""
+    if attr is None:
+        return EL_THRESHOLD
+    v = getattr(w, attr)
+    if attr == "el_color":
+        return tuple(round(float(c), 4) for c in v)
+    return v
+
+
+def el_value(o, w, key, attr):
+    """A placed electric water's own value of key (its custom property) when set, else the template's (attr)."""
+    t = _template_value(w, attr)
+    v = o.get(key) if o is not None else None
+    if v is None:
+        return t
+    try:
+        if attr == "el_color":
+            c = [max(0.0, min(1.0, float(x))) for x in v]
+            return tuple(round(x, 4) for x in c[:3]) if len(c) >= 3 else t
+        if attr == "el_mode":
+            return str(v) if str(v) in ("ALWAYS", "TIMED") else t
+        if attr == "el_part":
+            return str(v).strip()
+        if attr == "el_sound":
+            return bool(v)
+        return max(0.0, float(v))
+    except (TypeError, ValueError):
+        return t
+
+
+def el_settings(o, w):
+    """{attr: value} of a placed electric water's look, sparks and sounds (its own, else the template's)."""
+    return {attr: el_value(o, w, key, attr)
+            for key, attr, _l in PLACED_EL_LOOK + (EL_RATE, (EL_PART_KEY, "el_part", ""), (EL_SOUND_KEY, "el_sound", ""))}
+
+
+def el_own(o, w):
+    """{attr: value} of the look / sparks / sounds a placed electric water sets itself, different from the
+    template's (their lumps; the rest: the template's, compiled into its code)."""
+    out = {}
+    if o is None:
+        return out
+    for key, attr, _l in PLACED_EL_LOOK + (EL_RATE, (EL_PART_KEY, "el_part", ""), (EL_SOUND_KEY, "el_sound", "")):
+        if key not in o:
+            continue
+        v, t = el_value(o, w, key, attr), _template_value(w, attr)
+        same = (all(abs(a - b) < 1e-4 for a, b in zip(v, t)) if attr == "el_color"
+                else abs(v - t) < 1e-4 if isinstance(v, float) and not isinstance(v, bool) else v == t)
+        if not same:
+            out[attr] = v
+    return out
 
 
 def electric(o, w):
@@ -930,9 +993,9 @@ def electric(o, w):
     except (TypeError, ValueError):
         f = 0
     if 0 < f <= 8:
-        return {"mode": "MOOD", "slot": f - 1, "threshold": v["el_threshold"]}
+        return {"mode": "MOOD", "slot": f - 1, "threshold": el_value(o, w, EL_THRESHOLD_KEY, None)}
     on, off = max(0.05, v["el_on"]), v["el_off"]
-    if w.el_mode == "ALWAYS" or off <= 0:
+    if el_value(o, w, EL_MODE_KEY, "el_mode") == "ALWAYS" or off <= 0:
         return {"mode": "ALWAYS"}
     period = on + off
     # (sync phase p: on while ((t + p P) mod P) / P < percent; the cycle Offset s later: p = -offset / P)
@@ -969,9 +1032,12 @@ class OG_OT_CaWaterDepth(bpy.types.Operator):
     bl_options = {"REGISTER", "UNDO", "INTERNAL"}
     key: StringProperty(options={"SKIP_SAVE"})
     clear: BoolProperty(options={"SKIP_SAVE"})
+    value: StringProperty(options={"SKIP_SAVE"})       # (a text value: Turns on's Always on / On / off times)
 
     @classmethod
     def description(cls, ctx, props):
+        if props.value:
+            return dict((k, d) for k, _l, d in EL_MODES).get(props.value, "Set this placed water's own value")
         return ("Back to the template's value (its own one removed)" if props.clear
                 else "Give this placed water its own value (starting from the template's)")
 
@@ -980,14 +1046,30 @@ class OG_OT_CaWaterDepth(bpy.types.Operator):
         from .collections import actor_etype
         o = ctx.active_object
         a = _custom(actor_etype(o) or "") if o is not None else None
-        attr = next((at for k, at, _l in PLACED_VALUES if k == self.key), None)
-        if a is None or a.template != "water" or attr is None:
+        hit = next(((k, at) for k, at, _l in PLACED_VALUES if k == self.key), None)
+        if a is None or a.template != "water" or hit is None:
             return {"CANCELLED"}
+        attr = hit[1]
         if self.clear:
             o.pop(self.key, None)
+        elif self.value:
+            o[self.key] = self.value
         else:
-            o[self.key] = round(float(getattr(a.water, attr)), 4)
-            o.id_properties_ui(self.key).update(min=0.0, soft_min=0.0, soft_max=10.0, step=10, precision=2)
+            v = _template_value(a.water, attr)
+            if attr == "el_color":
+                o[self.key] = [float(c) for c in v]
+                o.id_properties_ui(self.key).update(subtype="COLOR", min=0.0, max=1.0, soft_min=0.0, soft_max=1.0)
+            elif attr in ("el_mode", "el_part"):
+                o[self.key] = str(v)
+            elif attr == "el_sound":
+                o[self.key] = bool(v)
+            else:
+                o[self.key] = round(float(v), 4)
+                rna = a.water.bl_rna.properties.get(attr) if attr else None
+                hi = (10.0 if attr in ("wade", "swim") else min(float(rna.soft_max), 100.0) if rna is not None
+                      else 2.0)
+                o.id_properties_ui(self.key).update(min=0.0, soft_min=0.0, soft_max=hi, step=10,
+                                                    precision=3 if attr in ("el_switch",) else 2)
         o.update_tag()
         return {"FINISHED"}
 
@@ -1009,22 +1091,47 @@ def draw_placed(l, o, a):
     g.label(text=f"Liquid, waves, Volume depth ({w.depth:g} m): the template's", icon="INFO")
 
 
+def _fmt(attr, v):
+    """A placed setting's value as text (the template's / default one, greyed)."""
+    if attr == "el_color":
+        return " ".join(f"{c:g}" for c in v)
+    if attr == "el_mode":
+        return dict((k, lab) for k, lab, _d in EL_MODES).get(v, v)
+    if attr == "el_part":
+        return v or "(none)"
+    if attr == "el_sound":
+        return "on" if v else "off"
+    return f"{v:g}"
+
+
 def _own_row(c, o, w, key, attr, lab):
-    """A placed value: its own (editable, back to the template's) or the template's (greyed, give it its own)."""
+    """A placed value: its own (editable, back to the template's) or the template's (greyed, give it its own;
+    attr None: the mood threshold, its default)."""
     r = c.row(align=True)
     if key in o:
-        r.prop(o, f'["{key}"]', text=lab)
+        if attr == "el_mode":
+            cur = el_value(o, w, key, attr)
+            r.label(text=f"{lab}:")
+            for k, t, _d in EL_MODES:
+                op = r.operator("og.ca_water_depth", text=t, depress=cur == k)
+                op.key, op.value = key, k
+        elif attr == "el_part":
+            r.label(text=f"{lab}:")
+            r.operator("og.ca_pick_part", text=el_value(o, w, key, attr) or "(none)", icon="PARTICLES").obj_key = key
+        else:
+            r.prop(o, f'["{key}"]', text=lab)
         op = r.operator("og.ca_water_depth", text="", icon="LOOP_BACK")
         op.key, op.clear = key, True
     else:
         s = r.row(align=True); s.enabled = False
-        s.label(text=f"{lab}: {getattr(w, attr):g} (template)")
+        s.label(text=f"{lab}: {_fmt(attr, _template_value(w, attr))} ({'template' if attr else 'default'})")
         op = r.operator("og.ca_water_depth", text="", icon="GREASEPENCIL")
         op.key = key
 
 
 def draw_placed_electric(l, o, w):
-    """A placed electric water: the mood effect it follows (else its on / off times: own or the template's)."""
+    """A placed electric water: the mood effect it follows (only here: the level's mood) and its threshold, else
+    how it turns on and its times; its look, sparks and sounds (each its own or the template's)."""
     from .moods import mood_slot_label
     box = l.box()
     box.label(text="Electric water", icon="LIGHT_SUN")
@@ -1038,20 +1145,32 @@ def draw_placed_electric(l, o, w):
     e = electric(o, w)
     c = box.column(align=True)
     if e["mode"] == "MOOD":
-        _own_row(c, o, w, "og_water_el_threshold", "el_threshold", "Mood threshold")
+        _own_row(c, o, w, EL_THRESHOLD_KEY, None, "Mood threshold")
         g = box.column(); g.enabled = False; g.scale_y = 0.7
         g.label(text=f"On while palette slot {e['slot']} of the level's mood is", icon="INFO")
         g.label(text=f"stronger than {e['threshold']:g}: light an area with the same effect", icon="BLANK1")
         g.label(text="(mood function: Flicker, Pulse ...) and it turns on with it", icon="BLANK1")
-    elif w.el_mode == "ALWAYS":
-        g = box.column(); g.enabled = False; g.scale_y = 0.7
-        g.label(text="Always on (template); or follow a mood effect", icon="INFO")
     else:
-        for key, attr, lab in PLACED_EL[:3]:
-            _own_row(c, o, w, key, attr, lab)
+        _own_row(c, o, w, EL_MODE_KEY, "el_mode", "Turns on")
+        if el_value(o, w, EL_MODE_KEY, "el_mode") == "TIMED":
+            for key, attr, lab in PLACED_EL:
+                _own_row(c, o, w, key, attr, lab)
         g = box.column(); g.enabled = False; g.scale_y = 0.7
-        g.label(text=("Always on (Off time 0)" if e["mode"] == "ALWAYS" else
+        g.label(text=("Always on; or follow a mood effect" if e["mode"] == "ALWAYS" else
                       f"On {e['on']:g} s, off {e['off']:g} s (every {e['period']:g} s)"), icon="INFO")
+    c = box.column(align=True)
+    for key, attr, lab in PLACED_EL_LOOK:
+        _own_row(c, o, w, key, attr, lab)
+    c = box.column(align=True)
+    _own_row(c, o, w, EL_PART_KEY, "el_part", "Sparks")
+    part = el_value(o, w, EL_PART_KEY, "el_part")
+    if part:
+        _own_row(c, o, w, *EL_RATE)
+    _own_row(box.column(align=True), o, w, EL_SOUND_KEY, "el_sound", "Sounds")
+    why = electric_part_usable(bpy.context.scene, part) if EL_PART_KEY in o else ""
+    if why:
+        r = box.row()
+        r.label(text=why, icon="ERROR")
 
 
 # ── checks ─────────────────────────────────────────────────────────────────
@@ -1316,7 +1435,6 @@ def draw_electric(l, a):
     if w.el_mode == "TIMED":
         c = box.column(align=True)
         c.prop(w, "el_on"); c.prop(w, "el_off"); c.prop(w, "el_delay")
-    box.prop(w, "el_threshold")
     c = box.column(align=True)
     c.prop(w, "el_color"); c.prop(w, "el_glow"); c.prop(w, "el_switch")
     r = box.row(align=True)
@@ -1330,8 +1448,8 @@ def draw_electric(l, a):
         r.label(text=t, icon="ERROR")
     g = box.column(); g.enabled = False; g.scale_y = 0.7
     g.label(text="It shocks Jak while on (the game's 'drown hit: hurts; at the", icon="INFO")
-    g.label(text="last hit point he drowns). Placed: its own times, or follow", icon="BLANK1")
-    g.label(text="a mood effect (Water Settings) to match a lighting", icon="BLANK1")
+    g.label(text="last hit point he drowns). Placed (Water Settings): any of", icon="BLANK1")
+    g.label(text="these its own, or follow a mood effect (the level's lighting)", icon="BLANK1")
 
 
 def electric_part_usable(scene, g):
