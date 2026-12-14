@@ -3,7 +3,7 @@
 export_actor: the actor's Model + Collision objects as custom_assets/jak1/models/custom_levels/
 <name>.glb (glTF: +Y up, metres, skin, one animation per included action in the list's order,
 custom properties for the collision settings, the active colour attribute), then a
-(build-actor "<name>" [:gen-mesh #t]) line in game.gp. Only written when it changed.
+(build-actor "<name>" [:gen-mesh #t] [:texture-bucket 2: Water]) line in game.gp. Only written when it changed.
 On OpenGOAL 0.3.6+ (custom_actors.bone_fix_on) the glb gets the bone shift counter-fix:
 an end joint under the skin's last joint (still channels in every animation) and +1 on
 every vertex's bone indices (checked in game: without the end joint the last bone breaks).
@@ -573,7 +573,7 @@ def _export_one(scene, a, glb_only=False, checked=False):
         skin = (js_out.get("skins") or [{}])[0]
         bones = {js_out["nodes"][j].get("name"): s for s, j in enumerate(skin.get("joints", []))}
         a.coll_data = json.dumps({"sig": sig, "prims": prims, "bones": bones, "main": main})
-        register(name, gen_mesh=gen_mesh)
+        register(name, gen_mesh=gen_mesh, bucket=WATER_BUCKET if getattr(a, "template", "") == "water" else None)
     if not glb_only and not CA.is_view(a):                # (variants: the actor's code once, after them)
         write_always(scene, a)
     return ""
@@ -648,9 +648,14 @@ def _unmark(marks):
             del ob[k]
 
 
-def register(name, gen_mesh=False):
-    """Its (build-actor ...) line in game.gp (replaced if the options changed)."""
-    line = f'(build-actor "{name}"{" :gen-mesh #t" if gen_mesh else ""}) {_TAG}'
+WATER_BUCKET = 2    # build-actor :texture-bucket: the level's water bucket (drawn after actors / Jak, no depth writes)
+
+
+def register(name, gen_mesh=False, bucket=None):
+    """Its (build-actor ...) line in game.gp (replaced if the options changed). bucket: :texture-bucket (the Water
+    template: WATER_BUCKET, so Jak half under it shows through; default 0)."""
+    opts = (" :gen-mesh #t" if gen_mesh else "") + (f" :texture-bucket {bucket}" if bucket is not None else "")
+    line = f'(build-actor "{name}"{opts}) {_TAG}'
     gp = _game_gp()
     rewrite(gp, lambda t: "".join(l for l in t.splitlines(True)
                                   if not (_TAG in l and f'(build-actor "{name}"' in l and line not in l)))
