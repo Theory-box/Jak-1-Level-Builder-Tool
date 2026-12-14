@@ -4262,6 +4262,7 @@
         }
       ]
     },
+    {"id": "custom-water", "label": "Water Settings", "description": "A placed Water custom actor's own Wade / Swim depth (og_water_wade / og_water_swim like the Water Volume panel's; unset = the template's). Hand-written panel (panels/actor.py OG_PT_ActorCaWater); written by export/water_gc.py water_lumps, not by the field exporter.", "fields": []},
     {
       "id": "activation",
       "label": "Activation",
@@ -5006,9 +5007,10 @@
       "etype": "custom-water-actor",
       "parent": "process",
       "panels": [
-        {"panel": "water", "show-panel": false, "export": false}
+        {"panel": "water", "show-panel": false, "export": false},
+        {"panel": "custom-water", "show-panel": true}
       ],
-      "description": "OpenGOAL Actors tab Water custom actors (children of the game's water-vol): their water-height, attack-event and vol lumps come from the template (export/water_gc.py water_lumps: placed height, the template's depths and liquid, a volume from the plane unless a VOL_ mesh is linked), not from the Water Volume panel. Floaters' water-actor links accept it."
+      "description": "OpenGOAL Actors tab Water custom actors (children of the game's water-vol): their water-height, attack-event and vol lumps come from the template (export/water_gc.py water_lumps: placed height, the placed one's Wade / Swim depth (Water Settings panel; unset: the template's), the template's liquid, a volume from the plane unless a VOL_ mesh is linked), not from the Water Volume panel. Floaters' water-actor links accept it."
     },
     {
       "etype": "process-drawable",

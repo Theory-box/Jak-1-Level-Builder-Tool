@@ -18,8 +18,8 @@ with the game's water actors), drawn with its art group. Each frame:
 Its process heap: an entity's process gets its type's entity-info heap size, cached in method-table 13 and copied from
 water-vol's (3 KB: the skeleton's nodes / bones didn't fit, process-drawable-art-error "memory"), so the code points
 that slot at its own entity-info sized for its bones (in game: 100 bones -> 17 KB).
-Lumps (water_lumps, export/actors.py): water-height = the placed height, the template's wade / swim depths and its
-liquid's flags, the diving floor (Floor for diving: Volume depth - 0.5 m, off: none); attack-event (lava / dark eco); vol = a box over the plane from its surface (the water-height) down
+Lumps (water_lumps, export/actors.py): water-height = the placed height, the placed one's wade / swim depths (Water
+Settings panel; unset: the template's), its liquid's flags, the diving floor (Floor for diving: Volume depth - 0.5 m, off: none); attack-event (lava / dark eco); vol = a box over the plane from its surface (the water-height) down
 Volume depth, unless a VOL_ mesh is linked (the game tests Jak's position, his feet, against it).
 """
 from __future__ import annotations
@@ -331,7 +331,7 @@ def water_lumps(o, etype, has_vol=False):
     # bottom-height; water-vol init!'s default when absent: 8 m): Floor for diving on: kept 0.5 m inside the volume,
     # else a dive left it and he fell through; off: NO_FLOOR deep (absent would be the 8 m floor, 0 / negative keep
     # the previous water's: water-vol update! only copies a positive one), so he dives out of the volume and falls)
-    wade, swim = w.wade, w.swim
+    wade, swim = CW.placed_depths(o, w)              # (its own Wade / Swim depth, else the template's)
     bottom = max(0.5, w.depth - 0.5) if w.dive_floor else NO_FLOOR
     out = {"water-height": ["water-height", round(loc.z, 4), round(wade, 4), round(swim, 4),
                             f"(water-flags {flags})", round(bottom, 4)]}

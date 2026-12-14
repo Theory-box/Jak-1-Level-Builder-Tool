@@ -747,6 +747,31 @@ class OG_PT_ActorWaterVol(Panel):
             op.actor_name = sel.name
 
 
+class OG_PT_ActorCaWater(Panel):
+    """A placed Water custom actor (DB panel "custom-water"): its own Wade / Swim depth (else the template's)."""
+    bl_label       = "Water Settings"
+    bl_idname      = "OG_PT_actor_ca_water"
+    bl_space_type  = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category    = "OpenGOAL"
+    bl_parent_id   = "OG_PT_actor_fields"
+    bl_options     = {"DEFAULT_CLOSED"}
+
+    @classmethod
+    def poll(cls, ctx):
+        et = active_actor_etype(ctx)
+        return bool(et) and _db.has_panel(et, "custom-water")
+
+    def draw(self, ctx):
+        from ..custom_actors import _custom
+        from .. import custom_water as CW
+        sel = ctx.active_object
+        a = _custom(actor_etype(sel) or "")
+        if a is None or a.template != "water":
+            return
+        CW.draw_placed(self.layout, sel, a)
+
+
 class OG_PT_ActorLauncherDoor(Panel):
     bl_label       = "Launcher Door Settings"
     bl_idname      = "OG_PT_actor_launcherdoor"
@@ -1620,6 +1645,7 @@ _ACTOR_SUBPANELS = (
     OG_PT_ActorLauncher,
     OG_PT_ActorCrate,
     OG_PT_ActorWaterVol,
+    OG_PT_ActorCaWater,
     OG_PT_ActorEcoDoor,
     OG_PT_ActorLauncherDoor,
     OG_PT_ActorSunIrisDoor,

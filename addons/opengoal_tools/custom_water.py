@@ -16,7 +16,8 @@ from __future__ import annotations
 import math
 
 import bpy
-from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty)
+from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty,
+                       StringProperty)
 
 MAX_WAVES = 4
 ROOT_BONE = "root"
@@ -822,6 +823,93 @@ def rest_track(arm, n):
     return t
 
 
+# ── placed depths ──────────────────────────────────────────────────────────
+# A placed Water actor's own Wade / Swim depth (the Water Volume panel's og_water_wade / og_water_swim of the game's
+# water-vol actors): unset = the template's (water_lumps writes them; the push fade's GOAL reads the volume's
+# wade-height / swim-height, so it follows them too).
+PLACED_DEPTHS = (("og_water_wade", "wade", "Wade depth (m)"), ("og_water_swim", "swim", "Swim depth (m)"))
+
+
+def placed_depths(o, w):
+    """(wade, swim) of a placed Water actor (object o): its own when set, else the template's (w)."""
+    out = []
+    for key, attr, _lab in PLACED_DEPTHS:
+        v = o.get(key) if o is not None else None
+        try:
+            out.append(max(0.0, float(v)) if v is not None else float(getattr(w, attr)))
+        except (TypeError, ValueError):
+            out.append(float(getattr(w, attr)))
+    return tuple(out)
+
+
+def depth_warnings(w, wade, swim):
+    """[(text, red)] of these Wade / Swim depths with the template's liquid and waves."""
+    out = []
+    if wade <= 0 and swim <= 0 and w.liquid not in ("LAVA", "DARK_ECO"):
+        out.append(("Wade and Swim depth 0: Jak neither wades nor swims in it", False))
+    if swim > 0 and max_height(w) >= swim:
+        out.append((f"waves up to {max_height(w):.2f} m, Swim depth {swim:.2f} m: swimming on a crest Jak leaves the "
+                    "volume (its top is the surface): lower Global scale, a deeper Swim depth, or link a VOL_ mesh",
+                    False))
+    if w.liquid in ("MUD", "TAR") and swim > 0:
+        out.append((f"{label(w.liquid)}: the game's only lets Jak wade (Swim depth 0)", False))
+    return out
+
+
+class OG_OT_CaWaterDepth(bpy.types.Operator):
+    """Give this placed water its own depth (starting from the template's)"""
+    bl_idname = "og.ca_water_depth"
+    bl_label = "Own Depth"
+    bl_options = {"REGISTER", "UNDO", "INTERNAL"}
+    key: StringProperty(options={"SKIP_SAVE"})
+    clear: BoolProperty(options={"SKIP_SAVE"})
+
+    @classmethod
+    def description(cls, ctx, props):
+        return ("Back to the template's depth (its own one removed)" if props.clear
+                else "Give this placed water its own depth (starting from the template's)")
+
+    def execute(self, ctx):
+        from .custom_actors import _custom
+        from .collections import actor_etype
+        o = ctx.active_object
+        a = _custom(actor_etype(o) or "") if o is not None else None
+        attr = next((at for k, at, _l in PLACED_DEPTHS if k == self.key), None)
+        if a is None or a.template != "water" or attr is None:
+            return {"CANCELLED"}
+        if self.clear:
+            o.pop(self.key, None)
+        else:
+            o[self.key] = round(float(getattr(a.water, attr)), 4)
+            o.id_properties_ui(self.key).update(min=0.0, soft_min=0.0, soft_max=10.0, step=10, precision=2)
+        o.update_tag()
+        return {"FINISHED"}
+
+
+def draw_placed(l, o, a):
+    """A placed Water actor's settings (Actor Settings > Water): its Wade / Swim depth (template's when unset) and
+    the warnings with them."""
+    w = a.water
+    c = l.column(align=True)
+    for key, attr, lab in PLACED_DEPTHS:
+        r = c.row(align=True)
+        if key in o:
+            r.prop(o, f'["{key}"]', text=lab)
+            op = r.operator("og.ca_water_depth", text="", icon="LOOP_BACK")
+            op.key, op.clear = key, True
+        else:
+            s = r.row(align=True); s.enabled = False
+            s.label(text=f"{lab}: {getattr(w, attr):g} (template)")
+            op = r.operator("og.ca_water_depth", text="", icon="GREASEPENCIL")
+            op.key = key
+    wade, swim = placed_depths(o, w)
+    for t, red in depth_warnings(w, wade, swim):
+        r = l.row(); r.alert = red
+        r.label(text=t, icon="ERROR")
+    g = l.column(); g.enabled = False; g.scale_y = 0.7
+    g.label(text=f"Liquid, waves, Volume depth ({w.depth:g} m): the template's", icon="INFO")
+
+
 # ── checks ─────────────────────────────────────────────────────────────────
 
 def checks(scene, a):
@@ -859,14 +947,7 @@ def checks(scene, a):
         out.append(("Center in / out without a center: the plane's origin is used (Add Center)", False))
     if w.fade_end <= w.fade_start:
         out.append(("Fade end should be past Fade start (the waves stop at Fade start)", False))
-    if w.wade <= 0 and w.swim <= 0 and w.liquid not in ("LAVA", "DARK_ECO"):
-        out.append(("Wade and Swim depth 0: Jak neither wades nor swims in it", False))
-    if w.swim > 0 and max_height(w) >= w.swim:
-        out.append((f"waves up to {max_height(w):.2f} m, Swim depth {w.swim:.2f} m: swimming on a crest Jak leaves the "
-                    "volume (its top is the surface): lower Global scale, a deeper Swim depth, or link a VOL_ mesh",
-                    False))
-    if w.liquid in ("MUD", "TAR") and w.swim > 0:
-        out.append((f"{label(w.liquid)}: the game's only lets Jak wade (Swim depth 0)", False))
+    out += depth_warnings(w, w.wade, w.swim)
     if o.get(SIG_KEY) and edited(o):
         out.append(("plane edited since generated: fine (its weights stay; Generate again asks before replacing it)",
                     False))
@@ -1075,6 +1156,7 @@ def draw(l, a):
     g.label(text="Placed: Jak wades / swims at the waves' height; link it as", icon="INFO")
     g.label(text="a floater's water (water-actor: Rigid body, ogre-step ...)", icon="BLANK1")
     g.label(text="Its volume: the plane, Volume depth deep (or link a VOL_ mesh)", icon="BLANK1")
+    g.label(text="Wade / Swim depth: a placed one can have its own (Water Settings)", icon="BLANK1")
 
 
 def draw_plane(box, a):
@@ -1166,4 +1248,4 @@ def draw_waves(l, w):
 
 
 CLASSES = (OGCaWave, OGCaWater)
-OPERATORS = (OG_OT_CaWaterPlane, OG_OT_CaWaterReset, OG_OT_CaWaterCenter)
+OPERATORS = (OG_OT_CaWaterPlane, OG_OT_CaWaterReset, OG_OT_CaWaterCenter, OG_OT_CaWaterDepth)
