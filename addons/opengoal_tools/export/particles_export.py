@@ -97,10 +97,10 @@ def level_uses(scene, objs):
         from .. import custom_actors as CA
         for n in level_models(scene, objs):
             a = CA.actor_by_name(scene, n)
-            if a is None or a.template not in CA.LIFE:
+            if a is None:
                 continue
-            for g in (getattr(a, pr) for pr in CA.part_props(a)):   # (idle / dying, button pressing / pressed)
-                if g and g in groups:
+            for g in CA.part_groups(a):   # (idle / dying, button pressing / pressed, electric water's sparks)
+                if g in groups:
                     add(g)
     except Exception as e:
         log(f"[particles] custom actors' particles not read: {e}")
@@ -790,7 +790,8 @@ def spawner_game_group(o):
 def ca_copies_ok(a):
     """A custom actor whose particle groups can be the level's copies: its code generated into the level's -obs."""
     from .. import custom_actors as CA
-    return a.template in CA.LIFE and a.template in CA.CODED and a.code_place == "LEVEL" and a.code_text is None
+    return ((a.template in CA.LIFE or a.template == "water") and a.template in CA.CODED and a.code_place == "LEVEL"
+            and a.code_text is None)
 
 
 def game_uses(scene, objs):
@@ -810,8 +811,11 @@ def game_uses(scene, objs):
             a = CA.actor_by_name(scene, n)
             if a is None or not ca_copies_ok(a):
                 continue
-            for g in (getattr(a, pr) for pr in CA.part_props(a)):   # (idle / dying, button pressing / pressed)
-                if g and g.startswith("group-") and CA.part_file(g) and g not in getattr(scene, "og_part_groups", {}):
+            for g in CA.part_groups(a):   # (idle / dying, button pressing / pressed, electric water's sparks)
+                # (a level particle file's group; the electric water's: any game level's group, e.g. sunken's
+                # sparks in sunken-water.gc: listed in no part file)
+                if (g.startswith("group-") and (CA.part_file(g) or (a.template == "water" and g not in CA.GAME_PARTS))
+                        and g not in getattr(scene, "og_part_groups", {})):
                     out.add(g)
     except Exception as e:
         log(f"[particles] custom actors' game groups not read: {e}")

@@ -10,14 +10,16 @@ formula. Custom models can't use the game's ripple effect itself (build-actor wr
 Liquids: water / mud / tar / lava / dark eco: the Water Volume liquids' flags and attack event, a default material each
 (the game's texture when extracted, else the add-on's file, else generated; water and dark eco reflect: build-actor's
 env map from a metallic texture + a Specular Tint texture; change the material freely), the vanilla wave settings.
+Electric water: Lost Precursor City's (sunken-water.gc): deadly while on (always, on / off times, or a placed one
+following a palette slot of the level's mood), its colour / sparks / sounds while on (export/water_gc.py).
 """
 from __future__ import annotations
 
 import math
 
 import bpy
-from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty,
-                       StringProperty)
+from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProperty, FloatVectorProperty,
+                       IntProperty, PointerProperty, StringProperty)
 
 MAX_WAVES = 4
 ROOT_BONE = "root"
@@ -31,7 +33,19 @@ LIQUIDS = [("WATER", "Water", "Wade / swim, splashes; drowning below the surface
            ("MUD", "Mud", "Wade only, slows Jak (misty's mud): put ground within the wade depth under it"),
            ("TAR", "Tar", "Wade only, hurts Jak when he touches it (like Boggy Swamp's tar)"),
            ("LAVA", "Lava", "Instant death on touching it"),
-           ("DARK_ECO", "Dark eco", "Instant death on touching it; its waves pulse (the game's dark eco pools)")]
+           ("DARK_ECO", "Dark eco", "Instant death on touching it; its waves pulse (the game's dark eco pools)"),
+           ("ELECTRIC", "Electric water", "Water that shocks Jak while it is on (Lost Precursor City's electric "
+                                          "water): always on, on / off times, or (placed) following a mood effect; "
+                                          "it changes colour, sparks and buzzes while on")]
+# Electric water: how it turns on (template; a placed one can follow a mood effect instead: Water Settings)
+EL_MODES = [("ALWAYS", "Always on", "Always shocking"),
+            ("TIMED", "On / off times", "On for On time, off for Off time, again and again (like the game's: the "
+                                        "'sync lump's period and phase, 'percent: the on part)")]
+# Sunken's electric water (sunken-water.gc): sparks (part 1736 at the ripple vertices; its group 446), sounds
+# (water-loop while on, water-on / water-off, get-shocked when it hits), the colour (color-emissive 0.33 0.6 0 added
+# while on, seek 8 a second), 5 s period half on (load-params! 1500 ticks, 'percent default 0.5)
+EL_PART = "group-sunken-water-deadly-water"
+EL_SOUNDS = ("water-loop", "water-on", "water-off", "get-shocked")
 WAVE_DIRS = [("RANDOM", "Random", "The game's way: each wave its own direction (its X / Z div), no main direction"),
              ("ANGLE", "Angle", "The waves travel in one direction (Direction, each wave turned a little by Spread) "
                                 "at one speed (m/s)"),
@@ -52,7 +66,9 @@ MESH_MODES = [("REPLACE", "Replace it", "A new grid of the Size / Mesh resolutio
 # Tar: the game's own tar hurt (water.gc water-control-method-10: 'attack mode 'tar) only fires below world Y -0.1 m
 # (Boggy Swamp's tar water-vols: water-height 0.1 m, flags can-wade + tar), so here deadly + 'tar: hurts at any height
 LIQUID_FLAGS = {"WATER": ("wt02", "wt03"), "MUD": ("wt02", "wt18"), "TAR": ("wt02", "wt17", "wt19"),
-                "LAVA": ("wt03", "wt19"), "DARK_ECO": ("wt03", "wt19")}
+                "LAVA": ("wt03", "wt19"), "DARK_ECO": ("wt03", "wt19"),
+                "ELECTRIC": ("wt02", "wt03")}     # (deadly: set / cleared by its code while on / off)
+# (electric: no attack-event: the game's default 'drown, as sunken's water: hurts, kills at the last hit point)
 LIQUID_ATTACK = {"LAVA": "lava", "DARK_ECO": "dark-eco-pool", "TAR": "tar"}
 # the flag the game's own liquid actors set in their code (part-water cleared: no water splashes)
 LIQUID_CODE_FLAG = {"MUD": "mud", "LAVA": "lava", "DARK_ECO": "dark-eco"}
@@ -77,6 +93,9 @@ PRESETS = {
                  fade=(100.0, 150.0), wade=0.0, swim=1.0, depth=VOL_DEPTH, pulse=False),
     "DARK_ECO": dict(waves=((40, 2, 0, 0.5), (15, -2, 2, 2.0), (3, 5, 3, 2.0)), scale=1.5, cell=2.0,
                      fade=(40.0, 60.0), wade=0.0, swim=1.0, depth=VOL_DEPTH, pulse=True),
+    # electric: sunken-water.gc ripple-for-sunken-water (3072, fade 163840 / 245760 = 40-60 m)
+    "ELECTRIC": dict(waves=((40, 1, 0, 1.5), (40, -1, 1, 1.5), (20, 5, 3, 0.75)), scale=0.75, cell=2.0,
+                     fade=(40.0, 60.0), wade=0.5, swim=1.0, depth=VOL_DEPTH, pulse=False),
 }
 # default materials: (base colour, highlight colour, alpha: < 1 = alpha blended; only water: the game's only
 # see-through liquid)
@@ -84,12 +103,13 @@ LOOKS = {"WATER": ((0.07, 0.36, 0.46), (0.40, 0.76, 0.84), 0.6),
          "MUD": ((0.22, 0.14, 0.07), (0.36, 0.25, 0.13), 1.0),
          "TAR": ((0.02, 0.02, 0.025), (0.12, 0.12, 0.14), 1.0),
          "LAVA": ((0.75, 0.12, 0.01), (1.0, 0.7, 0.1), 1.0),
-         "DARK_ECO": ((0.12, 0.02, 0.25), (0.45, 0.2, 0.85), 1.0)}
+         "DARK_ECO": ((0.12, 0.02, 0.25), (0.45, 0.2, 0.85), 1.0),
+         "ELECTRIC": ((0.05, 0.24, 0.26), (0.30, 0.62, 0.60), 0.6)}   # (sunken's darker green-blue water)
 # Reflection (the reflecting liquids, per actor): the metallic texture's blue. In game (build-actor) that blue / 4
 # replaces the colour texture's alpha: the surface's alpha ~ blue / 2, and the env map is added x that alpha
 # (emerc: blend DST_ALPHA, ONE); alpha blended water is also that see-through (alpha = how opaque), opaque dark eco
 # only reflects that much.
-REFLECTION = {"WATER": 0.55, "DARK_ECO": 0.6}
+REFLECTION = {"WATER": 0.55, "DARK_ECO": 0.6, "ELECTRIC": 0.55}
 
 
 def label(liquid):
@@ -152,7 +172,7 @@ class OGCaWater(bpy.types.PropertyGroup):
                          description="Its flags / attack (as the Water Volume liquids), default material and waves")
     reflection: FloatProperty(name="Reflection", default=REFLECTION["WATER"], min=0.0, max=1.0, subtype="FACTOR",
                               update=_material_again,
-                              description="Water / dark eco: how much it reflects (the default material's metallic "
+                              description="Water / dark eco / electric water: how much it reflects (the default material's metallic "
                                           "texture blue). In game it is also the surface's alpha (about half of it): "
                                           "water is that opaque (lower: clearer and less shiny); dark eco stays opaque")
     size_x: FloatProperty(name="Size X (m)", default=30.0, min=1.0, max=1000.0)
@@ -213,6 +233,40 @@ class OGCaWater(bpy.types.PropertyGroup):
     pulse: BoolProperty(name="Pulse", default=False,
                         description="The waves' height swells and calms (x 1 to 2, about 22 s) like the game's dark "
                                     "eco pools")
+    # electric water (liquid ELECTRIC)
+    el_mode: EnumProperty(name="Turns on", items=EL_MODES, default="TIMED", update=_bump,
+                          description="Electric water: always on, or on / off times (a placed one can follow a mood "
+                                      "effect instead: Water Settings)")
+    el_on: FloatProperty(name="On time (s)", default=2.5, min=0.05, max=3600.0,
+                         description="How long it stays on (shocking) each time (Lost Precursor City: 2.5 s)")
+    el_off: FloatProperty(name="Off time (s)", default=2.5, min=0.0, max=3600.0,
+                          description="How long it stays off between (0: always on)")
+    el_delay: FloatProperty(name="Offset (s)", default=0.0, min=0.0, max=3600.0,
+                            description="Its on / off cycle starts this much later (the game's clock: waters with the "
+                                        "same times and offset switch together; give another one an offset to "
+                                        "alternate)")
+    el_threshold: FloatProperty(name="Mood threshold", default=0.5, min=0.0, max=2.0,
+                                description="Placed ones following a mood effect: on while that palette slot is "
+                                            "stronger than this (1 = the slot at full)")
+    el_color: FloatVectorProperty(name="On colour", subtype="COLOR", size=3, min=0.0, max=1.0,
+                                  default=(0.55, 1.0, 0.0),
+                                  description="The colour it turns into while on: its colour multiplier (like a light "
+                                              "crystal's draw color-mult; the texture x this) ...")
+    el_glow: FloatProperty(name="Glow", default=0.6, min=0.0, max=2.0,
+                           description="... + this x the colour added as glow (color-emissive; Lost Precursor City: "
+                                       "0.33 0.6 0 = 0.6 x the default colour)")
+    el_switch: FloatProperty(name="Switch time (s)", default=0.125, min=0.0, max=10.0,
+                             description="The colour fades in / out over this (the game's: 1/8 s); it shocks once "
+                                         "fully on, and stops at once when it turns off")
+    el_part: StringProperty(name="Sparks", default=EL_PART,
+                            description="Particle group spawned over the surface while it is on (default: Lost "
+                                        "Precursor City's electric water sparks, copied into the level's code)")
+    el_rate: FloatProperty(name="Sparks a second", default=12.0, min=0.0, max=500.0,
+                           description="Spark groups launched a second per 100 m2 of the plane while it is on, at "
+                                       "random points of its surface (the game's: about 12)")
+    el_sound: BoolProperty(name="Sounds", default=True,
+                           description="The game's: water-loop while on, water-on / water-off when it switches, "
+                                       "get-shocked when it hits Jak")
     show_waves: BoolProperty(name="Wave settings", default=True)
     show_plane: BoolProperty(name="Plane", default=True,
                              description="The plane's settings (closes once Generate Water Plane made it)")
@@ -493,14 +547,18 @@ GAME_TEX = {
              ("lavatube-vis-tfrag", "lava-floor")),
     "DARK_ECO": (("maincave-vis-pris", "cv-darkecowater"), ("sunken-vis-pris", "cv-darkecowater"),
                  ("robocave-vis-pris", "cv-darkecowater"), ("finalboss-vis-pris", "cv-darkecowater")),
+    "ELECTRIC": (("sunken-vis-water", "sun-water"), ("sunkenb-vis-water", "sun-water"),
+                 ("sunken-vis-water", "cv-water"), ("sunkenb-vis-water", "cv-water")),
 }
 # what the reflective liquids reflect (their env-map textures)
 GAME_ENV = {
     "WATER": (("environment-generic", "environment-ocean"),),
     "DARK_ECO": (("maincave-vis-pris", "environment-darkeco"), ("sunken-vis-pris", "environment-darkeco"),
                  ("misty-vis-tfrag", "environment-darkeco"), ("ogre-vis-pris", "environment-darkeco")),
+    "ELECTRIC": (("sunken-vis-water", "environment-darkwater"), ("sunkenb-vis-water", "environment-darkwater"),
+                 ("maincave-vis-water", "environment-darkwater")),
 }
-ENV_LIQUIDS = ("WATER", "DARK_ECO")   # the liquids whose default material reflects
+ENV_LIQUIDS = ("WATER", "DARK_ECO", "ELECTRIC")   # the liquids whose default material reflects
 ADDON_TEX = ("textures", "water")     # the add-on's own files: <add-on>/textures/water/<liquid>[_env|_metal].png
 
 
@@ -563,8 +621,9 @@ def texture_sources(liquid):
 # generated reflections (sphere maps): (sky top, horizon, below) as seen in game; the metallic texture's blue
 # (x Reflection) min / max over its ripples
 ENV_LOOKS = {"WATER": ((0.16, 0.30, 0.55), (0.40, 0.55, 0.72), (0.04, 0.09, 0.16)),
-             "DARK_ECO": ((0.30, 0.04, 0.45), (0.70, 0.35, 0.80), (0.06, 0.0, 0.12))}
-METAL_LOOKS = {"WATER": (0.8, 1.0), "DARK_ECO": (0.85, 1.0)}
+             "DARK_ECO": ((0.30, 0.04, 0.45), (0.70, 0.35, 0.80), (0.06, 0.0, 0.12)),
+             "ELECTRIC": ((0.10, 0.24, 0.30), (0.30, 0.45, 0.45), (0.02, 0.07, 0.08))}
+METAL_LOOKS = {"WATER": (0.8, 1.0), "DARK_ECO": (0.85, 1.0), "ELECTRIC": (0.8, 1.0)}
 # build-actor's env map tint (build_actor.cpp gen_dummy_extra_info: rgb ff a1 66, warm: a blue sky turns grey /
 # white): the generated env textures are divided by it (then scaled to fit) so they show their own colours
 ENV_TINT = (1.0, 0xa1 / 255.0, 0x66 / 255.0)
@@ -845,6 +904,50 @@ def placed_depths(o, w):
     return tuple(out)
 
 
+# A placed electric water's own on / off times / offset / mood threshold (unset: the template's) and the mood effect
+# it follows (og_water_el_follow: 1 + the palette slot, 0 / unset: none; the actor light's Follow effect picker)
+PLACED_EL = (("og_water_el_on", "el_on", "On time (s)"), ("og_water_el_off", "el_off", "Off time (s)"),
+             ("og_water_el_delay", "el_delay", "Offset (s)"), ("og_water_el_threshold", "el_threshold", "Mood threshold"))
+EL_FOLLOW = "og_water_el_follow"
+PLACED_VALUES = PLACED_DEPTHS + PLACED_EL
+
+
+def _placed(o, w, key, attr):
+    v = o.get(key) if o is not None else None
+    try:
+        return max(0.0, float(v)) if v is not None else float(getattr(w, attr))
+    except (TypeError, ValueError):
+        return float(getattr(w, attr))
+
+
+def electric(o, w):
+    """How a placed electric water (o; None: the template's settings) turns on: {mode: 'MOOD' (follows palette slot
+    'slot' of the level's mood: on while > threshold) / 'TIMED' (period s, phase 0-1 and percent: the game's 'sync /
+    'percent lumps, on while the sync phase < percent) / 'ALWAYS', ...}."""
+    v = {k: _placed(o, w, key, k) for key, k, _l in PLACED_EL}
+    try:
+        f = int(o.get(EL_FOLLOW, 0) or 0) if o is not None else 0
+    except (TypeError, ValueError):
+        f = 0
+    if 0 < f <= 8:
+        return {"mode": "MOOD", "slot": f - 1, "threshold": v["el_threshold"]}
+    on, off = max(0.05, v["el_on"]), v["el_off"]
+    if w.el_mode == "ALWAYS" or off <= 0:
+        return {"mode": "ALWAYS"}
+    period = on + off
+    # (sync phase p: on while ((t + p P) mod P) / P < percent; the cycle Offset s later: p = -offset / P)
+    return {"mode": "TIMED", "on": on, "off": off, "delay": v["el_delay"], "period": period,
+            "phase": (-v["el_delay"] / period) % 1.0, "percent": on / period}
+
+
+def electric_on(t, e):
+    """Python reference: is a TIMED / ALWAYS electric water (electric()) on at game time t (s)?"""
+    if e["mode"] == "ALWAYS":
+        return True
+    P = e["period"]
+    return ((t + e["phase"] * P) % P) / P < e["percent"]
+
+
 def depth_warnings(w, wade, swim):
     """[(text, red)] of these Wade / Swim depths with the template's liquid and waves."""
     out = []
@@ -860,24 +963,24 @@ def depth_warnings(w, wade, swim):
 
 
 class OG_OT_CaWaterDepth(bpy.types.Operator):
-    """Give this placed water its own depth (starting from the template's)"""
+    """Give this placed water its own value (starting from the template's)"""
     bl_idname = "og.ca_water_depth"
-    bl_label = "Own Depth"
+    bl_label = "Own Value"
     bl_options = {"REGISTER", "UNDO", "INTERNAL"}
     key: StringProperty(options={"SKIP_SAVE"})
     clear: BoolProperty(options={"SKIP_SAVE"})
 
     @classmethod
     def description(cls, ctx, props):
-        return ("Back to the template's depth (its own one removed)" if props.clear
-                else "Give this placed water its own depth (starting from the template's)")
+        return ("Back to the template's value (its own one removed)" if props.clear
+                else "Give this placed water its own value (starting from the template's)")
 
     def execute(self, ctx):
         from .custom_actors import _custom
         from .collections import actor_etype
         o = ctx.active_object
         a = _custom(actor_etype(o) or "") if o is not None else None
-        attr = next((at for k, at, _l in PLACED_DEPTHS if k == self.key), None)
+        attr = next((at for k, at, _l in PLACED_VALUES if k == self.key), None)
         if a is None or a.template != "water" or attr is None:
             return {"CANCELLED"}
         if self.clear:
@@ -895,22 +998,60 @@ def draw_placed(l, o, a):
     w = a.water
     c = l.column(align=True)
     for key, attr, lab in PLACED_DEPTHS:
-        r = c.row(align=True)
-        if key in o:
-            r.prop(o, f'["{key}"]', text=lab)
-            op = r.operator("og.ca_water_depth", text="", icon="LOOP_BACK")
-            op.key, op.clear = key, True
-        else:
-            s = r.row(align=True); s.enabled = False
-            s.label(text=f"{lab}: {getattr(w, attr):g} (template)")
-            op = r.operator("og.ca_water_depth", text="", icon="GREASEPENCIL")
-            op.key = key
+        _own_row(c, o, w, key, attr, lab)
     wade, swim = placed_depths(o, w)
     for t, red in depth_warnings(w, wade, swim):
         r = l.row(); r.alert = red
         r.label(text=t, icon="ERROR")
+    if w.liquid == "ELECTRIC":
+        draw_placed_electric(l, o, w)
     g = l.column(); g.enabled = False; g.scale_y = 0.7
     g.label(text=f"Liquid, waves, Volume depth ({w.depth:g} m): the template's", icon="INFO")
+
+
+def _own_row(c, o, w, key, attr, lab):
+    """A placed value: its own (editable, back to the template's) or the template's (greyed, give it its own)."""
+    r = c.row(align=True)
+    if key in o:
+        r.prop(o, f'["{key}"]', text=lab)
+        op = r.operator("og.ca_water_depth", text="", icon="LOOP_BACK")
+        op.key, op.clear = key, True
+    else:
+        s = r.row(align=True); s.enabled = False
+        s.label(text=f"{lab}: {getattr(w, attr):g} (template)")
+        op = r.operator("og.ca_water_depth", text="", icon="GREASEPENCIL")
+        op.key = key
+
+
+def draw_placed_electric(l, o, w):
+    """A placed electric water: the mood effect it follows (else its on / off times: own or the template's)."""
+    from .moods import mood_slot_label
+    box = l.box()
+    box.label(text="Electric water", icon="LIGHT_SUN")
+    r = box.row(align=True)
+    r.label(text="Follow effect:")
+    try:
+        f = int(o.get(EL_FOLLOW, 0) or 0)
+    except (TypeError, ValueError):
+        f = 0
+    r.operator("og.pick_mood_slot", text=mood_slot_label(bpy.context.scene, f), icon="LIGHT_SUN").prop_key = EL_FOLLOW
+    e = electric(o, w)
+    c = box.column(align=True)
+    if e["mode"] == "MOOD":
+        _own_row(c, o, w, "og_water_el_threshold", "el_threshold", "Mood threshold")
+        g = box.column(); g.enabled = False; g.scale_y = 0.7
+        g.label(text=f"On while palette slot {e['slot']} of the level's mood is", icon="INFO")
+        g.label(text=f"stronger than {e['threshold']:g}: light an area with the same effect", icon="BLANK1")
+        g.label(text="(mood function: Flicker, Pulse ...) and it turns on with it", icon="BLANK1")
+    elif w.el_mode == "ALWAYS":
+        g = box.column(); g.enabled = False; g.scale_y = 0.7
+        g.label(text="Always on (template); or follow a mood effect", icon="INFO")
+    else:
+        for key, attr, lab in PLACED_EL[:3]:
+            _own_row(c, o, w, key, attr, lab)
+        g = box.column(); g.enabled = False; g.scale_y = 0.7
+        g.label(text=("Always on (Off time 0)" if e["mode"] == "ALWAYS" else
+                      f"On {e['on']:g} s, off {e['off']:g} s (every {e['period']:g} s)"), icon="INFO")
 
 
 # ── checks ─────────────────────────────────────────────────────────────────
@@ -951,6 +1092,8 @@ def checks(scene, a):
     if w.fade_end <= w.fade_start:
         out.append(("Fade end should be past Fade start (the waves stop at Fade start)", False))
     out += depth_warnings(w, w.wade, w.swim)
+    if w.liquid == "ELECTRIC":
+        out += electric_warnings(a, scene)
     if o.get(SIG_KEY) and edited(o):
         out.append(("plane edited since generated: fine (its weights stay; Generate again asks before replacing it)",
                     False))
@@ -1145,6 +1288,8 @@ def draw(l, a):
     """The Water panel's body (custom_actors.OG_PT_CaWater)."""
     w = a.water
     l.prop(w, "liquid")
+    if w.liquid == "ELECTRIC":
+        draw_electric(l, a)
     box = l.box()
     box.prop(w, "show_plane", icon="TRIA_DOWN" if w.show_plane else "TRIA_RIGHT", emboss=False)
     if w.show_plane:
@@ -1160,6 +1305,68 @@ def draw(l, a):
     g.label(text="a floater's water (water-actor: Rigid body, ogre-step ...)", icon="BLANK1")
     g.label(text="Its volume: the plane, Volume depth deep (or link a VOL_ mesh)", icon="BLANK1")
     g.label(text="Wade / Swim depth: a placed one can have its own (Water Settings)", icon="BLANK1")
+
+
+def draw_electric(l, a):
+    """The Electric water box (liquid Electric water): when it is on, its colour, sparks and sounds."""
+    w = a.water
+    box = l.box()
+    box.label(text="Electric water", icon="LIGHT_SUN")
+    box.row().prop(w, "el_mode", expand=True)
+    if w.el_mode == "TIMED":
+        c = box.column(align=True)
+        c.prop(w, "el_on"); c.prop(w, "el_off"); c.prop(w, "el_delay")
+    box.prop(w, "el_threshold")
+    c = box.column(align=True)
+    c.prop(w, "el_color"); c.prop(w, "el_glow"); c.prop(w, "el_switch")
+    r = box.row(align=True)
+    r.label(text="Sparks")
+    r.operator("og.ca_pick_part", text=w.el_part or "(none)", icon="PARTICLES").prop = "water.el_part"
+    if w.el_part:
+        box.prop(w, "el_rate")
+    box.prop(w, "el_sound")
+    for t, red in electric_warnings(a):
+        r = box.row(); r.alert = red
+        r.label(text=t, icon="ERROR")
+    g = box.column(); g.enabled = False; g.scale_y = 0.7
+    g.label(text="It shocks Jak while on (the game's 'drown hit: hurts; at the", icon="INFO")
+    g.label(text="last hit point he drowns). Placed: its own times, or follow", icon="BLANK1")
+    g.label(text="a mood effect (Water Settings) to match a lighting", icon="BLANK1")
+
+
+def electric_part_usable(scene, g):
+    """'' when the particle group g can be launched by the generated code, else why not: this .blend's group, an
+    always loaded game group, a level particle file's (loaded with the level), or a game group copied into the
+    level's code (Game particles: Copy, the default)."""
+    if not g:
+        return ""
+    if g in getattr(scene, "og_part_groups", {}):
+        return ""
+    if not g.startswith("group-"):
+        return f"'{g}' isn't a particle group (group-...) nor one of this .blend's"
+    from .custom_actors import GAME_PARTS, part_file
+    if g in GAME_PARTS or part_file(g):
+        return ""
+    try:
+        from .export.particles_export import copy_mode
+        if not copy_mode(scene):
+            return (f"'{g}' (a game level's group) needs Game particles: Copy (Developer Tools) to be copied into "
+                    "the level: no sparks")
+    except Exception:
+        pass
+    return ""
+
+
+def electric_warnings(a, scene=None):
+    """[(text, red)] of an electric water's settings."""
+    w = a.water
+    out = []
+    why = electric_part_usable(scene or bpy.context.scene, w.el_part)
+    if why:
+        out.append((why, False))
+    if w.el_mode == "TIMED" and w.el_off <= 0:
+        out.append(("Off time 0: always on", False))
+    return out
 
 
 def draw_plane(box, a):

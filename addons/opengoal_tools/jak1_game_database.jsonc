@@ -4264,7 +4264,7 @@
         }
       ]
     },
-    {"id": "custom-water", "label": "Water Settings", "description": "A placed Water custom actor's own Wade / Swim depth (og_water_wade / og_water_swim like the Water Volume panel's; unset = the template's). Hand-written panel (panels/actor.py OG_PT_ActorCaWater); written by export/water_gc.py water_lumps, not by the field exporter.", "fields": []},
+    {"id": "custom-water", "label": "Water Settings", "description": "A placed Water custom actor's own Wade / Swim depth (og_water_wade / og_water_swim like the Water Volume panel's; unset = the template's); electric water: its own On / Off time / Offset / Mood threshold (og_water_el_on / _off / _delay / _threshold) and the mood effect it follows (og_water_el_follow: 1 + the palette slot; lumps follow-slot / follow-threshold, else sync / percent). Hand-written panel (panels/actor.py OG_PT_ActorCaWater); written by export/water_gc.py water_lumps, not by the field exporter.", "fields": []},
     {
       "id": "activation",
       "label": "Activation",

@@ -11,11 +11,15 @@ A water plane's default material ("OG Water - <liquid>") takes each texture from
        lava      lava-thicklava (lavatube-vis-tfrag), else lava-floor
        tar       swp-tar (swamp-vis-tfrag)
        mud       mis-quicksand-temp (misty-vis-tfrag)
+       electric  sun-water (sunken-vis-water), else cv-water,  reflects environment-darkwater (sunken-vis-water ...)
   2. a file in this folder (PNG, any size; RGBA for transparency):
-       water.png, mud.png, tar.png, lava.png, dark_eco.png    the liquid's colour texture
-       water_env.png, dark_eco_env.png                        what water / dark eco reflect (an environment map:
-                                                              a sphere map like the game's environment-* textures)
-       water_metal.png, dark_eco_metal.png                    how much they reflect: the BLUE channel (glTF
+       water.png, mud.png, tar.png, lava.png, dark_eco.png,   the liquid's colour texture
+       electric.png
+       water_env.png, dark_eco_env.png, electric_env.png      what water / dark eco / electric water reflect (an
+                                                              environment map: a sphere map like the game's
+                                                              environment-* textures)
+       water_metal.png, dark_eco_metal.png,                   how much they reflect: the BLUE channel (glTF
+       electric_metal.png
                                                               metallic). In game this also replaces the colour
                                                               texture's alpha (about blue / 2: blue 255 = half
                                                               transparent) and the reflection is added x that

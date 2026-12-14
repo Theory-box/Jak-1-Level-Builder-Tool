@@ -52,7 +52,7 @@ TEMPLATES = [("art_group", "Art group", "Only the art group (model, skeleton, an
              ("bridge", "Rope bridge", "A rope bridge (a child of the game's ropebridge): planks on bones that "
                                        "sag and swing under Jak (Make Bridge Rig makes the skeleton, placeholder "
                                        "planks / ropes and the plank collision)"),
-             ("water", "Water", "Water / mud / tar / lava / dark eco (a child of the game's water-vol): a plane with "
+             ("water", "Water", "Water / mud / tar / lava / dark eco / electric water (a child of the game's water-vol): a plane with "
                                 "waves (a grid of bones the code moves like the game's ripples; Generate Water "
                                 "Plane), Jak wades / swims in it, floaters linked to it follow its waves"),
              ("camera", "Camera animation", "A camera art group: a bone named 'camera' (its animations are the "
@@ -384,6 +384,17 @@ def part_props(a):
     """Every particle property its code uses (their level particle files load with the level)."""
     ip, _is, dp, _ds = life_props(a)
     return (ip, dp) + (("button_press_part", "button_down_part") if a.template == "button" else ())
+
+
+def part_groups(a):
+    """The particle groups its code uses (non-empty values): the Idle & Death / Button ones, an electric water's
+    sparks (their level particle files load with the level, game level groups are copied into its code)."""
+    if a.template == "water":
+        w = a.water
+        return [w.el_part] if w.liquid == "ELECTRIC" and w.el_part else []
+    if a.template not in LIFE:
+        return []
+    return [g for g in (getattr(a, p) for p in part_props(a)) if g]
 
 
 def button_presses(a):
@@ -2854,9 +2865,12 @@ class OG_OT_CaPickPart(bpy.types.Operator):
 
     def execute(self, ctx):
         a = active(ctx.scene)
-        if a is None or not hasattr(a, self.prop):
+        *path, last = self.prop.split(".")           # (a sub-record's: "water.el_part")
+        for p in path:
+            a = getattr(a, p, None) if a is not None else None
+        if a is None or not hasattr(a, last):
             return {"CANCELLED"}
-        setattr(a, self.prop, "" if self.group == "__none" else self.group)
+        setattr(a, last, "" if self.group == "__none" else self.group)
         return {"FINISHED"}
 
 

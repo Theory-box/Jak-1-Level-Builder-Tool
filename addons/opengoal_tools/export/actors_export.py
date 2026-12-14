@@ -1603,8 +1603,8 @@ def level_part_objects(scene, objs):
     out = []
     for n in level_models(scene, objs):
         a = CA.actor_by_name(scene, n)
-        if a is not None and a.template in CA.LIFE:
-            for g in (getattr(a, p) for p in CA.part_props(a)):
+        if a is not None:
+            for g in CA.part_groups(a):
                 if g in copied and ca_copies_ok(a):
                     continue                      # (the level's copy: in its code)
                 pf = CA.part_file(g) if g else ""
