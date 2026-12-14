@@ -2344,8 +2344,11 @@ class OG_OT_CaDuplicate(bpy.types.Operator):
 
 
 def actor_objects(a):
-    """The actor's models, armatures and collision objects (every variant's)."""
-    out = []
+    """Everything in the actor's collection tree (models, armatures, collision, helpers like the water center
+    empty), plus every variant's collections and armatures kept elsewhere."""
+    out = list(a.collection.all_objects) if a.collection is not None else []
+    if a.template == "water" and getattr(a.water, "center", None) is not None and a.water.center not in out:
+        out.append(a.water.center)                # (the wave center, wherever it is)
     for k in ("Model", "Collision"):
         c = sub(a, k)
         if c is not None:
@@ -2377,8 +2380,9 @@ def _unselectable(o, vl):
 
 
 class OG_OT_CaSelectActor(bpy.types.Operator):
-    """Select the active custom actor's models, armatures and collision objects (every variant's); the armature
-    (else the first model) becomes active. Hidden / unselectable ones are listed"""
+    """Select everything in the active custom actor's collections (models, armatures, collision, helpers like the
+    water center; every variant's); the armature (else the first model) becomes active. Hidden / unselectable ones
+    are listed"""
     bl_idname = "og.ca_select_actor"
     bl_label = "Select Actor's Objects"
     bl_options = {"REGISTER", "UNDO"}
