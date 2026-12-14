@@ -410,11 +410,15 @@ def _attach_custom_preview(ctx, etype: str, actor_empty: bpy.types.Object) -> bo
     for o in meshes:
         if o.name not in shown.objects:
             shown.objects.link(o)
+    # the export origin: the collection's instance offset, the instance itself on the actor (an offset instance
+    # drew a relationship line from it to the actor)
+    off = CA.origin_point(a)
+    if tuple(shown.instance_offset) != tuple(off):
+        shown.instance_offset = off
     inst = bpy.data.objects.new(f"{actor_empty.name}_preview", None)
     inst.instance_type = "COLLECTION"
     inst.instance_collection = shown
     inst.empty_display_size = 0.01
-    inst.location = -CA.origin_point(a)
     inst.parent = actor_empty
     inst.matrix_parent_inverse = mathutils.Matrix()
     inst[_PREVIEW_PROP] = True
