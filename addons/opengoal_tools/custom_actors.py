@@ -627,6 +627,55 @@ def placed_variant(a, o):
     return v if v in names else names[0]
 
 
+AUTO_SIZE_KEY = "og_ca_auto_size"        # a placed actor's automatic empty size (refreshed while it is unchanged)
+OLD_AUTO_SIZE = 0.5                      # (placed before automatic sizes: the fixed size they got)
+
+
+def placed_empty_size(a, o=None):
+    """A placed actor's empty size, like the vanilla actors' (model_preview._fit_empty_to_mesh): half the largest
+    dimension of its Model meshes (the placed variant's with variants), 2 m with no model / a camera."""
+    from mathutils import Vector
+    if a is None or a.template == "camera":
+        return 2.0
+    if variant_names(a):
+        a = view_of(a, placed_variant(a, o)) or a
+    lo, hi = None, None
+    for m in model_objects(a):
+        if m.type != "MESH" or m.data is None or not len(m.data.polygons):
+            continue
+        mw = m.matrix_world
+        for c in m.bound_box:
+            p = mw @ Vector(c)
+            lo = list(p) if lo is None else [min(x, y) for x, y in zip(lo, p)]
+            hi = list(p) if hi is None else [max(x, y) for x, y in zip(hi, p)]
+    size = max(h - l for h, l in zip(hi, lo)) * 0.5 if lo is not None else 0.0
+    return size if size > 0.001 else 2.0
+
+
+def size_placed_empty(a, o):
+    """Give placed actor o its automatic size (remembered: refresh_placed_sizes keeps a size set by hand)."""
+    s = placed_empty_size(a, o)
+    o.empty_display_size = s
+    o[AUTO_SIZE_KEY] = s
+
+
+def refresh_placed_sizes(a):
+    """After an export: the actor's placed empties still at their automatic size follow the model."""
+    et = clean(a.name)
+    if not et:
+        return 0
+    n = 0
+    for o in bpy.data.objects:
+        if o.type != "EMPTY" or not o.name.startswith(f"ACTOR_{et}_") or o.get("og_preview_mesh"):
+            continue
+        auto = o.get(AUTO_SIZE_KEY, OLD_AUTO_SIZE)
+        if abs(o.empty_display_size - float(auto)) > 1e-4:
+            continue                             # (set by hand: kept)
+        size_placed_empty(a, o)
+        n += 1
+    return n
+
+
 def _rename_track(self, ctx):
     """The list's name field renames the armature's NLA track."""
     a = next((x for x in ctx.scene.og_custom_actors if any(e == self for e in x.anims)), None) if ctx else None
@@ -2604,6 +2653,7 @@ class OG_OT_CaExport(bpy.types.Operator):
                 a.export_sig = export_inputs(a)
                 if not self.glb_only:
                     a.code_sig = code_signature(sc, a)
+                refresh_placed_sizes(a)              # (its placed empties at their automatic size: the new model's)
                 done += 1
         if done:
             from .project_file import record_blend

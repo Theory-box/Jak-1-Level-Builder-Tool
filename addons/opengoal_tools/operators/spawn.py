@@ -277,6 +277,9 @@ def make_actor(ctx, etype, location, name=None, variant=None, variant_sub=None, 
         _sf = spawn_sub_field(etype, variant)
         if _sf and variant_sub:
             o[_sf["key"]] = variant_sub
+    if custom:                       # sized to its model (the placed variant's), like the vanilla actors' previews
+        from .. import custom_actors as _CA
+        _CA.size_placed_empty(_CA.actor_by_name(ctx.scene, etype), o)
     # The selected variant's default field values (e.g. crate contents per
     # type), before the generic default seeding below.
     for _vk, _vv in _db.actor_variant(etype, lambda k, d=None: o.get(k, d)).get("defaults", {}).items():
