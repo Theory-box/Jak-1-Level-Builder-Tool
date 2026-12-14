@@ -252,16 +252,30 @@ def axis_points(lo, hi, spacing):
     return n
 
 
+SMALL_TRANS = 31.99                   # build-actor packs a joint's translation in 6 bytes within 32 m, else 12
+ANIM_FIXED = 2000                     # bytes of the animation's constant data for the non-matrix joints (2128 - 2 x 64)
+
+
+def anim_bytes(xs, ys):
+    """build-actor's constant animation data of the rig (bytes): per wave bone its translation (6 / 12) + quat (8) +
+    scale (6), + the export's end joint (20). Above ANIM_FIXED build-actor stops (fixed sizes)."""
+    return 20 + sum(14 + (6 if abs(x) <= SMALL_TRANS and abs(y) <= SMALL_TRANS else 12) for y in ys for x in xs)
+
+
 def bone_grid(x0, x1, y0, y1, spacing, limit=None):
     """(xs, ys, spacing used): a regular grid of bone positions over the bounds, at least 2 x 2, at most `limit`
-    bones (default MAX_BONES - 1: the root is one), the spacing grown until it fits."""
+    bones (default MAX_BONES - 1: the root is one) and within build-actor's animation data (anim_bytes: bones
+    over 32 m from the root take more), the spacing grown until it fits."""
     from .custom_actors import MAX_BONES
     limit = limit or (MAX_BONES - 1)
     s = max(spacing, 1e-3)
     for _ in range(400):
         nx, ny = axis_points(x0, x1, s), axis_points(y0, y1, s)
         if nx * ny <= limit:
-            break
+            xs = [x0 + (x1 - x0) * i / (nx - 1) for i in range(nx)]
+            ys = [y0 + (y1 - y0) * j / (ny - 1) for j in range(ny)]
+            if anim_bytes(xs, ys) <= ANIM_FIXED:
+                break
         s *= 1.05
     xs = [x0 + (x1 - x0) * i / (nx - 1) for i in range(nx)]
     ys = [y0 + (y1 - y0) * j / (ny - 1) for j in range(ny)]
@@ -448,6 +462,41 @@ def bone_spacing(a):
     return (xs[1] - xs[0] if len(xs) > 1 else 0.0), (ys[1] - ys[0] if len(ys) > 1 else 0.0)
 
 
+REST_TRACK = "idle"
+
+
+def rest_track(arm, n):
+    """The rig's NLA track 'idle': every bone at rest (2 frames, constant). The code plays it (the skeleton's
+    frame the waves move); without an animation build-actor writes none and the joints read garbage."""
+    ad = arm.animation_data or arm.animation_data_create()
+    for t in list(ad.nla_tracks):
+        if t.name == REST_TRACK or any(s.action is not None and s.action.get(WATER_KEY) for s in t.strips):
+            ad.nla_tracks.remove(t)
+    old = bpy.data.actions.get(f"{n}-idle")
+    if old is not None and old.get(WATER_KEY) and old.users == 0:
+        bpy.data.actions.remove(old)
+    act = bpy.data.actions.new(f"{n}-idle")
+    act[WATER_KEY] = True
+    act.use_fake_user = False
+    prev = ad.action
+    ad.action = act
+    try:
+        for pb in arm.pose.bones:
+            pb.location = (0.0, 0.0, 0.0)
+            pb.rotation_mode = "QUATERNION"
+            pb.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+            pb.scale = (1.0, 1.0, 1.0)
+            for f in (1, 2):
+                for path in ("location", "rotation_quaternion", "scale"):
+                    pb.keyframe_insert(path, frame=f, group=pb.name)
+    finally:
+        ad.action = prev
+    t = ad.nla_tracks.new()
+    t.name = REST_TRACK
+    t.strips.new(REST_TRACK, 1, act)
+    return t
+
+
 # ── checks ─────────────────────────────────────────────────────────────────
 
 def checks(scene, a):
@@ -462,6 +511,14 @@ def checks(scene, a):
     if arm.data.bones.get(ROOT_BONE) is None or any(b.parent is None or b.parent.name != ROOT_BONE
                                                     for b in rig_bones(arm)):
         out.append(("the wave bones must be children of the 'root' bone (Generate Water Plane again)", True))
+    from .custom_actors import export_tracks
+    if not export_tracks(a):
+        out.append(("no animation exported: the rig's 'idle' track (its rest pose) is missing or unticked "
+                    "(Generate Water Plane again)", True))
+    if 20 + sum(14 + (6 if abs(b.head_local.x) <= SMALL_TRANS and abs(b.head_local.y) <= SMALL_TRANS else 12)
+                for b in rig_bones(arm)) > ANIM_FIXED:
+        out.append(("too many wave bones for build-actor (bones over 32 m from the root take more room): "
+                    "Generate Water Plane again", True))
     if a.origin != "ARMATURE":
         out.append(("Export origin should be the armature's position (the bones' grid is relative to it)", False))
     if not used_waves(w):
@@ -613,6 +670,7 @@ class OG_OT_CaWaterPlane(bpy.types.Operator):
                 g.add([v.index], wt, "REPLACE")
         mod = next((m for m in o.modifiers if m.type == "ARMATURE"), None) or o.modifiers.new("Armature", "ARMATURE")
         mod.object = arm
+        rest_track(arm, n)
         a.armature = arm
         a.origin = "ARMATURE"
         try:
