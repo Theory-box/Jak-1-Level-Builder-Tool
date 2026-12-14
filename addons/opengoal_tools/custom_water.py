@@ -137,8 +137,9 @@ class OGCaWater(bpy.types.PropertyGroup):
     swim: FloatProperty(name="Swim depth (m)", default=1.0, min=0.0,
                         description="Jak swims this deep under the surface (0: no swimming)")
     depth: FloatProperty(name="Volume depth (m)", default=4.0, min=0.1,
-                         description="The water volume reaches this far below the surface (2 m above it): Jak "
-                                     "is in the water inside it. A VOL_ mesh linked to a placed one replaces it")
+                         description="The water volume reaches this far below the surface (its top: the surface): "
+                                     "Jak is in the water while his feet are inside it. A VOL_ mesh linked to a "
+                                     "placed one replaces it")
     waves: CollectionProperty(type=OGCaWave)
     wave_count: IntProperty(name="Waves", default=3, min=0, max=MAX_WAVES, update=_bump)
     global_scale: FloatProperty(name="Global scale (m)", default=0.75, min=0.0, max=20.0,
@@ -536,6 +537,10 @@ def checks(scene, a):
         out.append(("Fade end should be past Fade start (the waves stop at Fade start)", False))
     if w.wade <= 0 and w.swim <= 0 and w.liquid not in ("LAVA", "DARK_ECO"):
         out.append(("Wade and Swim depth 0: Jak neither wades nor swims in it", False))
+    if w.swim > 0 and max_height(w) >= w.swim:
+        out.append((f"waves up to {max_height(w):.2f} m, Swim depth {w.swim:.2f} m: swimming on a crest Jak leaves the "
+                    "volume (its top is the surface): lower Global scale, a deeper Swim depth, or link a VOL_ mesh",
+                    False))
     if w.liquid in ("MUD", "TAR") and w.swim > 0:
         out.append((f"{label(w.liquid)}: the game's only lets Jak wade (Swim depth 0)", False))
     if o.get(SIG_KEY) and edited(o):

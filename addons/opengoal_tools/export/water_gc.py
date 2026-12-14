@@ -14,15 +14,15 @@ Its process heap: an entity's process gets its type's entity-info heap size, cac
 water-vol's (3 KB: the skeleton's nodes / bones didn't fit, process-drawable-art-error "memory"), so the code points
 that slot at its own entity-info sized for its bones (in game: 100 bones -> 17 KB).
 Lumps (water_lumps, export/actors.py): water-height = the placed height, the template's wade / swim depths and its
-liquid's flags; attack-event (lava / dark eco); vol = a box over the plane, Volume depth deep, 2 m above, unless a
-VOL_ mesh is linked.
+liquid's flags; attack-event (lava / dark eco); vol = a box over the plane from its surface (the water-height) down
+Volume depth, unless a VOL_ mesh is linked (the game tests Jak's position, his feet, against it).
 """
 from __future__ import annotations
 
 import math
 
 M = 4096.0
-ABOVE = 2.0                 # the volume reaches this far above the surface (m)
+ABOVE = 0.0                 # the volume's top above the surface (m): the surface itself (the water-height lump)
 
 
 def _f(x):
