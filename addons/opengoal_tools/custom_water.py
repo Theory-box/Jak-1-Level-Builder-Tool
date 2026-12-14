@@ -74,7 +74,7 @@ PRESETS = {
 }
 # default materials: (base colour, highlight colour, alpha: < 1 = alpha blended; only water: the game's only
 # see-through liquid)
-LOOKS = {"WATER": ((0.05, 0.28, 0.40), (0.38, 0.70, 0.80), 0.6),
+LOOKS = {"WATER": ((0.07, 0.36, 0.46), (0.40, 0.76, 0.84), 0.6),
          "MUD": ((0.22, 0.14, 0.07), (0.36, 0.25, 0.13), 1.0),
          "TAR": ((0.02, 0.02, 0.025), (0.12, 0.12, 0.14), 1.0),
          "LAVA": ((0.75, 0.12, 0.01), (1.0, 0.7, 0.1), 1.0),
@@ -317,8 +317,35 @@ def height(w, gx, gz, t, center=(0.0, 0.0)):
         else:
             p = (gx * d[0] + gz * d[1]) / L - v * t / L
         h += s * math.cos(2 * math.pi * p)
-    pulse = (1.0 + math.cos(2 * math.pi * 5.0 * ((t * 300.0) % 65536) / 65536.0) ** 2) if w.pulse else 1.0
-    return max(-127.0, min(127.0, h)) / 128.0 * w.global_scale * pulse
+    return max(-127.0, min(127.0, h)) / 128.0 * w.global_scale * _pulse(w, t)
+
+
+def _pulse(w, t):
+    return (1.0 + math.cos(2 * math.pi * 5.0 * ((t * 300.0) % 65536) / 65536.0) ** 2) if w.pulse else 1.0
+
+
+def slope(w, gx, gz, t, center=(0.0, 0.0)):
+    """Python reference of the waves' slope (dh/dx, dh/dz) at plane-local game x / z, t seconds (no fade): the
+    analytic derivative the GOAL's <name>-wave-slope tilts the bones by ((0, 0) where the sum is clamped)."""
+    h = sx = sz = 0.0
+    for (s, L, d, v), (ox, oz) in zip(wave_terms(w), ring_offsets(w)):
+        if _radial(w):
+            dx, dz = gx - center[0] - ox, gz - center[1] - oz
+            r = max(math.hypot(dx, dz), 1e-3)
+            sg = 1.0 if w.direction == "CENTER_OUT" else -1.0
+            p = sg * r / L - v * t / L
+            px, pz = sg * dx / r / L, sg * dz / r / L
+        else:
+            p = (gx * d[0] + gz * d[1]) / L - v * t / L
+            px, pz = d[0] / L, d[1] / L
+        h += s * math.cos(2 * math.pi * p)
+        k = -s * math.sin(2 * math.pi * p) * 2 * math.pi
+        sx += k * px
+        sz += k * pz
+    if abs(h) >= 127.0:
+        return 0.0, 0.0
+    f = w.global_scale / 128.0 * _pulse(w, t)
+    return sx * f, sz * f
 
 
 # ── the bone grid and weights ──────────────────────────────────────────────

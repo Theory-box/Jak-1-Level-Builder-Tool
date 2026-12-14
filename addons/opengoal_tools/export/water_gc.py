@@ -5,7 +5,9 @@ with the game's water actors), drawn with its art group. Each frame:
   - <name>-tick: the waves' phases from the clock (each wave's period), their fade by the camera's distance to the
     plane (Fade start / end), the dark eco pulse, hidden when the camera is 2 m under the surface (like water-anim);
   - the skeleton's prebind function moves each wave bone (the root's children) up / down by <name>-wave at its world
-    x / z (the game's ripple formula: the waves' sum clamped to 127, x global scale / 128);
+    x / z (the game's ripple formula: the waves' sum clamped to 127, x global scale / 128) and turns it to the
+    surface's slope there (<name>-wave-slope: the formula's derivative), so the skinned normals (the env map's
+    reflection) follow the waves;
   - get-ripple-height (floaters: rigid bodies, ogre-steps ... linked to it) = the water height + <name>-wave;
   - update! (water-vol's, every frame): while Jak is in its volume his water's base height is the wave height under
     him (use-ripple-offset stays off: that one needs the game's ripple data), and Pushes Jak moves him along the waves
@@ -92,6 +94,41 @@ def water_gc(scene, a):
         out += ["  (if (= (-> this wv-amp) 0.0)",
                 "    0.0",
                 f"    (* (fmax -127.0 (fmin 127.0 {body})) (-> this wv-amp))))"]
+    # ---- the same + its slope (the bones' tilt): d/dx of s cos(p) = -s sin(p) dp/dx (rotation units: x 2 pi / 65536)
+    out += [f"(defun {n}-wave-slope ((this {n}) (x float) (z float) (g vector))",
+            "  \"The waves' height (game units) at world x z, and in g x / z its slope (dh/dx, dh/dz; 0 where clamped).\"",
+            "  (set! (-> g x) 0.0)",
+            "  (set! (-> g z) 0.0)"]
+    if not terms:
+        out += ["  0.0)"]
+    else:
+        binds = []
+        for i, (s, L, d, v) in enumerate(terms):
+            if radial:
+                binds += [f"(dx{i} (- x (-> this wv-cx {i})))", f"(dz{i} (- z (-> this wv-cz {i})))",
+                          f"(r{i} (sqrtf (+ (* dx{i} dx{i}) (* dz{i} dz{i}))))",
+                          f"(p{i} (+ (-> this wv-offs {i}) (* r{i} (-> this wv-xmul {i}))))"]
+            else:
+                binds += [f"(p{i} (+ (-> this wv-offs {i}) (* x (-> this wv-xmul {i})) (* z (-> this wv-zmul {i}))))"]
+        hsum = " ".join(f"(* {_f(s)} (cos p{i}))" for i, (s, L, d, v) in enumerate(terms))
+        binds.append(f"(h (+ {hsum} 0.0))")
+        if radial:      # (dp/dx = xmul dx / r: the sine terms over r, x dx / dz)
+            qs = [f"(q{i} (/ (* {_f(s)} (sin p{i}) (-> this wv-xmul {i})) (fmax r{i} 4.0)))"
+                  for i, (s, L, d, v) in enumerate(terms)]
+            gx = " ".join(f"(* q{i} dx{i})" for i in range(len(terms)))
+            gz = " ".join(f"(* q{i} dz{i})" for i in range(len(terms)))
+        else:
+            qs = [f"(q{i} (* {_f(s)} (sin p{i})))" for i, (s, L, d, v) in enumerate(terms)]
+            gx = " ".join(f"(* q{i} (-> this wv-xmul {i}))" for i in range(len(terms)))
+            gz = " ".join(f"(* q{i} (-> this wv-zmul {i}))" for i in range(len(terms)))
+        out += ["  (if (= (-> this wv-amp) 0.0)",
+                "    0.0",
+                "    (let* (" + "\n           ".join(binds) + ")",
+                "      (when (< (fabs h) 127.0)",
+                f"        (let* (" + "\n               ".join(qs + ["(k (* -0.0000958738 (-> this wv-amp)))"]) + ")",
+                f"          (set! (-> g x) (* k (+ {gx} 0.0)))",
+                f"          (set! (-> g z) (* k (+ {gz} 0.0)))))",
+                "      (* (fmax -127.0 (fmin 127.0 h)) (-> this wv-amp)))))"]
     # ---- each frame: phases, fade, pulse, hidden under the surface
     out += [f"(defbehavior {n}-tick {n} ()",
             "  (let ((tt (the float (logand (current-time) #xffffff))))"]
@@ -114,18 +151,35 @@ def water_gc(scene, a):
             "    (logclear! (-> self draw status) (draw-status hidden)))",
             "  (none))"]
     # ---- the bones: each child of the root joint up / down by the wave at its place
+    # (+ tilted to the surface: the bone's up turned to the normal (-dh/dx, 1, -dh/dz), in the plane's frame; the
+    # skinning turns the vertex normals with it, so the reflection moves with the waves. Turned about the bone
+    # itself: its height stays the wave's)
     out += [f"(defun {n}-prebind ((arg0 pointer) (arg1 int) (arg2 process-drawable))",
-            "  \"Skeleton prebind: the wave bones' local y + the wave height (their frame: arg0 + 128 + 48 j).\"",
+            "  \"Skeleton prebind: the wave bones' local y + the wave height, turned to its slope (frame: arg0 + 128 + 48 j).\"",
             f"  (let ((this (the-as {n} arg2)))",
             "    (when (!= (-> this wv-amp) 0.0)",
             "      (let ((root-cs (-> this node-list data 2))",
-            "            (p (new 'stack-no-clear 'vector)))",
+            "            (p (new 'stack-no-clear 'vector))",
+            "            (g (new 'stack-no-clear 'vector))",
+            "            (qi (quaternion-conjugate! (new 'stack-no-clear 'quaternion) (-> this root quat))))",
             "        (dotimes (j (-> this draw mgeo num-joints))",
             "          (when (= (-> this node-list data (+ j 3) parent) root-cs)",
             "            (let ((tq (the-as transformq (&+ arg0 (+ 128 (* 48 j))))))",
             "              (set-vector! p (-> tq trans x) 0.0 (-> tq trans z) 1.0)",
             "              (vector-orient-by-quat! p p (-> this root quat))",
-            f"              (+! (-> tq trans y) ({n}-wave this (+ (-> p x) (-> this root trans x)) (+ (-> p z) (-> this root trans z))))))))))",
+            f"              (+! (-> tq trans y) ({n}-wave-slope this (+ (-> p x) (-> this root trans x)) (+ (-> p z) (-> this root trans z)) g))",
+            "              (set! (-> g y) 0.0)",
+            "              (vector-orient-by-quat! g g qi)",
+            "              ;; unit normal n = (-gx, 1, -gz) / l; the turn from up to n: quat (n.z, 0, -n.x, 1 + n.y) normalized",
+            "              (let* ((il (/ 1.0 (sqrtf (+ 1.0 (* (-> g x) (-> g x)) (* (-> g z) (-> g z))))))",
+            "                     (qx (- (* (-> g z) il)))",
+            "                     (qz (* (-> g x) il))",
+            "                     (qw (+ 1.0 il))",
+            "                     (iq (/ 1.0 (sqrtf (+ (* qx qx) (* qz qz) (* qw qw))))))",
+            "                (set! (-> tq quat x) (* qx iq))",
+            "                (set! (-> tq quat y) 0.0)",
+            "                (set! (-> tq quat z) (* qz iq))",
+            "                (set! (-> tq quat w) (* qw iq)))))))))",
             "  0",
             "  (none))"]
     out += [f"(defmethod get-ripple-height ((this {n}) (arg0 vector))",
