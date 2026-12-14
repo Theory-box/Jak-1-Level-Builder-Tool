@@ -60,17 +60,19 @@ LIQUID_CODE_FLAG = {"MUD": "mud", "LAVA": "lava", "DARK_ECO": "dark-eco"}
 #   tar: no rippling tar in the game: mud's waves, slower and lower
 #   lava: ogre-obs.gc ripple-for-ogre-lava (2048, the ogre lava's 4 m grid; no fade: 100-150 m here)
 #   dark eco: dark-eco-pool.gc ripple-for-misty-dark-eco-pool (1.5 m x (1 + cos^2): the pulse; fade 40-60 m)
+# Volume depth: 10 m for all (shallower volumes let a falling Jak drop through their bottom)
+VOL_DEPTH = 10.0
 PRESETS = {
     "WATER": dict(waves=((40, 1, 0, 1.5), (40, -1, 1, 1.5), (20, 5, 3, 0.75)), scale=0.75, cell=2.0,
-                  fade=(40.0, 60.0), wade=0.5, swim=1.0, depth=4.0, pulse=False),
+                  fade=(40.0, 60.0), wade=0.5, swim=1.0, depth=VOL_DEPTH, pulse=False),
     "MUD": dict(waves=((40, 1, 0, 1.5), (40, -1, 1, 1.5), (20, 5, 3, 0.75)), scale=0.75, cell=2.0,
-                fade=(100.0, 150.0), wade=0.5, swim=0.0, depth=2.0, pulse=False),
+                fade=(100.0, 150.0), wade=0.5, swim=0.0, depth=VOL_DEPTH, pulse=False),
     "TAR": dict(waves=((40, 1, 0, 0.5), (40, -1, 1, 0.5), (20, 5, 3, 0.25)), scale=0.25, cell=2.0,
-                fade=(40.0, 60.0), wade=0.5, swim=0.0, depth=2.0, pulse=False),
+                fade=(40.0, 60.0), wade=0.5, swim=0.0, depth=VOL_DEPTH, pulse=False),
     "LAVA": dict(waves=((40, 2, 0, 3.0), (40, -2, 2, 1.8)), scale=0.5, cell=4.0,
-                 fade=(100.0, 150.0), wade=0.0, swim=1.0, depth=4.0, pulse=False),
+                 fade=(100.0, 150.0), wade=0.0, swim=1.0, depth=VOL_DEPTH, pulse=False),
     "DARK_ECO": dict(waves=((40, 2, 0, 0.5), (15, -2, 2, 2.0), (3, 5, 3, 2.0)), scale=1.5, cell=2.0,
-                     fade=(40.0, 60.0), wade=0.0, swim=1.0, depth=4.0, pulse=True),
+                     fade=(40.0, 60.0), wade=0.0, swim=1.0, depth=VOL_DEPTH, pulse=True),
 }
 # default materials: (base colour, highlight colour, alpha: < 1 = alpha blended; only water: the game's only
 # see-through liquid)
@@ -162,7 +164,7 @@ class OGCaWater(bpy.types.PropertyGroup):
                         description="Jak wades this deep (0: no wading)")
     swim: FloatProperty(name="Swim depth (m)", default=1.0, min=0.0,
                         description="Jak swims this deep under the surface (0: no swimming)")
-    depth: FloatProperty(name="Volume depth (m)", default=4.0, min=0.1,
+    depth: FloatProperty(name="Volume depth (m)", default=VOL_DEPTH, min=0.1,
                          description="The water volume reaches this far below the surface (its top: the surface): "
                                      "Jak is in the water while his feet are inside it. A VOL_ mesh linked to a "
                                      "placed one replaces it")
@@ -197,11 +199,14 @@ class OGCaWater(bpy.types.PropertyGroup):
                                         "moves / turns with each placed one)")
     push: FloatProperty(name="Pushes Jak", default=0.0, min=0.0, max=10.0,
                         description="Pushes Jak along the waves while he is in it: 1 = the waves' speed (Random: "
-                                    "their average drift), 0 = no push")
+                                    "their average drift), 0 = no push. It fades with his depth: none until he "
+                                    "wades, growing from Wade to Swim depth, full when deeper / swimming")
     pulse: BoolProperty(name="Pulse", default=False,
                         description="The waves' height swells and calms (x 1 to 2, about 22 s) like the game's dark "
                                     "eco pools")
     show_waves: BoolProperty(name="Wave settings", default=True)
+    show_plane: BoolProperty(name="Plane", default=True,
+                             description="The plane's settings (closes once Generate Water Plane made it)")
 
 
 def ensure_waves(w):
@@ -992,6 +997,7 @@ class OG_OT_CaWaterPlane(bpy.types.Operator):
         rest_track(arm, n)
         a.armature = arm
         a.origin = "ARMATURE"
+        w.show_plane = False                              # (its fold closes: the plane is made)
         try:
             from .custom_actors import sync_anims, bump
             sync_anims(a)
@@ -1051,11 +1057,29 @@ def draw(l, a):
     w = a.water
     l.prop(w, "liquid")
     box = l.box()
-    box.label(text="Plane", icon="MESH_GRID")
+    box.prop(w, "show_plane", icon="TRIA_DOWN" if w.show_plane else "TRIA_RIGHT", emboss=False)
+    if w.show_plane:
+        draw_plane(box, a)
+    box = l.box()
+    box.label(text="Jak in it", icon="MOD_FLUIDSIM")
+    c = box.column(align=True)
+    c.prop(w, "wade"); c.prop(w, "swim"); c.prop(w, "depth")
+    draw_waves(l, w)
+    g = l.column(); g.enabled = False; g.scale_y = 0.7
+    g.label(text="Placed: Jak wades / swims at the waves' height; link it as", icon="INFO")
+    g.label(text="a floater's water (water-actor: Rigid body, ogre-step ...)", icon="BLANK1")
+    g.label(text="Its volume: the plane, Volume depth deep (or link a VOL_ mesh)", icon="BLANK1")
+
+
+def draw_plane(box, a):
+    """The Plane fold: size, resolutions, Reflection, Generate Water Plane and its notes."""
+    w = a.water
     c = box.column(align=True)
     c.prop(w, "size_x"); c.prop(w, "size_y")
     c = box.column(align=True)
     c.prop(w, "mesh_res"); c.prop(w, "wave_res")
+    if w.liquid in ENV_LIQUIDS:
+        box.prop(w, "reflection", slider=True)
     box.operator("og.ca_water_plane", icon="MOD_OCEAN")
     o = water_mesh(a)
     g = box.column(); g.enabled = False; g.scale_y = 0.7
@@ -1077,13 +1101,12 @@ def draw(l, a):
         g.label(text="Specular Tint texture (what: an environment map). In game", icon="BLANK1")
         g.label(text="the metallic map's blue replaces the colour's alpha (~blue / 2):", icon="BLANK1")
         g.label(text="water that opaque, dark eco opaque (only its reflection)", icon="BLANK1")
-        box.prop(w, "reflection", slider=True)
     g.label(text="(game textures: decompile with textures; else textures/water in", icon="BLANK1")
     g.label(text="the add-on's folder, see its README.txt; else generated)", icon="BLANK1")
-    box = l.box()
-    box.label(text="Jak in it", icon="MOD_FLUIDSIM")
-    c = box.column(align=True)
-    c.prop(w, "wade"); c.prop(w, "swim"); c.prop(w, "depth")
+
+
+def draw_waves(l, w):
+    """The Wave settings fold."""
     box = l.box()
     r = box.row(align=True)
     r.prop(w, "show_waves", icon="TRIA_DOWN" if w.show_waves else "TRIA_RIGHT", emboss=False)
@@ -1134,10 +1157,6 @@ def draw(l, a):
         box.prop(w, "pulse")
         g = box.column(); g.enabled = False; g.scale_y = 0.7
         g.label(text=f"Highest: {max_height(w):.2f} m (the game's ripple waves; up / down only)", icon="INFO")
-    g = l.column(); g.enabled = False; g.scale_y = 0.7
-    g.label(text="Placed: Jak wades / swims at the waves' height; link it as", icon="INFO")
-    g.label(text="a floater's water (water-actor: Rigid body, ogre-step ...)", icon="BLANK1")
-    g.label(text="Its volume: the plane, Volume depth deep (or link a VOL_ mesh)", icon="BLANK1")
 
 
 CLASSES = (OGCaWave, OGCaWater)

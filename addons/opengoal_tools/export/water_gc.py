@@ -13,7 +13,8 @@ with the game's water actors), drawn with its art group. Each frame:
   - get-ripple-height (floaters: rigid bodies, ogre-steps ... linked to it) = the water height + <name>-wave;
   - update! (water-vol's, every frame): while Jak is in its volume his water's base height is the wave height under
     him (use-ripple-offset stays off: that one needs the game's ripple data), and Pushes Jak moves him along the waves
-    while he touches it (like the whirlpool).
+    while he touches it (like the whirlpool), faded by his depth under the surface: 0 above the wade depth, wade ->
+    swim depth 0 -> full, full deeper / swimming.
 Its process heap: an entity's process gets its type's entity-info heap size, cached in method-table 13 and copied from
 water-vol's (3 KB: the skeleton's nodes / bones didn't fit, process-drawable-art-error "memory"), so the code points
 that slot at its own entity-info sized for its bones (in game: 100 bones -> 17 KB).
@@ -221,19 +222,26 @@ def water_gc(scene, a):
             "  (when (and *target* (= (handle->process (-> this target)) *target*))",
             "    (set! (-> *target* water base-height) (get-ripple-height this (-> *target* control trans)))"]
     if push > 0:
+        # (k: the push's share by his depth under the surface here (his water base height - his feet): 0 above the
+        # wade depth, wade -> swim depth 0 -> 1, 1 deeper / swimming)
         out += ["    (when (logtest? (-> *target* water flag) (water-flag touch-water))",
-                "      (let ((v (new 'stack-no-clear 'vector))",
-                "            (cs (-> *target* control)))"]
+                "      (let* ((v (new 'stack-no-clear 'vector))",
+                "             (cs (-> *target* control))",
+                "             (dp (- (-> *target* water base-height) (-> cs trans y)))",
+                "             (k (cond ((logtest? (-> *target* water flag) (water-flag swimming)) 1.0)",
+                "                      ((< dp (-> this wade-height)) 0.0)",
+                "                      ((>= dp (-> this swim-height)) 1.0)",
+                "                      (else (/ (- dp (-> this wade-height)) (- (-> this swim-height) (-> this wade-height)))))))"]
         if radial:
             # along the radius (outward: Center out, inward: Center in), not right at the center
             ps = sign * push * w.speed * M
             out += ["        (vector-! v (-> cs trans) (-> this wv-center))",
                     "        (set! (-> v y) 0.0)",
-                    "        (when (< 409.6 (vector-length v))",
-                    f"          (vector-normalize! v {_f(ps)})"]
+                    "        (when (and (< 0.0 k) (< 409.6 (vector-length v)))",
+                    f"          (vector-normalize! v (* k {_f(ps)}))"]
         else:
-            out += ["        (set! (-> v quad) (-> this wv-push quad))",
-                    "        (when #t"]
+            out += ["        (when (< 0.0 k)",
+                    "          (vector-float*! v (-> this wv-push) k)"]
         out += ["          (fill-cache-for-shape! cs 8192.0 (-> cs root-prim collide-with))",
                 "          (let ((st (-> cs status))) (integrate-and-collide! cs v) (set! (-> cs status) st)))))"]
     out[-1] += ")"
