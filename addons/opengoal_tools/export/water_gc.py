@@ -52,7 +52,10 @@ def water_gc(scene, a):
     nodes = (len(arm.data.bones) if arm is not None and arm.type == "ARMATURE" else CA.MAX_BONES) + 4
     heap = -(-(4096 + 128 * nodes) // 1024) * 1024     # (+ 3 nodes: the game's, + 1: the GLB's end joint)
     out = ["", f";; ---- custom actor {n} (OpenGOAL Actors tab: Water, {CW.label(w.liquid).lower()}) ----",
-           f";; {len(terms)} wave(s), {w.direction.lower().replace('_', ' ')} direction; height = the water height + clamp(sum scale cos(phase), 127) x {_f(w.global_scale)} m / 128"
+           f";; {len(terms)} wave(s), {w.direction.lower().replace('_', ' ')} direction"
+           + ("" if w.direction == "RANDOM" else f" (spread {math.degrees(w.spread):.0f} deg"
+              + (f", spiral arms {CW.center_arms(w, CW.spiral_radius(a))})" if radial else ")"))
+           + f"; height = the water height + clamp(sum scale cos(phase), 127) x {_f(w.global_scale)} m / 128"
            + (" x the pulse" if w.pulse else ""),
            f"(deftype {n} (water-vol)",
            "  ((wv-offs   float 4)            ; each wave's phase now (rotation units)",
@@ -70,9 +73,11 @@ def water_gc(scene, a):
            f"(set! (-> {n} method-table 13)",
            f"      (the-as function (new 'static 'entity-info :package \"game\" :art-group '() :pool '*16k-dead-pool* :heap-size {heap})))"]
     # ---- the wave height at a world x / z
+    arms = CW.center_arms(w, CW.spiral_radius(a)) if radial else [0] * len(terms)
     sum_terms = []
     for i, (s, L, d, v) in enumerate(terms):
-        arg = (f"(* r (-> this wv-xmul {i}))" if radial else
+        # (Center: the radius, + the spiral's arms x the angle round the center, rotation units)
+        arg = ((f"(* r (-> this wv-xmul {i}))" + (f" (* {_f(arms[i])} th)" if arms[i] else "")) if radial else
                f"(* x (-> this wv-xmul {i})) (* z (-> this wv-zmul {i}))")
         sum_terms.append(f"(* {_f(s)} (cos (+ (-> this wv-offs {i}) {arg})))")
     out += [f"(defun {n}-wave ((this {n}) (x float) (z float))",
@@ -81,7 +86,11 @@ def water_gc(scene, a):
         out += ["  0.0)"]
     else:
         body = (f"(+ {' '.join(sum_terms)})" if len(sum_terms) > 1 else sum_terms[0])
-        if radial:
+        if radial and any(arms):
+            body = ("(let* ((dx (- x (-> this wv-center x))) (dz (- z (-> this wv-center z)))"
+                    " (r (sqrtf (+ (* dx dx) (* dz dz)))) (th (atan dz dx)))"
+                    f"\n      {body})")
+        elif radial:
             body = (f"(let ((r (sqrtf (+ (square (- x (-> this wv-center x))) (square (- z (-> this wv-center z)))))))"
                     f"\n      {body})")
         out += ["  (if (= (-> this wv-amp) 0.0)",
@@ -181,7 +190,8 @@ def water_gc(scene, a):
                 "    (vector+! (-> this wv-center) (-> this root trans) v)"]
     elif push > 0:
         if w.direction == "ANGLE":
-            px, pz = terms[0][2][0] * w.speed, terms[0][2][1] * w.speed
+            dx, dz = CW.main_direction(w)                 # (the main direction: the waves spread round it)
+            px, pz = dx * w.speed, dz * w.speed
         else:
             px, pz = CW.drift(w)
         out += [f"    (set-vector! v {_f(px * push * M)} 0.0 {_f(pz * push * M)} 1.0)",
