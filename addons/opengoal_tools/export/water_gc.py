@@ -326,8 +326,10 @@ def water_lumps(o, etype, has_vol=False):
     w = a.water
     loc = o.matrix_world.translation
     flags = " ".join(CW.LIQUID_FLAGS.get(w.liquid, ("wt02", "wt03")))
+    # (6th value: bottom-height, the water's floor under the surface for a diving Jak (collide-cache: base-height -
+    # bottom-height; the game's default is 8 m): kept 0.5 m inside the volume, else a dive left it and he fell through)
     out = {"water-height": ["water-height", round(loc.z, 4), round(w.wade, 4), round(w.swim, 4),
-                            f"(water-flags {flags})"]}
+                            f"(water-flags {flags})", round(max(0.5, w.depth - 0.5), 4)]}
     att = CW.LIQUID_ATTACK.get(w.liquid)
     if att:
         out["attack-event"] = "'" + att
