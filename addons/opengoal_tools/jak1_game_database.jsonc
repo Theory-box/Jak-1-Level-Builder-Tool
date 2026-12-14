@@ -4990,9 +4990,10 @@
             {
               "lump_key": "water-actor",
               "slot": 0,
-              "label": "Water to float on (a Water Anim; empty = ocean height)",
+              "label": "Water to float on (a Water Anim or a Water custom actor; empty = ocean height)",
               "accepts": [
-                "water-anim"
+                "water-anim",
+                "custom-water-actor"
               ],
               "required": false
             }
@@ -5000,6 +5001,14 @@
         }
       ],
       "description": "OpenGOAL Actors tab Rigid body custom actors floating on the ocean / a water actor: their water-actor link."
+    },
+    {
+      "etype": "custom-water-actor",
+      "parent": "process",
+      "panels": [
+        {"panel": "water", "show-panel": false, "export": false}
+      ],
+      "description": "OpenGOAL Actors tab Water custom actors (children of the game's water-vol): their water-height, attack-event and vol lumps come from the template (export/water_gc.py water_lumps: placed height, the template's depths and liquid, a volume from the plane unless a VOL_ mesh is linked), not from the Water Volume panel. Floaters' water-actor links accept it."
     },
     {
       "etype": "process-drawable",
@@ -7069,9 +7078,10 @@
             {
               "lump_key": "water-actor",
               "slot": 0,
-              "label": "Mud surface (a Water Anim; empty = its own height - 0.5 m)",
+              "label": "Mud surface (a Water Anim or a Water custom actor; empty = its own height - 0.5 m)",
               "accepts": [
-                "water-anim"
+                "water-anim",
+                "custom-water-actor"
               ],
               "required": false
             }
@@ -12727,9 +12737,10 @@
             {
               "lump_key": "water-actor",
               "slot": 0,
-              "label": "Water to float on (a Water Anim; empty = ocean height)",
+              "label": "Water to float on (a Water Anim or a Water custom actor; empty = ocean height)",
               "accepts": [
-                "water-anim"
+                "water-anim",
+                "custom-water-actor"
               ],
               "required": false
             }
@@ -15326,9 +15337,10 @@
             {
               "lump_key": "alt-actor",
               "slot": 0,
-              "label": "Water for splashes (a Water Anim; leave empty for none)",
+              "label": "Water for splashes (a Water Anim or a Water custom actor; leave empty for none)",
               "accepts": [
-                "water-anim"
+                "water-anim",
+                "custom-water-actor"
               ],
               "required": false
             },
@@ -15718,9 +15730,10 @@
             {
               "lump_key": "water-actor",
               "slot": 0,
-              "label": "Water to float on (a Water Anim; empty = ocean height)",
+              "label": "Water to float on (a Water Anim or a Water custom actor; empty = ocean height)",
               "accepts": [
-                "water-anim"
+                "water-anim",
+                "custom-water-actor"
               ],
               "required": false
             }
@@ -15821,9 +15834,10 @@
             {
               "lump_key": "water-actor",
               "slot": 0,
-              "label": "Water to float on (a Water Anim; empty = ocean height)",
+              "label": "Water to float on (a Water Anim or a Water custom actor; empty = ocean height)",
               "accepts": [
-                "water-anim"
+                "water-anim",
+                "custom-water-actor"
               ],
               "required": false
             }

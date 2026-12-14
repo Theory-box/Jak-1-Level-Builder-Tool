@@ -1,0 +1,230 @@
+"""The Water template's GOAL (custom_water.py) and its placed actors' lumps.
+
+Code: <name> is a child of the game's water-vol (so floaters' water-actor links, Jak's water and the liquids work as
+with the game's water actors), drawn with its art group. Each frame:
+  - <name>-tick: the waves' phases from the clock (each wave's period), their fade by the camera's distance to the
+    plane (Fade start / end), the dark eco pulse, hidden when the camera is 2 m under the surface (like water-anim);
+  - the skeleton's prebind function moves each wave bone (the root's children) up / down by <name>-wave at its world
+    x / z (the game's ripple formula: the waves' sum clamped to 127, x global scale / 128);
+  - get-ripple-height (floaters: rigid bodies, ogre-steps ... linked to it) = the water height + <name>-wave;
+  - update! (water-vol's, every frame): while Jak is in its volume his water's base height is the wave height under
+    him (use-ripple-offset stays off: that one needs the game's ripple data), and Pushes Jak moves him along the waves
+    while he touches it (like the whirlpool).
+Lumps (water_lumps, export/actors.py): water-height = the placed height, the template's wade / swim depths and its
+liquid's flags; attack-event (lava / dark eco); vol = a box over the plane, Volume depth deep, 2 m above, unless a
+VOL_ mesh is linked.
+"""
+from __future__ import annotations
+
+import math
+
+M = 4096.0
+ABOVE = 2.0                 # the volume reaches this far above the surface (m)
+
+
+def _f(x):
+    s = f"{float(x):.6f}".rstrip("0")
+    return s + "0" if s.endswith(".") else s
+
+
+def water_gc(scene, a):
+    from .. import custom_actors as CA
+    from .. import custom_water as CW
+    from .actors_export import _art, _def_actor
+    n, anims, art = _art(a)
+    w = a.water
+    b = CA.bounds(a)
+    terms = CW.wave_terms(w)
+    radial = w.direction in ("CENTER_IN", "CENTER_OUT")
+    sign = 1.0 if w.direction == "CENTER_OUT" else -1.0
+    x0, x1, y0, y1 = CW.plane_bounds(a)
+    hx, hz = (x1 - x0) / 2 * M, (y1 - y0) / 2 * M
+    cx, cz = (x0 + x1) / 2 * M, -(y0 + y1) / 2 * M
+    fs, fe = w.fade_start * M, max(w.fade_end, w.fade_start + 0.01) * M
+    amp = w.global_scale * M / 128.0
+    code_flag = CW.LIQUID_CODE_FLAG.get(w.liquid)
+    attack = CW.LIQUID_ATTACK.get(w.liquid)
+    push = w.push if terms else 0.0
+    out = ["", f";; ---- custom actor {n} (OpenGOAL Actors tab: Water, {CW.label(w.liquid).lower()}) ----",
+           f";; {len(terms)} wave(s), {w.direction.lower().replace('_', ' ')} direction; height = the water height + clamp(sum scale cos(phase), 127) x {_f(w.global_scale)} m / 128"
+           + (" x the pulse" if w.pulse else ""),
+           f"(deftype {n} (water-vol)",
+           "  ((wv-offs   float 4)            ; each wave's phase now (rotation units)",
+           "   (wv-xmul   float 4)            ; its phase per game unit along world x (Center: along the radius)",
+           "   (wv-zmul   float 4)            ; ... along world z",
+           "   (wv-center vector :inline)     ; Center in / out: the center (world)",
+           "   (wv-push   vector :inline)     ; Pushes Jak: his push (units / s, world)",
+           "   (wv-amp    float)              ; game units per wave scale unit now (fade, pulse)",
+           "   (wv-fade   float)",
+           "   (wv-last   float)))            ; last frame's wv-amp (one more ja-post once the waves stop)",
+           _def_actor(a, n, b, art, anims)]
+    # ---- the wave height at a world x / z
+    sum_terms = []
+    for i, (s, L, d, v) in enumerate(terms):
+        arg = (f"(* r (-> this wv-xmul {i}))" if radial else
+               f"(* x (-> this wv-xmul {i})) (* z (-> this wv-zmul {i}))")
+        sum_terms.append(f"(* {_f(s)} (cos (+ (-> this wv-offs {i}) {arg})))")
+    out += [f"(defun {n}-wave ((this {n}) (x float) (z float))",
+            "  \"The waves' height (game units) at world x z.\""]
+    if not sum_terms:
+        out += ["  0.0)"]
+    else:
+        body = (f"(+ {' '.join(sum_terms)})" if len(sum_terms) > 1 else sum_terms[0])
+        if radial:
+            body = (f"(let ((r (sqrtf (+ (square (- x (-> this wv-center x))) (square (- z (-> this wv-center z)))))))"
+                    f"\n      {body})")
+        out += ["  (if (= (-> this wv-amp) 0.0)",
+                "    0.0",
+                f"    (* (fmax -127.0 (fmin 127.0 {body})) (-> this wv-amp))))"]
+    # ---- each frame: phases, fade, pulse, hidden under the surface
+    out += [f"(defbehavior {n}-tick {n} ()",
+            "  (let ((tt (the float (logand (current-time) #xffffff))))"]
+    for i, (s, L, d, v) in enumerate(terms):
+        if abs(v) > 1e-6:
+            P = 300.0 * L / v                          # ticks a period (negative: travels backward)
+            out += [f"    (set! (-> self wv-offs {i}) (* -65536.0 (/ (- tt (* {_f(P)} (the float (the int (/ tt {_f(P)}))))) {_f(P)})))"]
+    out += ["    tt)",
+            "  (let ((p (vector-! (new 'stack-no-clear 'vector) (math-camera-pos) (-> self root trans)))",
+            "        (q (quaternion-conjugate! (new 'stack-no-clear 'quaternion) (-> self root quat))))",
+            "    (vector-orient-by-quat! p p q)                    ; (the camera in the plane's space)",
+            f"    (let* ((dx (fmax 0.0 (- (fabs (- (-> p x) {_f(cx)})) {_f(hx)})))",
+            f"           (dz (fmax 0.0 (- (fabs (- (-> p z) {_f(cz)})) {_f(hz)})))",
+            "           (d (sqrtf (+ (* dx dx) (* dz dz) (* (-> p y) (-> p y))))))",
+            f"      (set! (-> self wv-fade) (cond ((>= {_f(fs)} d) 1.0) ((>= d {_f(fe)}) 0.0) (else (/ (- {_f(fe)} d) {_f(fe - fs)}))))))"]
+    pulse = " (+ 1.0 (square (cos (* 5.0 (the float (logand (current-time) #xffff))))))" if w.pulse else ""
+    out += [f"  (set! (-> self wv-amp) (* {_f(amp)} (-> self wv-fade){pulse}))",
+            "  (if (< (-> (math-camera-pos) y) (+ -8192.0 (-> self root trans y)))",
+            "    (logior! (-> self draw status) (draw-status hidden))",
+            "    (logclear! (-> self draw status) (draw-status hidden)))",
+            "  (none))"]
+    # ---- the bones: each child of the root joint up / down by the wave at its place
+    out += [f"(defun {n}-prebind ((arg0 pointer) (arg1 int) (arg2 process-drawable))",
+            "  \"Skeleton prebind: the wave bones' local y + the wave height (their frame: arg0 + 128 + 48 j).\"",
+            f"  (let ((this (the-as {n} arg2)))",
+            "    (when (!= (-> this wv-amp) 0.0)",
+            "      (let ((root-cs (-> this node-list data 2))",
+            "            (p (new 'stack-no-clear 'vector)))",
+            "        (dotimes (j (-> this draw mgeo num-joints))",
+            "          (when (= (-> this node-list data (+ j 3) parent) root-cs)",
+            "            (let ((tq (the-as transformq (&+ arg0 (+ 128 (* 48 j))))))",
+            "              (set-vector! p (-> tq trans x) 0.0 (-> tq trans z) 1.0)",
+            "              (vector-orient-by-quat! p p (-> this root quat))",
+            f"              (+! (-> tq trans y) ({n}-wave this (+ (-> p x) (-> this root trans x)) (+ (-> p z) (-> this root trans z))))))))))",
+            "  0",
+            "  (none))"]
+    out += [f"(defmethod get-ripple-height ((this {n}) (arg0 vector))",
+            f"  (+ (-> this water-height) ({n}-wave this (-> arg0 x) (-> arg0 z))))"]
+    # ---- Jak in it: his water follows the waves (+ the push)
+    out += [f"(defmethod update! ((this {n}))",
+            "  (call-parent-method this)",
+            "  (when (and *target* (= (handle->process (-> this target)) *target*))",
+            "    (set! (-> *target* water base-height) (get-ripple-height this (-> *target* control trans)))"]
+    if push > 0:
+        out += ["    (when (logtest? (-> *target* water flag) (water-flag touch-water))",
+                "      (let ((v (new 'stack-no-clear 'vector))",
+                "            (cs (-> *target* control)))"]
+        if radial:
+            # along the radius (outward: Center out, inward: Center in), not right at the center
+            ps = sign * push * w.speed * M
+            out += ["        (vector-! v (-> cs trans) (-> this wv-center))",
+                    "        (set! (-> v y) 0.0)",
+                    "        (when (< 409.6 (vector-length v))",
+                    f"          (vector-normalize! v {_f(ps)})"]
+        else:
+            out += ["        (set! (-> v quad) (-> this wv-push quad))",
+                    "        (when #t"]
+        out += ["          (fill-cache-for-shape! cs 8192.0 (-> cs root-prim collide-with))",
+                "          (let ((st (-> cs status))) (integrate-and-collide! cs v) (set! (-> cs status) st)))))"]
+    out[-1] += ")"
+    out += ["  0", "  (none))"]
+    # ---- set up: the default stack (it draws), its skeleton, the liquid, the waves for this placed one
+    out += [f"(defmethod set-stack-size! ((this {n}))",
+            "  (none))",
+            f"(defmethod water-vol-method-22 ((this {n}))",
+            f"  (initialize-skeleton this *{n}-sg* '())",
+            "  (ja-channel-set! 1)",
+            "  (let ((ch (-> this skel root-channel 0)))",
+            # (its first animation: art group element 2; the <name>-<anim>-ja constants need a behavior's self)
+            "    (joint-control-channel-group-eval! ch (the-as art-joint-anim (-> this draw art-group data 2)) num-func-identity)",
+            "    (set! (-> ch frame-num) 0.0))",
+            f"  (set! (-> this skel prebind-function) {n}-prebind)"]
+    if code_flag:
+        out += ["  (logclear! (-> this flag) (water-flag part-water))",
+                f"  (logior! (-> this flag) (water-flag {code_flag}))"]
+    if attack:
+        out += [f"  (set! (-> this attack-event) '{attack})"]
+    out += ["  (let ((v (new 'stack-no-clear 'vector)))"]
+    for i, (s, L, d, v) in enumerate(terms):
+        kk = 65536.0 / (L * M)                        # rotation units per game unit
+        if radial:
+            out += [f"    (set! (-> this wv-xmul {i}) {_f(sign * kk)})"]
+        else:
+            out += [f"    (set-vector! v {_f(d[0] * kk)} 0.0 {_f(d[1] * kk)} 1.0)",
+                    "    (vector-orient-by-quat! v v (-> this root quat))",
+                    f"    (set! (-> this wv-xmul {i}) (-> v x))",
+                    f"    (set! (-> this wv-zmul {i}) (-> v z))"]
+    if radial:
+        ox, oz = CW.center_offset(a)
+        out += [f"    (set-vector! v {_f(ox * M)} 0.0 {_f(oz * M)} 1.0)",
+                "    (vector-orient-by-quat! v v (-> this root quat))",
+                "    (vector+! (-> this wv-center) (-> this root trans) v)"]
+    elif push > 0:
+        if w.direction == "ANGLE":
+            px, pz = terms[0][2][0] * w.speed, terms[0][2][1] * w.speed
+        else:
+            px, pz = CW.drift(w)
+        out += [f"    (set-vector! v {_f(px * push * M)} 0.0 {_f(pz * push * M)} 1.0)",
+                "    (vector-orient-by-quat! (-> this wv-push) v (-> this root quat))"]
+    out += ["    0)",
+            "  (set! (-> this wv-last) 1.0)",
+            "  (ja-post)",
+            "  (none))"]
+    out += [f"(defstate water-vol-idle ({n})",
+            "  :virtual #t",
+            "  :trans",
+            "    (behavior ()",
+            f"      ({n}-tick)",
+            "      (let ((t9-0 (-> (method-of-type water-vol water-vol-idle) trans))) (if t9-0 (t9-0))))",
+            "  :code",
+            "    (behavior ()",
+            "      (loop",
+            "        (when (or (!= (-> self wv-amp) 0.0) (!= (-> self wv-last) 0.0))",
+            "          (ja-post))",
+            "        (set! (-> self wv-last) (-> self wv-amp))",
+            "        (suspend))))"]
+    return out
+
+
+# ── lumps ──────────────────────────────────────────────────────────────────
+
+def water_lumps(o, etype, has_vol=False):
+    """({lump: value}, bsphere radius (m) or 0) of a placed Water custom actor (o: its ACTOR_ empty); ({}, 0) for
+    anything else. has_vol: a VOL_ mesh linked to it already gave its vol."""
+    from .. import custom_actors as CA
+    from .. import custom_water as CW
+    a = CA._custom(etype)
+    if a is None or a.template != "water":
+        return {}, 0.0
+    from mathutils import Matrix, Vector
+    w = a.water
+    loc = o.matrix_world.translation
+    flags = " ".join(CW.LIQUID_FLAGS.get(w.liquid, ("wt02", "wt03")))
+    out = {"water-height": ["water-height", round(loc.z, 4), round(w.wade, 4), round(w.swim, 4),
+                            f"(water-flags {flags})"]}
+    att = CW.LIQUID_ATTACK.get(w.liquid)
+    if att:
+        out["attack-event"] = "'" + att
+    x0, x1, y0, y1 = CW.plane_bounds(a)
+    z0, z1 = -w.depth, ABOVE
+    rot = o.matrix_world.to_quaternion().to_matrix()
+    mw = Matrix.Translation(loc) @ rot.to_4x4()
+    r = max((mw @ Vector((x, y, z)) - loc).length for x in (x0, x1) for y in (y0, y1) for z in (z0, z1))
+    if not has_vol:
+        planes = []
+        for nrm, pt in (((1, 0, 0), (x1, 0, 0)), ((-1, 0, 0), (x0, 0, 0)), ((0, 1, 0), (0, y1, 0)),
+                        ((0, -1, 0), (0, y0, 0)), ((0, 0, 1), (0, 0, z1)), ((0, 0, -1), (0, 0, z0))):
+            nw = (rot @ Vector(nrm)).normalized()
+            d = (mw @ Vector(pt)).dot(nw)
+            planes.append([round(nw.x, 5), round(nw.z, 5), round(-nw.y, 5), round(d, 4)])
+        out["vol"] = ["vector-vol"] + planes
+    return out, round(r + 5.0, 2)

@@ -2273,6 +2273,9 @@ def _actor_gc(scene, a):
         return rigid_gc(scene, a)
     if a.template == "bridge":
         return bridge_gc(scene, a)
+    if a.template == "water":
+        from .water_gc import water_gc
+        return water_gc(scene, a)
     n, anims, art = _art(a)
     idle = f"{n}-{_idle_ja(a, anims)}" if anims else f"{n}-{art[0]}"
     trig = None
@@ -2406,7 +2409,8 @@ def _actor_gc(scene, a):
 
 
 ALWAYS_DEPS = {"collectable": "collectables", "basic": "process-drawable", "platform": "plat", "nav_enemy": "nav-enemy", "button": "basebutton",
-               "crate": "crates", "door": "baseplat", "rigid": "rigid-body", "bridge": "ropebridge"}
+               "crate": "crates", "door": "baseplat", "rigid": "rigid-body", "bridge": "ropebridge",
+               "water": "water"}
 
 
 def actor_code(scene, a):

@@ -456,6 +456,17 @@ def collect_actors(scene, depsgraph=None):
                     lump["vol"] = ["vector-vol"] + _planes
                     log(f"  [need_vol] {o.name} <- {_volm.name} ({len(_planes)} planes)")
 
+        # Water custom actors (OpenGOAL Actors tab): water-height / attack-event from the template, a vol box over
+        # the plane unless a VOL_ gave one, a bsphere holding it (export/water_gc.py)
+        from .water_gc import water_lumps as _water_lumps
+        _wl, _wr = _water_lumps(o, etype, has_vol="vol" in lump)
+        for _lk, _lv in _wl.items():
+            if _lk not in _protected_keys:
+                lump[_lk] = _lv
+        if _wl:
+            bsph_r = max(bsph_r, _wr)
+            log(f"  [water] {o.name}  water-height {_wl['water-height'][1:]}" + ("  vol: the plane" if "vol" in _wl else ""))
+
         # Main path under another lump name (some actors start at 'patha') and
         # optional keyframe ("vector4m@<kf>"; blank = default res time).
         _main_name = (getattr(o, "og_path_lump", "path") or "path").strip()

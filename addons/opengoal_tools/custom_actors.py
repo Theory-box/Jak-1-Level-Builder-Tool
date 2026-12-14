@@ -21,6 +21,8 @@ from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProp
                        IntProperty,
                        PointerProperty, StringProperty)
 
+from . import custom_water as CW
+
 ROOT_COL = "Custom Actors"
 MAX_BONES = 100
 TEMPLATES = [("art_group", "Art group", "Only the art group (model, skeleton, animations): no code. In a level "
@@ -50,14 +52,18 @@ TEMPLATES = [("art_group", "Art group", "Only the art group (model, skeleton, an
              ("bridge", "Rope bridge", "A rope bridge (a child of the game's ropebridge): planks on bones that "
                                        "sag and swing under Jak (Make Bridge Rig makes the skeleton, placeholder "
                                        "planks / ropes and the plank collision)"),
+             ("water", "Water", "Water / mud / tar / lava / dark eco (a child of the game's water-vol): a plane with "
+                                "waves (a grid of bones the code moves like the game's ripples; Generate Water "
+                                "Plane), Jak wades / swims in it, floaters linked to it follow its waves"),
              ("camera", "Camera animation", "A camera art group: a bone named 'camera' (its animations are the "
                                             "shots). Played by a Camera animation actor or an actor's camera choice")]
 TEMPLATE_PARENT = {"platform": "plat", "nav_enemy": "nav-enemy", "button": "basebutton", "crate": "crate", "door": "eco-door",
-                   "rigid": "rigid-body-platform", "bridge": "process-drawable"}   # the game type placed actors are a child of
+                   "rigid": "rigid-body-platform", "bridge": "process-drawable",
+                   "water": "water-vol"}   # the game type placed actors are a child of
 # the list's / spawn list's icon per template: the Spawn Objects category icons (spawn_items.CATEGORY_ICONS)
 TEMPLATE_ICONS = {"art_group": "BRUSH_DATA", "basic": "PACKAGE", "platform": "MESH_PLANE",
                   "nav_enemy": "MOD_ARMATURE", "camera": "CAMERA_DATA", "button": "EVENT_RETURN", "crate": "OUTLINER_OB_LIGHT", "door": "EVENT_RETURN", "collectable": "OUTLINER_OB_LIGHT",
-                  "rigid": "PHYSICS", "bridge": "MOD_ARRAY"}
+                  "rigid": "PHYSICS", "bridge": "MOD_ARRAY", "water": "MOD_OCEAN"}
 # nav enemy animation roles: (role, nav-enemy-info field, needed: True / "jump" (Can jump) / False, fallback role)
 NAV_ROLES = [("idle", "idle-anim", True, None), ("walk", "walk-anim", True, "idle"),
              ("notice", "notice-anim", True, "idle"), ("run", "run-anim", True, "walk"),
@@ -353,6 +359,8 @@ def template_extra_parents(etype):
     out = ["custom-actor-sync"] if a is not None and a.use_sync and a.template in SYNCED else []
     if a is not None and a.template == "rigid" and a.rb_float == "OCEAN":
         out.append("custom-actor-water")          # (its water-actor link)
+    if a is not None and a.template == "water":
+        out.append("custom-water-actor")          # (water-vol's own Water Volume panel off; floaters link it)
     return out
 
 
@@ -397,6 +405,7 @@ def _db_changed(self, ctx):
     from . import db
     db.invalidate()                       # the placed actors' settings follow the template
     _rename_collections(self)
+    CW.ensure_template(self)
     try:
         from .spawn_items import populate_spawn_list
         if ctx is not None and ctx.scene is not None:
@@ -463,7 +472,7 @@ def is_view(a):
 
 def uses_variants(a):
     """Use variants on (templates with code only: an art group / camera has no code to pick one)."""
-    return bool(getattr(a, "use_variants", False)) and a.template in CODED
+    return bool(getattr(a, "use_variants", False)) and a.template in CODED and a.template != "water"
 
 
 def variant_views(a):
@@ -950,6 +959,7 @@ class OGCustomActor(bpy.types.PropertyGroup):
     br_bonk_force: FloatProperty(name="Bonk force (m)", default=12.0, min=0.0)
     br_bonk_min: FloatProperty(name="Bonk min (m)", default=2.0, min=0.0)
     br_bonk_max: FloatProperty(name="Bonk max (m)", default=19.0, min=0.0)
+    water: PointerProperty(type=CW.OGCaWater)          # Water template
     crate_custom: StringProperty(name="Custom contents", default="",
                                  description="A Collectable custom actor it releases when broken (instead of its "
                                              "Crate settings' contents; empty: those)")
@@ -1120,7 +1130,7 @@ GAME_PARTS = ["group-eco-yellow", "group-eco-red", "group-eco-blue", "group-eco-
               "group-yellow-collect", "group-red-collect", "group-blue-collect", "group-green-collect",
               "group-eco-yellow-collect", "group-eco-red-collect", "group-eco-blue-collect",
               "group-eco-green-collect", "group-eco-green-pill-collect"]
-CODED = COLLIDING                       # templates with generated code
+CODED = COLLIDING + ("water",)          # templates with generated code
 MAIN_MODES = [("AUTO_ANIM", "Auto, with animations", "Holds the model, its collision and how far its bones move"),
               ("AUTO", "Auto, without animations", "Holds the model and its collision at rest (with a bone to follow, "
                                                    "it moves with the bone)"),
@@ -1390,6 +1400,8 @@ def auto_bounds(a, anim=True):
                 r = max(r, (w @ Vector(c) - p).length)
     for o in used_spheres(a):
         r = max(r, (rest_world(o).translation - p).length + sphere_radius(o))
+    if a.template == "water":
+        r += CW.max_height(a.water)               # (its bones move up / down by the waves)
     return round((r + (a.anim_reach if anim else 0.0)) * 1.1 + 0.5, 1)
 
 
@@ -1715,7 +1727,7 @@ def _body_checks(scene, a):
             if any(not fc.data_path.startswith("pose.") for act, slot in acts for fc in fcurves(act, slot)):
                 out.append((f"'{o.name}' itself is animated: only bones may be (the build crashes)", True))
                 break
-        if not [x for x in a.anims if x.include] and a.template != "camera":
+        if not [x for x in a.anims if x.include] and a.template not in ("camera", "water"):
             out.append(("no animation (NLA track): it gets a still idle", False))
     if meshes and not any(o.data.color_attributes for o in meshes) and not _has_textures(meshes):
         out.append(("no colour attribute or texture: material colours are ignored (white)", False))
@@ -1794,6 +1806,8 @@ def _body_checks(scene, a):
             out.append((f"collision '{ms[0].name}' should follow a plank bone (it is used on every plank)", True))
         if used_spheres(a):
             out.append(("a bridge only uses its collision mesh (spheres are left out)", False))
+    if a.template == "water":
+        out += CW.checks(scene, a)
     if a.template == "rigid":
         if not (used_meshes(a) or used_spheres(a)):
             out.append(("a rigid body needs collision (Collision panel): what Jak stands on", True))
@@ -1950,6 +1964,7 @@ class OG_OT_CaAdd(bpy.types.Operator):
         a = sc.og_custom_actors.add()
         a["name"] = n                                    # (no callbacks yet: no collection)
         a.template = self.template
+        CW.ensure_template(a)
         root = root_collection(sc, create=True)
         c = bpy.data.collections.new(a.name)
         c["skip_export"] = True
@@ -2260,7 +2275,7 @@ class OG_OT_CaCodeEdit(bpy.types.Operator):
 
     def execute(self, ctx):
         a = active(ctx.scene)
-        if a is None or a.template not in COLLIDING:
+        if a is None or a.template not in CODED:
             return {"CANCELLED"}
         if a.code_text is None:
             from .export.actors_export import actor_gc
@@ -2293,7 +2308,7 @@ class OG_OT_CaCodeOpen(bpy.types.Operator):
 
     def execute(self, ctx):
         a = active(ctx.scene)
-        if a is None or a.template not in COLLIDING or not self.filepath:
+        if a is None or a.template not in CODED or not self.filepath:
             return {"CANCELLED"}
         import os
         path = bpy.path.abspath(self.filepath)
@@ -2647,7 +2662,7 @@ class OG_OT_CaVariantAdd(bpy.types.Operator):
     @classmethod
     def poll(cls, ctx):
         a = active(ctx.scene)
-        return a is not None and a.collection is not None and a.template in CODED
+        return a is not None and a.collection is not None and a.template in CODED and a.template != "water"
 
     def invoke(self, ctx, event):
         a = active(ctx.scene)
@@ -2664,7 +2679,7 @@ class OG_OT_CaVariantAdd(bpy.types.Operator):
 
     def execute(self, ctx):
         a = active(ctx.scene)
-        if a is None or a.collection is None or a.template not in CODED:
+        if a is None or a.collection is None or a.template not in CODED or a.template == "water":
             return {"CANCELLED"}
         have = {clean(v.name) for v in a.variants}
         base = clean(self.name) or "v"
@@ -2980,7 +2995,7 @@ class OG_PT_CaSettings(_Tab, bpy.types.Panel):
         variants = uses_variants(a)
         if not variants:
             l.prop(a, "armature")
-        if a.template in CODED:
+        if a.template in CODED and a.template != "water":
             l.prop(a, "use_variants")
         if variants:
             _draw_variants(l, a)
@@ -3237,7 +3252,7 @@ class OG_PT_CaExploder(_Tab, bpy.types.Panel):
     def poll(cls, ctx):
         a = active(ctx.scene)
         # (a rope bridge's code has no exploder: its planks are its joints)
-        return a is not None and a.template in CODED and a.template != "bridge"
+        return a is not None and a.template in CODED and a.template not in ("bridge", "water")
 
     def draw_header(self, ctx):
         self.layout.prop(active(ctx.scene), "exploder", text="")
@@ -3759,6 +3774,22 @@ class OG_PT_CaBridge(_Tab, bpy.types.Panel):
         _code_box(l, a)
 
 
+class OG_PT_CaWater(_Tab, bpy.types.Panel):
+    bl_label = "Water"
+    bl_idname = "OG_PT_ca_water"
+    bl_order = 2
+
+    @classmethod
+    def poll(cls, ctx):
+        a = active(ctx.scene)
+        return a is not None and a.template == "water"
+
+    def draw(self, ctx):
+        a = active(ctx.scene)
+        CW.draw(self.layout, a)
+        _code_box(self.layout, a)
+
+
 class OG_PT_CaCamera(_Tab, bpy.types.Panel):
     bl_label = "Camera Animation"
     bl_idname = "OG_PT_ca_camera"
@@ -3922,13 +3953,13 @@ class OG_PT_CaBake(_Tab, bpy.types.Panel):
         g.label(text="The bake becomes the model's colour (exported with it)", icon="INFO")
 
 
-CLASSES = (OGCustomActorAnim, OGCustomActorVariant, OGCustomActor, OGCustomActorSettings, OG_OT_CaVariantAdd,
+CLASSES = (*CW.CLASSES, OGCustomActorAnim, OGCustomActorVariant, OGCustomActor, OGCustomActorSettings, OG_OT_CaVariantAdd,
            OG_OT_CaVariantRemove, OG_OT_CaVariantActive, OG_OT_CaAdd, OG_OT_CaRemove, OG_OT_CaDelete, OG_OT_CaSyncAnims,
            OG_OT_CaMoveAnim, OG_OT_CaPickSound, OG_OT_CaPickPart, OG_OT_CaCopyEnemySounds, OG_OT_CaTrackAdd, OG_OT_CaTrackRemove, OG_OT_CaTrackDuplicate, OG_OT_CaTrackEdit,
            OG_OT_CaTrackPlay, OG_OT_CaTrackStart, OG_OT_CaCodeEdit, OG_OT_CaCodeOpen, OG_OT_CaCodeReset, OG_OT_CaSphereAdd, OG_OT_CaSphereRemove, OG_OT_CaSelect, OG_OT_CaExport,
            OG_OT_CaPlace, OG_OT_CaBridgeRig, OG_OT_CaBridgeHole, OG_OT_CaCameraRig, OG_OT_CaCameraView, OG_OT_CaCameraFov, OG_UL_CustomActors, OG_UL_CaAnims,
            OG_PT_CaList, OG_PT_CaSettings, OG_PT_CaBasic, OG_PT_CaPlatform, OG_PT_CaNavEnemy, OG_PT_CaButton, OG_PT_CaCrate, OG_PT_CaDoor, OG_PT_CaCollectable, OG_PT_CaRigid, OG_PT_CaBridge, OG_PT_CaLife, OG_PT_CaExploder, OG_PT_CaCollision, OG_PT_CaCamera, OG_PT_CaAnims,
-           OG_PT_CaBuild, OG_OT_CaSelectModels, OG_PT_CaBake)
+           OG_PT_CaBuild, OG_OT_CaSelectModels, OG_PT_CaBake, *CW.OPERATORS, OG_PT_CaWater)
 
 
 def register_props():

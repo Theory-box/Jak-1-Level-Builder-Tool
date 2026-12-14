@@ -1,0 +1,745 @@
+"""OpenGOAL Actors tab: the Water template (a custom actor whose code is a child of the game's water-vol).
+
+Its model is a plane (Generate Water Plane: a grid of Mesh resolution cells) skinned to a regular grid of bones (Wave
+resolution, at most MAX_BONES with the root) with barycentric weights (each vertex: the 3 bones of the bone triangle it
+is in, so the surface interpolates smoothly between them). The generated code (export/water_gc.py) moves each bone up /
+down every frame by the wave formula (the game's ripple waves: up to 4 waves, scale / xdiv / zdiv / speed, a global
+scale, fading with the camera's distance), floaters linked to it (water-actor) and Jak swimming in it follow the same
+formula. Custom models can't use the game's ripple effect itself (build-actor writes no ripple data), hence the bones.
+
+Liquids: water / mud / tar / lava / dark eco: the Water Volume liquids' flags and attack event, a default material each
+(a generated texture: change the material freely), the vanilla wave settings of that liquid.
+"""
+from __future__ import annotations
+
+import math
+
+import bpy
+from bpy.props import (BoolProperty, CollectionProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty)
+
+MAX_WAVES = 4
+ROOT_BONE = "root"
+BONE_PREFIX = "wave_"
+TILE_M = 4.0                          # the default textures repeat every 4 m
+WATER_KEY = "og_ca_water"             # the generated mesh / rig objects' tag
+SIG_KEY = "og_ca_water_sig"           # the mesh as generated (to tell it was edited)
+MAT_KEY = "og_water_default"          # the default materials' tag (their liquid)
+
+LIQUIDS = [("WATER", "Water", "Wade / swim, splashes; drowning below the surface (the game's water)"),
+           ("MUD", "Mud", "Wade only, slows Jak (misty's mud): put ground within the wade depth under it"),
+           ("TAR", "Tar", "Wade only, Jak sinks and gets hurt (the game's only hurts below world Y -0.1 m)"),
+           ("LAVA", "Lava", "Instant death on touching it"),
+           ("DARK_ECO", "Dark eco", "Instant death on touching it; its waves pulse (the game's dark eco pools)")]
+WAVE_DIRS = [("RANDOM", "Random", "The game's way: each wave its own direction (its X / Z div), no main direction"),
+             ("ANGLE", "Angle", "Every wave travels in one direction (Direction) at one speed (m/s)"),
+             ("CENTER_IN", "Center in", "Rings travelling toward a center (an empty) at one speed"),
+             ("CENTER_OUT", "Center out", "Rings travelling away from a center (an empty) at one speed")]
+MESH_MODES = [("REPLACE", "Replace it", "A new grid of the Size / Mesh resolution (your edits are lost)"),
+              ("KEEP", "Keep my mesh", "Only the rig and the weights again: the bones on a grid over your mesh's bounds")]
+
+# Water-height flags (water-h.gc water-flag bit names wtNN, as the Water Volume panel writes them) and attack event
+LIQUID_FLAGS = {"WATER": ("wt02", "wt03"), "MUD": ("wt02", "wt18"), "TAR": ("wt02", "wt17"),
+                "LAVA": ("wt03", "wt19"), "DARK_ECO": ("wt03", "wt19")}
+LIQUID_ATTACK = {"LAVA": "lava", "DARK_ECO": "dark-eco-pool"}
+# the flag the game's own liquid actors set in their code (part-water cleared: no water splashes)
+LIQUID_CODE_FLAG = {"MUD": "mud", "LAVA": "lava", "DARK_ECO": "dark-eco"}
+
+# Vanilla ripple settings per liquid: waves (scale, xdiv, zdiv, speed), global scale (m), wave grid (m: the ripple
+# grid of the game's water meshes), fade start / end (m), wade / swim / volume depth (m), pulse.
+#   water: training-obs.gc ripple-for-training-water (3072, fade 40-60 m; the water meshes' grid: 2 m)
+#   mud: mud.gc ripple-for-mud (3072; the game's mud doesn't fade: 100-150 m here)
+#   tar: no rippling tar in the game: mud's waves, slower and lower
+#   lava: ogre-obs.gc ripple-for-ogre-lava (2048, the ogre lava's 4 m grid; no fade: 100-150 m here)
+#   dark eco: dark-eco-pool.gc ripple-for-misty-dark-eco-pool (1.5 m x (1 + cos^2): the pulse; fade 40-60 m)
+PRESETS = {
+    "WATER": dict(waves=((40, 1, 0, 1.5), (40, -1, 1, 1.5), (20, 5, 3, 0.75)), scale=0.75, cell=2.0,
+                  fade=(40.0, 60.0), wade=0.5, swim=1.0, depth=4.0, pulse=False),
+    "MUD": dict(waves=((40, 1, 0, 1.5), (40, -1, 1, 1.5), (20, 5, 3, 0.75)), scale=0.75, cell=2.0,
+                fade=(100.0, 150.0), wade=0.5, swim=0.0, depth=2.0, pulse=False),
+    "TAR": dict(waves=((40, 1, 0, 0.5), (40, -1, 1, 0.5), (20, 5, 3, 0.25)), scale=0.25, cell=2.0,
+                fade=(40.0, 60.0), wade=0.5, swim=0.0, depth=2.0, pulse=False),
+    "LAVA": dict(waves=((40, 2, 0, 3.0), (40, -2, 2, 1.8)), scale=0.5, cell=4.0,
+                 fade=(100.0, 150.0), wade=0.0, swim=1.0, depth=4.0, pulse=False),
+    "DARK_ECO": dict(waves=((40, 2, 0, 0.5), (15, -2, 2, 2.0), (3, 5, 3, 2.0)), scale=1.5, cell=2.0,
+                     fade=(40.0, 60.0), wade=0.0, swim=1.0, depth=4.0, pulse=True),
+}
+# default materials: (base colour, highlight colour, alpha)
+LOOKS = {"WATER": ((0.05, 0.25, 0.45), (0.35, 0.65, 0.85), 0.6),
+         "MUD": ((0.22, 0.14, 0.07), (0.36, 0.25, 0.13), 1.0),
+         "TAR": ((0.02, 0.02, 0.025), (0.12, 0.12, 0.14), 1.0),
+         "LAVA": ((0.75, 0.12, 0.01), (1.0, 0.7, 0.1), 1.0),
+         "DARK_ECO": ((0.12, 0.02, 0.25), (0.45, 0.2, 0.85), 0.85)}
+
+
+def label(liquid):
+    return next((x[1] for x in LIQUIDS if x[0] == liquid), liquid)
+
+
+# ── properties ─────────────────────────────────────────────────────────────
+
+class OGCaWave(bpy.types.PropertyGroup):
+    """One of the game's ripple waves (merc-h.gc ripple-wave)."""
+    scale: FloatProperty(name="Height", default=40.0, min=0.0, max=127.0,
+                         description="The wave's height (the game's ripple scale, 0-127: the waves' sum is clamped to "
+                                     "127, then x Global scale / 128)")
+    xdiv: IntProperty(name="X div", default=1, min=-16, max=16,
+                      description="Waves across the X axis in 16 cells of the Wave grid (with Z div: the direction "
+                                  "and length; Angle / Center: only the length)")
+    zdiv: IntProperty(name="Z div", default=0, min=-16, max=16,
+                      description="Waves across the Z axis (Blender -Y) in 16 cells of the Wave grid")
+    speed: FloatProperty(name="Speed", default=1.5, min=-20.0, max=20.0,
+                         description="Wave grid cells a second (Random only: Angle / Center use their speed)")
+
+
+def _owner(w):
+    """The custom actor holding these water settings (its RNA path: og_custom_actors[i].water)."""
+    import re
+    try:
+        m = re.match(r"og_custom_actors\[(\d+)\]", w.path_from_id())
+        return w.id_data.og_custom_actors[int(m.group(1))] if m else None
+    except (AttributeError, ValueError, IndexError, TypeError):
+        return None
+
+
+def _liquid_changed(self, ctx):
+    apply_preset(self, self.liquid)
+    a = _owner(self)
+    if a is not None:
+        me = water_mesh(a)
+        if me is not None:
+            set_default_material(me, self.liquid, replace_user=False)
+    _bump()
+
+
+def _bump(self=None, ctx=None):
+    try:
+        from .custom_actors import bump
+        bump()
+    except Exception:
+        pass
+
+
+class OGCaWater(bpy.types.PropertyGroup):
+    """The Water template's settings (custom actor .water)."""
+    liquid: EnumProperty(name="Liquid", items=LIQUIDS, default="WATER", update=_liquid_changed,
+                         description="Its flags / attack (as the Water Volume liquids), default material and waves")
+    size_x: FloatProperty(name="Size X (m)", default=30.0, min=1.0, max=1000.0)
+    size_y: FloatProperty(name="Size Y (m)", default=30.0, min=1.0, max=1000.0)
+    mesh_res: FloatProperty(name="Mesh resolution (m)", default=2.0, min=0.1, max=50.0,
+                            description="The plane's cell size (the game's water meshes: 2 m mostly). Finer: "
+                                        "smoother, not more detailed (the bones move it)")
+    wave_res: FloatProperty(name="Wave resolution (m)", default=3.0, min=0.25, max=100.0,
+                            description="Spacing of the wave bones (a regular grid over the plane: wave details "
+                                        "need about 2 spacings). Made coarser when the grid would pass the bone "
+                                        "limit")
+    wade: FloatProperty(name="Wade depth (m)", default=0.5, min=0.0,
+                        description="Jak wades this deep (0: no wading)")
+    swim: FloatProperty(name="Swim depth (m)", default=1.0, min=0.0,
+                        description="Jak swims this deep under the surface (0: no swimming)")
+    depth: FloatProperty(name="Volume depth (m)", default=4.0, min=0.1,
+                         description="The water volume reaches this far below the surface (2 m above it): Jak "
+                                     "is in the water inside it. A VOL_ mesh linked to a placed one replaces it")
+    waves: CollectionProperty(type=OGCaWave)
+    wave_count: IntProperty(name="Waves", default=3, min=0, max=MAX_WAVES, update=_bump)
+    global_scale: FloatProperty(name="Global scale (m)", default=0.75, min=0.0, max=20.0,
+                                description="The waves' height: their sum (at most 127) x this / 128")
+    cell: FloatProperty(name="Wave grid (m)", default=2.0, min=0.05, max=50.0,
+                        description="The game's ripple grid: X / Z div and speed count in these cells (the game's "
+                                    "water: 2 m, the ogre lava: 4 m)")
+    fade_start: FloatProperty(name="Fade start (m)", default=40.0, min=0.0,
+                              description="The waves fade from this camera distance ...")
+    fade_end: FloatProperty(name="Fade end (m)", default=60.0, min=0.0,
+                            description="... to nothing at this one (and stop being computed)")
+    direction: EnumProperty(name="Wave direction", items=WAVE_DIRS, default="RANDOM", update=_bump)
+    angle: FloatProperty(name="Direction", default=0.0, subtype="ANGLE",
+                         description="Where the waves travel (top view: 0 = +X, 90 = +Y)")
+    speed: FloatProperty(name="Speed (m/s)", default=2.0, min=-50.0, max=50.0,
+                         description="How fast the waves travel")
+    center: PointerProperty(type=bpy.types.Object, name="Center",
+                            description="Center in / out: the waves' center (an empty; relative to the plane, it "
+                                        "moves / turns with each placed one)")
+    push: FloatProperty(name="Pushes Jak", default=0.0, min=0.0, max=10.0,
+                        description="Pushes Jak along the waves while he is in it: 1 = the waves' speed (Random: "
+                                    "their average drift), 0 = no push")
+    pulse: BoolProperty(name="Pulse", default=False,
+                        description="The waves' height swells and calms (x 1 to 2, about 22 s) like the game's dark "
+                                    "eco pools")
+    show_waves: BoolProperty(name="Wave settings", default=True)
+
+
+def ensure_waves(w):
+    while len(w.waves) < MAX_WAVES:
+        w.waves.add()
+
+
+def apply_preset(w, liquid=None):
+    """The liquid's vanilla wave settings, depths, fade (Reset Waves / a liquid picked)."""
+    p = PRESETS.get(liquid or w.liquid, PRESETS["WATER"])
+    ensure_waves(w)
+    for i in range(MAX_WAVES):
+        s, x, z, sp = p["waves"][i] if i < len(p["waves"]) else (0.0, 0, 0, 0.0)
+        wv = w.waves[i]
+        wv.scale, wv.xdiv, wv.zdiv, wv.speed = float(s), int(x), int(z), float(sp)
+    w["wave_count"] = len(p["waves"])
+    w.global_scale, w.cell = p["scale"], p["cell"]
+    w.fade_start, w.fade_end = p["fade"]
+    w.wade, w.swim, w.depth = p["wade"], p["swim"], p["depth"]
+    w.pulse = p["pulse"]
+
+
+# ── wave model (the same numbers the GOAL code uses) ────────────────────────
+
+def used_waves(w):
+    """[(scale, xdiv, zdiv, speed)] of the waves in use (Waves count; a wave without X / Z div left out)."""
+    out = []
+    for wv in list(w.waves)[:w.wave_count]:
+        if (wv.xdiv or wv.zdiv) and wv.scale > 0:
+            out.append((float(wv.scale), int(wv.xdiv), int(wv.zdiv), float(wv.speed)))
+    return out
+
+
+def wave_terms(w):
+    """[(scale, wavelength m, direction (gx, gz) in the plane's game axes (x, z = -Blender y), speed m/s)]: the game's
+    ripple conversion (ripple.cpp ripple-create-wave-table: wavelength 16 cells / |div|, speed in cells a second)
+    with Wave direction applied (Angle: one direction and speed; Center: the direction is radial, at run time)."""
+    out = []
+    for s, x, z, sp in used_waves(w):
+        n = math.hypot(x, z)
+        L = 16.0 * w.cell / n
+        if w.direction == "RANDOM":
+            d, v = (x / n, z / n), sp * w.cell
+        elif w.direction == "ANGLE":
+            d, v = (math.cos(w.angle), -math.sin(w.angle)), w.speed
+        else:
+            d, v = (0.0, 0.0), w.speed
+        out.append((s, L, d, v))
+    return out
+
+
+def drift(w):
+    """Random: the waves' mean travel (m/s, game axes), weighted by their height (Pushes Jak's direction)."""
+    terms = wave_terms(w)
+    tot = sum(s for s, *_ in terms)
+    if w.direction != "RANDOM" or tot <= 0:
+        return 0.0, 0.0
+    return (sum(s * v * d[0] for s, _L, d, v in terms) / tot, sum(s * v * d[1] for s, _L, d, v in terms) / tot)
+
+
+def max_height(w):
+    """The highest the waves get (m)."""
+    s = min(127.0, sum(x[0] for x in used_waves(w)))
+    return s / 128.0 * w.global_scale * (2.0 if w.pulse else 1.0)
+
+
+def height(w, gx, gz, t, center=(0.0, 0.0)):
+    """Python reference of the wave height (m) at plane-local game x / z (m), t seconds (no fade)."""
+    h = 0.0
+    for s, L, d, v in wave_terms(w):
+        if w.direction in ("CENTER_IN", "CENTER_OUT"):
+            r = math.hypot(gx - center[0], gz - center[1])
+            p = (r if w.direction == "CENTER_OUT" else -r) / L - v * t / L
+        else:
+            p = (gx * d[0] + gz * d[1]) / L - v * t / L
+        h += s * math.cos(2 * math.pi * p)
+    pulse = (1.0 + math.cos(2 * math.pi * 5.0 * ((t * 300.0) % 65536) / 65536.0) ** 2) if w.pulse else 1.0
+    return max(-127.0, min(127.0, h)) / 128.0 * w.global_scale * pulse
+
+
+# ── the bone grid and weights ──────────────────────────────────────────────
+
+def axis_points(lo, hi, spacing):
+    n = max(2, int(math.ceil((hi - lo) / max(spacing, 1e-6) - 1e-6)) + 1)
+    return n
+
+
+def bone_grid(x0, x1, y0, y1, spacing, limit=None):
+    """(xs, ys, spacing used): a regular grid of bone positions over the bounds, at least 2 x 2, at most `limit`
+    bones (default MAX_BONES - 1: the root is one), the spacing grown until it fits."""
+    from .custom_actors import MAX_BONES
+    limit = limit or (MAX_BONES - 1)
+    s = max(spacing, 1e-3)
+    for _ in range(400):
+        nx, ny = axis_points(x0, x1, s), axis_points(y0, y1, s)
+        if nx * ny <= limit:
+            break
+        s *= 1.05
+    xs = [x0 + (x1 - x0) * i / (nx - 1) for i in range(nx)]
+    ys = [y0 + (y1 - y0) * j / (ny - 1) for j in range(ny)]
+    return xs, ys, s
+
+
+def bone_name(i, j):
+    return f"{BONE_PREFIX}{j:02d}_{i:02d}"
+
+
+def bary_weights(x, y, xs, ys):
+    """[(bone, weight)] of a point: the 3 bones of the bone triangle it is in (each grid cell split along its
+    diagonal), barycentric: they sum to 1 and the surface is linear between the bones."""
+    def cell(v, arr):
+        k = 0
+        while k < len(arr) - 2 and v > arr[k + 1]:
+            k += 1
+        t = (v - arr[k]) / (arr[k + 1] - arr[k]) if arr[k + 1] != arr[k] else 0.0
+        return k, min(1.0, max(0.0, t))
+    i, u = cell(x, xs)
+    j, v = cell(y, ys)
+    if u >= v:
+        w = [((i, j), 1.0 - u), ((i + 1, j), u - v), ((i + 1, j + 1), v)]
+    else:
+        w = [((i, j), 1.0 - v), ((i, j + 1), v - u), ((i + 1, j + 1), u)]
+    return [(bone_name(a, b), wt) for (a, b), wt in w if wt > 1e-6]
+
+
+# ── objects ─────────────────────────────────────────────────────────────────
+
+def water_mesh(a):
+    """The actor's water plane: its tagged mesh, else its first model mesh."""
+    from .custom_actors import model_objects
+    ms = sorted((o for o in model_objects(a) if o.type == "MESH"), key=lambda o: o.name)
+    return next((o for o in ms if o.get(WATER_KEY)), ms[0] if ms else None)
+
+
+def mesh_sig(me):
+    """The mesh's shape (vertex / face counts, rounded positions): tells an edited plane from a generated one."""
+    import hashlib
+    h = hashlib.md5()
+    for v in me.vertices:
+        h.update(("%.3f,%.3f,%.3f;" % tuple(v.co)).encode())
+    return f"{len(me.vertices)}|{len(me.polygons)}|{h.hexdigest()[:12]}"
+
+
+def edited(o):
+    return o is not None and o.get(SIG_KEY) != mesh_sig(o.data)
+
+
+def grid_mesh(name, sx, sy, res):
+    """A flat grid sx x sy (m) centred on the origin, cells of about res (m), UVs repeating every TILE_M."""
+    nx, ny = max(1, int(round(sx / res))), max(1, int(round(sy / res)))
+    verts = [(-sx / 2 + sx * i / nx, -sy / 2 + sy * j / ny, 0.0) for j in range(ny + 1) for i in range(nx + 1)]
+    faces = [(j * (nx + 1) + i, j * (nx + 1) + i + 1, (j + 1) * (nx + 1) + i + 1, (j + 1) * (nx + 1) + i)
+             for j in range(ny) for i in range(nx)]
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(verts, [], faces)
+    me.update()
+    uv = me.uv_layers.new(name="UVMap")
+    for lp in me.loops:
+        co = me.vertices[lp.vertex_index].co
+        uv.data[lp.index].uv = (co.x / TILE_M, co.y / TILE_M)
+    for p in me.polygons:
+        p.use_smooth = True
+    return me
+
+
+def _texture(liquid):
+    """The liquid's default texture: a generated 64 x 64 image (packed into the .blend)."""
+    name = f"og-water-{liquid.lower().replace('_', '-')}"
+    img = bpy.data.images.get(name)
+    if img is not None:
+        return img
+    base, hi, alpha = LOOKS[liquid]
+    n = 64
+    img = bpy.data.images.new(name, n, n, alpha=True)
+    px = []
+    for y in range(n):
+        for x in range(n):
+            t = 2 * math.pi / n
+            f = (math.sin(t * (2 * x + y)) + math.sin(t * (x - 3 * y) + 1.3) + 0.6 * math.sin(t * (5 * x + 2 * y))) / 2.6
+            f = max(0.0, min(1.0, 0.5 + 0.5 * f)) ** (3.0 if liquid in ("LAVA", "DARK_ECO") else 1.5)
+            px += [base[k] + (hi[k] - base[k]) * f for k in range(3)] + [min(1.0, alpha + 0.25 * f) if alpha < 1 else 1.0]
+    img.pixels.foreach_set(px)
+    img.update()
+    try:
+        img.pack()
+    except RuntimeError:
+        pass
+    return img
+
+
+def default_material(liquid):
+    """The liquid's default material (shared by the actors using it: edit it, or give the plane your own)."""
+    name = f"OG Water - {label(liquid)}"
+    m = bpy.data.materials.get(name)
+    if m is not None and m.get(MAT_KEY) == liquid:
+        return m
+    m = bpy.data.materials.new(name)
+    m[MAT_KEY] = liquid
+    m.use_nodes = True
+    nt = m.node_tree
+    bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+    tex = nt.nodes.new("ShaderNodeTexImage")
+    tex.image = _texture(liquid)
+    tex.location = (-400, 300)
+    if bsdf is not None:
+        nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
+        bsdf.inputs["Roughness"].default_value = 0.2
+        if LOOKS[liquid][2] < 1.0:
+            nt.links.new(tex.outputs["Alpha"], bsdf.inputs["Alpha"])    # (glTF BLEND: build-actor alpha blends it)
+    if LOOKS[liquid][2] < 1.0:
+        try:
+            m.surface_render_method = "BLENDED"
+        except (AttributeError, TypeError):
+            m.blend_method = "BLEND"
+    m.diffuse_color = tuple(LOOKS[liquid][0]) + (LOOKS[liquid][2],)
+    return m
+
+
+def is_default_material(m):
+    return m is not None and m.get(MAT_KEY) in LOOKS
+
+
+def set_default_material(o, liquid, replace_user=False):
+    """The plane gets the liquid's default material unless it has one of its own (replace_user: always)."""
+    me = o.data
+    cur = me.materials[0] if len(me.materials) else None
+    if cur is not None and not is_default_material(cur) and not replace_user:
+        return False
+    m = default_material(liquid)
+    if len(me.materials):
+        for i in range(len(me.materials)):
+            if me.materials[i] is None or is_default_material(me.materials[i]) or replace_user:
+                me.materials[i] = m
+    else:
+        me.materials.append(m)
+    return True
+
+
+def _rest_bounds(o, arm):
+    """(x0, x1, y0, y1) of a mesh's vertices in the armature's space (Blender axes)."""
+    mw = arm.matrix_world.inverted() @ o.matrix_world if arm is not None else o.matrix_world
+    pts = [mw @ v.co for v in o.data.vertices]
+    if not pts:
+        return -1.0, 1.0, -1.0, 1.0
+    return min(p.x for p in pts), max(p.x for p in pts), min(p.y for p in pts), max(p.y for p in pts)
+
+
+def rig_bones(arm):
+    """The rig's wave bones (children of its root)."""
+    return [b for b in arm.data.bones if b.name.startswith(BONE_PREFIX)] if arm is not None else []
+
+
+def plane_bounds(a):
+    """(x0, x1, y0, y1): the plane's bounds relative to its export origin (Blender axes, m)."""
+    from .custom_actors import origin_point
+    o = water_mesh(a)
+    if o is None:
+        return -1.0, 1.0, -1.0, 1.0
+    p = origin_point(a)
+    pts = [o.matrix_world @ v.co - p for v in o.data.vertices]
+    if not pts:
+        return -1.0, 1.0, -1.0, 1.0
+    return min(q.x for q in pts), max(q.x for q in pts), min(q.y for q in pts), max(q.y for q in pts)
+
+
+def center_offset(a):
+    """Center in / out: the center empty relative to the export origin, in game axes (x, z = -Blender y) (m)."""
+    from .custom_actors import origin_point
+    c = a.water.center
+    if c is None:
+        return 0.0, 0.0
+    d = c.matrix_world.translation - origin_point(a)
+    return d.x, -d.y
+
+
+def bone_spacing(a):
+    """The rig's bone spacing (m) along x and y (0 when it has no grid)."""
+    bs = rig_bones(a.armature)
+    xs = sorted({round(b.head_local.x, 4) for b in bs})
+    ys = sorted({round(b.head_local.y, 4) for b in bs})
+    return (xs[1] - xs[0] if len(xs) > 1 else 0.0), (ys[1] - ys[0] if len(ys) > 1 else 0.0)
+
+
+# ── checks ─────────────────────────────────────────────────────────────────
+
+def checks(scene, a):
+    """[(text, red)] of a Water actor."""
+    w = a.water
+    out = []
+    arm = a.armature
+    o = water_mesh(a)
+    if o is None or arm is None or not rig_bones(arm):
+        out.append(("no water plane / wave rig yet: Generate Water Plane", True))
+        return out
+    if arm.data.bones.get(ROOT_BONE) is None or any(b.parent is None or b.parent.name != ROOT_BONE
+                                                    for b in rig_bones(arm)):
+        out.append(("the wave bones must be children of the 'root' bone (Generate Water Plane again)", True))
+    if a.origin != "ARMATURE":
+        out.append(("Export origin should be the armature's position (the bones' grid is relative to it)", False))
+    if not used_waves(w):
+        out.append(("no wave (Waves 0, or no X / Z div): a flat surface", False))
+    sx, sy = bone_spacing(a)
+    sp = max(sx, sy)
+    if sp > 0:
+        short = [i + 1 for i, (s, L, d, v) in enumerate(wave_terms(w)) if L < 2 * sp - 1e-6]
+        if short:
+            out.append((f"wave(s) {', '.join(map(str, short))} shorter than 2 bone spacings ({2 * sp:.1f} m): they show "
+                        "coarser (finer Wave resolution, a smaller plane, or longer waves)", False))
+    if w.direction in ("CENTER_IN", "CENTER_OUT") and w.center is None:
+        out.append(("Center in / out without a center: the plane's origin is used (Add Center)", False))
+    if w.fade_end <= w.fade_start:
+        out.append(("Fade end should be past Fade start (the waves stop at Fade start)", False))
+    if w.wade <= 0 and w.swim <= 0 and w.liquid not in ("LAVA", "DARK_ECO"):
+        out.append(("Wade and Swim depth 0: Jak neither wades nor swims in it", False))
+    if w.liquid in ("MUD", "TAR") and w.swim > 0:
+        out.append((f"{label(w.liquid)}: the game's only lets Jak wade (Swim depth 0)", False))
+    if o.get(SIG_KEY) and edited(o):
+        out.append(("plane edited since generated: fine (its weights stay; Generate again asks before replacing it)",
+                    False))
+    return out
+
+
+# ── operators ──────────────────────────────────────────────────────────────
+
+def _active_water(ctx):
+    from .custom_actors import active
+    a = active(ctx.scene)
+    return a if a is not None and a.template == "water" and a.collection is not None else None
+
+
+class OG_OT_CaWaterPlane(bpy.types.Operator):
+    """Generate the water plane (a grid of Size / Mesh resolution), its wave rig (a root and a regular grid of bones
+    over the plane, Wave resolution) and the weights (each vertex: the 3 bones around it). Your material stays; an
+    edited plane is only replaced if you say so"""
+    bl_idname = "og.ca_water_plane"
+    bl_label = "Generate Water Plane"
+    bl_options = {"REGISTER", "UNDO"}
+    mesh_mode: EnumProperty(name="Your edited plane", items=MESH_MODES, default="KEEP")
+
+    @classmethod
+    def poll(cls, ctx):
+        return _active_water(ctx) is not None
+
+    def invoke(self, ctx, event):
+        a = _active_water(ctx)
+        o = water_mesh(a) if a is not None else None
+        if o is not None and (edited(o) or not o.get(SIG_KEY)):
+            return ctx.window_manager.invoke_props_dialog(self, title="The water plane was edited")
+        self.mesh_mode = "REPLACE"
+        return self.execute(ctx)
+
+    def draw(self, ctx):
+        self.layout.label(text="Its mesh changed since it was generated:", icon="QUESTION")
+        self.layout.prop(self, "mesh_mode", expand=True)
+
+    def execute(self, ctx):
+        from .custom_actors import sub, clean
+        a = _active_water(ctx)
+        if a is None:
+            return {"CANCELLED"}
+        if ctx.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        w = a.water
+        n = clean(a.name) or "water"
+        model = sub(a, "Model", True)
+        o = water_mesh(a)
+        arm = a.armature if a.armature is not None and a.armature.type == "ARMATURE" else None
+        keep = o is not None and self.mesh_mode == "KEEP" and (edited(o) or not o.get(SIG_KEY))
+        vl = ctx.view_layer
+        # the armature: the actor's (its bones made again), else a new one at the 3D cursor
+        if arm is None:
+            arm = bpy.data.objects.new(f"{n}-rig", bpy.data.armatures.new(f"{n}-rig"))
+            model.objects.link(arm)
+            arm.location = o.matrix_world.translation.copy() if o is not None else ctx.scene.cursor.location.copy()
+        arm[WATER_KEY] = True
+        arm.show_in_front = True
+        vl.update()
+        if vl.objects.get(arm.name) is None:
+            self.report({"ERROR"}, f"'{arm.name}' isn't in this view layer (its collection is excluded): include it")
+            return {"CANCELLED"}
+        # the plane
+        if keep:
+            x0, x1, y0, y1 = _rest_bounds(o, arm)
+        else:
+            me = grid_mesh(f"{n}-water", w.size_x, w.size_y, w.mesh_res)
+            x0, x1, y0, y1 = -w.size_x / 2, w.size_x / 2, -w.size_y / 2, w.size_y / 2
+            if o is None:
+                o = bpy.data.objects.new(f"{n}-water", me)
+                model.objects.link(o)
+            else:
+                old = o.data
+                for m in old.materials:                   # (the user's material stays)
+                    me.materials.append(m)
+                o.data = me
+                if old.users == 0:
+                    bpy.data.meshes.remove(old)
+            o.parent = arm
+            o.parent_type = "OBJECT"
+            o.matrix_parent_inverse.identity()
+            o.matrix_basis.identity()
+            o[SIG_KEY] = mesh_sig(o.data)
+        o[WATER_KEY] = True
+        set_default_material(o, w.liquid)
+        # the rig: root + the bone grid (bones pointing up, no roll: identity joints once exported)
+        xs, ys, used = bone_grid(x0, x1, y0, y1, w.wave_res)
+        prev = vl.objects.active
+        hid = (arm.hide_get(view_layer=vl), arm.hide_viewport)
+        arm.hide_set(False, view_layer=vl)
+        arm.hide_viewport = False
+        vl.objects.active = arm
+        try:
+            bpy.ops.object.mode_set(mode="EDIT")
+            eb = arm.data.edit_bones
+            for b in list(eb):
+                eb.remove(b)
+            r = eb.new(ROOT_BONE)
+            r.head, r.tail, r.roll = (0, 0, 0), (0, 0, 0.3), 0.0
+            for j, y in enumerate(ys):
+                for i, x in enumerate(xs):
+                    b = eb.new(bone_name(i, j))
+                    b.head, b.tail, b.roll = (x, y, 0.0), (x, y, 0.3), 0.0
+                    b.parent = r
+            bpy.ops.object.mode_set(mode="OBJECT")
+        except RuntimeError as e:
+            self.report({"ERROR"}, f"couldn't edit '{arm.name}'s bones: {e}")
+            return {"CANCELLED"}
+        finally:
+            if arm.mode != "OBJECT":
+                try:
+                    bpy.ops.object.mode_set(mode="OBJECT")
+                except RuntimeError:
+                    pass
+            arm.hide_viewport = hid[1]
+            arm.hide_set(hid[0], view_layer=vl)
+            vl.objects.active = prev if prev is not None else arm
+        # the weights: barycentric in the bone triangle of each vertex (in the armature's space)
+        o.vertex_groups.clear()
+        groups = {}
+        mw = arm.matrix_world.inverted() @ o.matrix_world
+        for v in o.data.vertices:
+            p = mw @ v.co
+            for bn, wt in bary_weights(p.x, p.y, xs, ys):
+                g = groups.get(bn)
+                if g is None:
+                    g = groups[bn] = o.vertex_groups.new(name=bn)
+                g.add([v.index], wt, "REPLACE")
+        mod = next((m for m in o.modifiers if m.type == "ARMATURE"), None) or o.modifiers.new("Armature", "ARMATURE")
+        mod.object = arm
+        a.armature = arm
+        a.origin = "ARMATURE"
+        try:
+            from .custom_actors import sync_anims, bump
+            sync_anims(a)
+            bump()
+        except Exception:
+            pass
+        self.report({"INFO"}, f"Water plane: {len(o.data.vertices)} vertices, {len(xs)} x {len(ys)} wave bones "
+                              f"({used:.2f} m apart)" + (" (your mesh kept)" if keep else ""))
+        return {"FINISHED"}
+
+
+class OG_OT_CaWaterReset(bpy.types.Operator):
+    """The liquid's vanilla wave settings, depths and fade again"""
+    bl_idname = "og.ca_water_reset"
+    bl_label = "Reset Waves"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, ctx):
+        a = _active_water(ctx)
+        if a is None:
+            return {"CANCELLED"}
+        apply_preset(a.water)
+        _bump()
+        return {"FINISHED"}
+
+
+class OG_OT_CaWaterCenter(bpy.types.Operator):
+    """Add the waves' center (an empty at the plane's origin; move it where the rings start / end)"""
+    bl_idname = "og.ca_water_center"
+    bl_label = "Add Center"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, ctx):
+        from .custom_actors import clean, origin_point
+        a = _active_water(ctx)
+        if a is None:
+            return {"CANCELLED"}
+        e = bpy.data.objects.new(f"{clean(a.name) or 'water'}-wave-center", None)
+        e.empty_display_type = "SINGLE_ARROW"
+        e.empty_display_size = 2.0
+        e.location = origin_point(a)
+        a.collection.objects.link(e)
+        a.water.center = e
+        return {"FINISHED"}
+
+
+def ensure_template(a):
+    """A water actor's settings start from its liquid's preset (new actor / template switched to Water)."""
+    if a.template == "water" and len(a.water.waves) < MAX_WAVES:
+        apply_preset(a.water)
+
+
+# ── panel ──────────────────────────────────────────────────────────────────
+
+def draw(l, a):
+    """The Water panel's body (custom_actors.OG_PT_CaWater)."""
+    w = a.water
+    l.prop(w, "liquid")
+    box = l.box()
+    box.label(text="Plane", icon="MESH_GRID")
+    c = box.column(align=True)
+    c.prop(w, "size_x"); c.prop(w, "size_y")
+    c = box.column(align=True)
+    c.prop(w, "mesh_res"); c.prop(w, "wave_res")
+    box.operator("og.ca_water_plane", icon="MOD_OCEAN")
+    o = water_mesh(a)
+    g = box.column(); g.enabled = False; g.scale_y = 0.7
+    bs = rig_bones(a.armature)
+    if o is not None and bs:
+        sx, sy = bone_spacing(a)
+        g.label(text=f"{len(o.data.vertices)} vertices, {len(bs)} wave bones ({max(sx, sy):.2f} m apart)", icon="INFO")
+    g.label(text="Delete the faces you don't need in Edit Mode (the bones stay)", icon="BLANK1")
+    g.label(text="Its material: the liquid's default (change it freely)", icon="BLANK1")
+    box = l.box()
+    box.label(text="Jak in it", icon="MOD_FLUIDSIM")
+    c = box.column(align=True)
+    c.prop(w, "wade"); c.prop(w, "swim"); c.prop(w, "depth")
+    box = l.box()
+    r = box.row(align=True)
+    r.prop(w, "show_waves", icon="TRIA_DOWN" if w.show_waves else "TRIA_RIGHT", emboss=False)
+    r.operator("og.ca_water_reset", text="", icon="LOOP_BACK")
+    if w.show_waves:
+        c = box.column(align=True)
+        c.prop(w, "global_scale"); c.prop(w, "cell"); c.prop(w, "wave_count")
+        if len(w.waves) < MAX_WAVES:
+            box.label(text="Reset Waves (the arrow) to set its waves", icon="ERROR")
+        else:
+            terms = wave_terms(w)
+            k = 0
+            for i, wv in enumerate(list(w.waves)[:w.wave_count]):
+                r = box.row(align=True)
+                r.label(text=f"{i + 1}")
+                r.prop(wv, "scale", text="")
+                r.prop(wv, "xdiv", text="X")
+                r.prop(wv, "zdiv", text="Z")
+                if w.direction == "RANDOM":
+                    r.prop(wv, "speed", text="")
+                if (wv.xdiv or wv.zdiv) and wv.scale > 0 and k < len(terms):
+                    s, L, d, v = terms[k]
+                    k += 1
+                    g = box.row(); g.enabled = False; g.scale_y = 0.6
+                    txt = f"    {L:.1f} m long, {s / 128 * w.global_scale:.2f} m high"
+                    if w.direction == "RANDOM":
+                        txt += f", {v:.1f} m/s toward {math.degrees(math.atan2(-d[1], d[0])) % 360:.0f} deg"
+                    g.label(text=txt)
+        c = box.column(align=True)
+        c.prop(w, "direction")
+        if w.direction == "ANGLE":
+            c.prop(w, "angle"); c.prop(w, "speed")
+        elif w.direction != "RANDOM":
+            r = c.row(align=True)
+            r.prop(w, "center")
+            r.operator("og.ca_water_center", text="", icon="EMPTY_SINGLE_ARROW")
+            c.prop(w, "speed")
+        c.prop(w, "push")
+        c = box.column(align=True)
+        c.prop(w, "fade_start"); c.prop(w, "fade_end")
+        box.prop(w, "pulse")
+        g = box.column(); g.enabled = False; g.scale_y = 0.7
+        g.label(text=f"Highest: {max_height(w):.2f} m (the game's ripple waves; up / down only)", icon="INFO")
+    g = l.column(); g.enabled = False; g.scale_y = 0.7
+    g.label(text="Placed: Jak wades / swims at the waves' height; link it as", icon="INFO")
+    g.label(text="a floater's water (water-actor: Rigid body, ogre-step ...)", icon="BLANK1")
+    g.label(text="Its volume: the plane, Volume depth deep (or link a VOL_ mesh)", icon="BLANK1")
+
+
+CLASSES = (OGCaWave, OGCaWater)
+OPERATORS = (OG_OT_CaWaterPlane, OG_OT_CaWaterReset, OG_OT_CaWaterCenter)
