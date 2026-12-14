@@ -972,6 +972,9 @@ class OGCustomActorSettings(bpy.types.PropertyGroup):
     apply_modifiers: BoolProperty(name="Apply modifiers", default=True,
                                   description="Export the models with their modifiers applied (Smooth by Angle's "
                                               "sharp edges, Mirror, Bevel ...; the Armature one stays the skinning)")
+    auto_switch: BoolProperty(name="Auto switch actor on selection", default=False,
+                              description="Selecting a model / collision object or armature of another custom actor "
+                                          "(or of another of its variants) makes it the active one in the list")
 
 
 # ── collections / objects ──────────────────────────────────────────────────
@@ -3869,7 +3872,7 @@ def _anims_stale(a):
 
 
 class OG_PT_CaBuild(_Tab, bpy.types.Panel):
-    bl_label = "Build Settings"
+    bl_label = "Custom actor settings"
     bl_idname = "OG_PT_ca_build"
     bl_order = 5
     bl_options = {"DEFAULT_CLOSED"}
@@ -3877,6 +3880,7 @@ class OG_PT_CaBuild(_Tab, bpy.types.Panel):
     def draw(self, ctx):
         sc = ctx.scene
         l = self.layout
+        l.prop(sc.og_ca_settings, "auto_switch")
         l.prop(sc.og_ca_settings, "bone_fix")
         l.prop(sc.og_ca_settings, "apply_modifiers")
         from .versions import game_label
