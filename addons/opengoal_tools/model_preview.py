@@ -391,11 +391,16 @@ def _attach_custom_preview(ctx, etype: str, actor_empty: bpy.types.Object) -> bo
     origin at the actor's position (live: edits to the model show at once)."""
     from . import custom_actors as CA
     a = CA.actor_by_name(ctx.scene, etype) if getattr(ctx.scene, "og_custom_actors", None) else None
+    if a is not None and CA.variant_names(a):          # (variants: the placed one's: its Variant field)
+        vn = CA.placed_variant(a, actor_empty)
+        a, suffix = CA.view_of(a, vn), f".{vn}"
+    else:
+        suffix = ""
     model = CA.sub(a, "Model") if a is not None and a.template != "camera" else None
     if model is None:
         return False
     # its meshes only (not the armature): a collection outside the scene holding them, kept in step
-    name = f"{a.collection.name}.Preview"
+    name = f"{a.collection.name}.Preview{suffix}"
     shown = bpy.data.collections.get(name) or bpy.data.collections.new(name)
     shown["skip_export"] = True
     meshes = {o for o in model.all_objects if o.type == "MESH"}

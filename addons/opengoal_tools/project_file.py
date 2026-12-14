@@ -202,11 +202,15 @@ def blend_section(scene, sec=None):
     ca = {}
     # (the .blend's other scenes under the same name too: their actors' build lines are this section's)
     for a in [a for s in blend_scenes(scene) for a in getattr(s, "og_custom_actors", ())]:
-        from .custom_actors import clean as _c, actor_parent
+        from .custom_actors import clean as _c, actor_parent, variant_views, art_name
         n = _c(a.name)
         if n and n not in ca:
             ca[n] = {"template": a.template, "parent": actor_parent(a) or "process-drawable",
                      "code": a.code_place, "glb": f"custom_assets/jak1/models/custom_levels/{n}.glb"}
+            vs = [art_name(v) for v in variant_views(a)]
+            if vs:                         # (variants: an art group / build line each)
+                ca[n]["art_groups"] = vs
+                ca[n]["glb"] = [f"custom_assets/jak1/models/custom_levels/{x}.glb" for x in vs]
     sec["custom_actors"] = ca
     from .moods import clean as _mc
     sec["moods"] = sorted(_mc(m.name) for m in getattr(scene, "og_moods", ()) if m.export and _mc(m.name))
@@ -691,6 +695,9 @@ def used_by_others(scene=None, data=None):
             v = sec.get(k) or {}
             for n in (v if isinstance(v, (dict, list)) else []):
                 out[k][n] = owner
+                if k == "custom_actors" and isinstance(v, dict) and isinstance(v[n], dict):
+                    for x in v[n].get("art_groups") or []:      # (a variant actor's art groups)
+                        out[k].setdefault(x, owner)
         for t in sec.get("tasks") or []:
             out["tasks"][t] = owner
     return out

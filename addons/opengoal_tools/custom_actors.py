@@ -108,6 +108,8 @@ def export_inputs(a):
     depsgraph handler): animations, origin, collision choice, template."""
     parts = [a.template, a.origin, str(a.coll_meshes), a.armature.name if a.armature else ""]
     parts += [f"{x.track}:{int(x.include)}" for x in a.anims]
+    if is_view(a):                                 # (a variant: its own tracks too)
+        parts += ["variant", art_name(a)] + export_tracks(a)
     return "|".join(parts)
 
 
@@ -125,20 +127,37 @@ def code_signature(scene, a):
 
 
 def changed(scene, a):
-    """'' when the exported files are up to date, else what changed (model / code)."""
+    """'' when the exported files are up to date, else what changed (model / code; with variants: the first
+    variant that changed)."""
+    if uses_variants(a) and not is_view(a):
+        views = variant_views(a)
+        if not views:
+            return "no variant yet"
+        for va in views:
+            why = _model_changed(scene, va)
+            if why:
+                return f"variant '{va.variant.name}': {why}"
+    else:
+        why = _model_changed(scene, a)
+        if why:
+            return why
+    if a.code_place in ("ALWAYS", "OWN") and a.code_sig != code_signature(scene, a):
+        return "code changed"
+    return ""
+
+
+def _model_changed(scene, a):
     if not glb_exported(a):
         return "never exported"
     if is_dirty(scene, a) or a.export_sig != export_inputs(a):
         return "model, collision or animations changed"
-    if a.code_place in ("ALWAYS", "OWN") and a.code_sig != code_signature(scene, a):
-        return "code changed"
     return ""
 
 
 def glb_exported(a):
     try:
         from .export.actors_export import glb_path
-        return glb_path(clean(a.name)).exists()
+        return glb_path(art_name(a)).exists()
     except Exception:
         return True
 
@@ -271,34 +290,41 @@ def _on_depsgraph(scene, depsgraph):
             data_ids |= s
     if not (obj_ids or act_ids or data_ids):
         return
-    for a in scene.og_custom_actors:
-        key = (scene.name, clean(a.name))
-        if key in _DIRTY or a.needs_export or a.collection is None:
-            continue
-        objs = set(a.collection.all_objects)
-        datas = {o.data for o in objs if o.data is not None}
-        acts = set()
-        if a.armature is not None and a.armature.animation_data:
-            acts = {s.action for t in a.armature.animation_data.nla_tracks for s in t.strips if s.action}
-        if not objs.isdisjoint(obj_ids) or not acts.isdisjoint(act_ids) or not datas.isdisjoint(data_ids):
-            # (only noted here: writing a property inside this handler can recurse and overflow
-            # Blender's stack; saved into needs_export on save, cleared by an export)
-            _DIRTY.add(key)
+    for a0 in scene.og_custom_actors:
+        for a in variant_views(a0) or [a0]:         # (variants: each its own export state)
+            key = (scene.name, art_name(a))
+            if key in _DIRTY or a.needs_export:
+                continue
+            if is_view(a):
+                objs = {o for c in (sub(a, "Model"), sub(a, "Collision")) if c is not None for o in c.all_objects}
+            elif a.collection is None:
+                continue
+            else:
+                objs = set(a.collection.all_objects)
+            datas = {o.data for o in objs if o.data is not None}
+            acts = set()
+            if a.armature is not None and a.armature.animation_data:
+                acts = {s.action for t in a.armature.animation_data.nla_tracks for s in t.strips if s.action}
+            if not objs.isdisjoint(obj_ids) or not acts.isdisjoint(act_ids) or not datas.isdisjoint(data_ids):
+                # (only noted here: writing a property inside this handler can recurse and overflow
+                # Blender's stack; saved into needs_export on save, cleared by an export)
+                _DIRTY.add(key)
 
 
 _DIRTY: set = set()
 
 
 def is_dirty(scene, a):
-    return a.needs_export or (scene.name, clean(a.name)) in _DIRTY
+    return a.needs_export or (scene.name, art_name(a)) in _DIRTY
 
 
 @bpy.app.handlers.persistent
 def _on_save(*_args):
     for sc in bpy.data.scenes:
-        for a in getattr(sc, "og_custom_actors", ()):
-            if (sc.name, clean(a.name)) in _DIRTY:
-                a.needs_export = True
+        for a0 in getattr(sc, "og_custom_actors", ()):
+            for a in [a0] + variant_views(a0):
+                if (sc.name, art_name(a)) in _DIRTY:
+                    a.needs_export = True
 
 
 def _custom(etype):
@@ -387,7 +413,8 @@ def _rename_collections(a):
     if c is None or not n or c.name == n or n in bpy.data.collections:
         return
     old = c.name
-    for ch in list(c.children) + [x for x in (bpy.data.collections.get(f"{old}.Preview"),) if x is not None]:
+    # (its variants' collections too: <name>.Model.<variant> ..., and the previews: <name>.Preview[.<variant>])
+    for ch in list(c.children_recursive) + [x for x in bpy.data.collections if x.name.startswith(f"{old}.Preview")]:
         if ch.name.startswith(old + "."):
             ch.name = n + ch.name[len(old):]
     c.name = n
@@ -398,6 +425,197 @@ def _rename_collections(a):
 
 def _armature_poll(self, ob):
     return ob.type == "ARMATURE"
+
+
+# ── variants ───────────────────────────────────────────────────────────────
+# An actor with Use variants on has one code (its etype) and an art group per variant (<name>-<variant>-ag: its
+# own model, collision, armature); a placed one picks its variant with the 'variant lump (a symbol). The code
+# picks the variant's skeleton group and collision setup (export/actors_export.py: variant_code).
+
+VARIANT_LUMP = "variant"
+VARIANT_KEY = "og_ca_variant"            # the placed actor's field (Actor Settings / Spawn Objects)
+# per-variant data a VariantView reads / writes on the variant (the rest: the actor's)
+_VFIELDS = ("armature", "needs_export", "export_sig", "coll_data", "anim_reach")
+
+
+class VariantView:
+    """A custom actor seen through one of its variants: the variant's Model / Collision collections (sub), its
+    armature and export data (coll_data, anim_reach, export state); every other setting is the actor's. The
+    add-on's functions taking an actor work on it as on the actor (checks, export, code, bounds, origin)."""
+    __slots__ = ("actor", "variant")
+
+    def __init__(self, a, v):
+        object.__setattr__(self, "actor", a)
+        object.__setattr__(self, "variant", v)
+
+    def __getattr__(self, k):
+        return getattr(self.variant if k in _VFIELDS else self.actor, k)
+
+    def __setattr__(self, k, val):
+        setattr(self.variant if k in _VFIELDS else self.actor, k, val)
+        if k == "armature":
+            _sync_main(self.actor)
+
+
+def is_view(a):
+    return isinstance(a, VariantView)
+
+
+def uses_variants(a):
+    """Use variants on (templates with code only: an art group / camera has no code to pick one)."""
+    return bool(getattr(a, "use_variants", False)) and a.template in CODED
+
+
+def variant_views(a):
+    """A view per variant ([] without variants; a view itself: [])."""
+    if is_view(a) or not uses_variants(a):
+        return []
+    return [VariantView(a, v) for v in a.variants]
+
+
+def variant_names(a):
+    return [clean(v.name) for v in a.variants] if uses_variants(a) else []
+
+
+def art_name(a):
+    """Its art group's name (<name>-ag): <name>, a variant's <name>-<variant>."""
+    if is_view(a):
+        return f"{clean(a.actor.name)}-{clean(a.variant.name)}"
+    return clean(a.name)
+
+
+def art_names(a):
+    """Every art group the actor exports."""
+    vs = variant_views(a)
+    return [art_name(v) for v in vs] if vs else ([] if uses_variants(a) else [clean(a.name)])
+
+
+def view_of(a, variant):
+    """The view of the named variant (None: no such variant)."""
+    return next((v for v in variant_views(a) if clean(v.variant.name) == variant), None)
+
+
+def cur(a):
+    """What the panels / operators show and edit: the active variant's view (Use variants), else the actor."""
+    vs = variant_views(a)
+    if not vs:
+        return a
+    return vs[min(max(a.variant_index, 0), len(vs) - 1)]
+
+
+def actor_of(a):
+    return a.actor if is_view(a) else a
+
+
+def _sync_main(a):
+    """The actor's armature follows its first variant's (the Animations list, the track operators, the bone
+    pickers use it)."""
+    if uses_variants(a) and len(a.variants):
+        arm = a.variants[0].armature
+        if a.armature != arm:
+            a.armature = arm
+
+
+def _variant_owner(v):
+    """The actor holding variant v (its RNA path: og_custom_actors[i].variants[j])."""
+    try:
+        m = re.match(r"og_custom_actors\[(\d+)\]", v.path_from_id())
+        return v.id_data.og_custom_actors[int(m.group(1))] if m else None
+    except (AttributeError, ValueError, IndexError, TypeError):
+        return None
+
+
+def _variants_changed(a, ctx=None):
+    """The variant list / a variant's pointers changed: armature, placed settings (the Variant field), spawn list."""
+    if a is None:
+        return
+    _sync_main(a)
+    from . import db
+    db.invalidate()
+    bump()
+    try:
+        from .spawn_items import populate_spawn_list
+        sc = ctx.scene if ctx is not None else bpy.context.scene
+        if sc is not None:
+            populate_spawn_list(sc)
+    except Exception:
+        pass
+
+
+def _variant_ptr_changed(self, ctx):
+    _variants_changed(_variant_owner(self), ctx)
+
+
+def _use_variants_changed(self, ctx):
+    _variants_changed(self, ctx)
+
+
+def _variant_renamed(self, ctx):
+    """A variant's name is cleaned (it is a GOAL symbol and part of its art group's name); its collections
+    (<actor>.Model.<old> ...) and the placed actors picking it follow."""
+    n = clean(self.name)
+    if n != self.name:
+        self["name"] = n                        # (no callback: we are in it)
+    old = self.prev
+    a = _variant_owner(self)
+    if a is not None and old and n and old != n:
+        pv = bpy.data.collections.get(f"{a.collection.name}.Preview.{old}") if a.collection is not None else None
+        for c in (self.model, self.collision, pv):
+            if c is not None and c.name.endswith("." + old):
+                c.name = c.name[:-len(old)] + n
+        et = clean(a.name)
+        for o in bpy.data.objects:
+            if o.name.startswith(f"ACTOR_{et}_") and o.get(VARIANT_KEY) == old:
+                o[VARIANT_KEY] = n
+    self.prev = n
+    _variants_changed(a, ctx)
+
+
+class OGCustomActorVariant(bpy.types.PropertyGroup):
+    """A variant of a custom actor: its own art group (<actor>-<name>-ag) from its own model, collision and
+    armature; the code and settings are the actor's."""
+    name: StringProperty(name="Name", default="", update=_variant_renamed,
+                         description="The variant's name: written in the placed actor's 'variant lump (all variants "
+                                     "share the etype); its art group is <actor>-<name>-ag")
+    prev: StringProperty(options={"HIDDEN"})
+    model: PointerProperty(type=bpy.types.Collection, name="Model", update=_variant_ptr_changed,
+                           description="The collection holding this variant's model meshes (and its armature)")
+    collision: PointerProperty(type=bpy.types.Collection, name="Collision", update=_variant_ptr_changed,
+                               description="The collection holding this variant's collision meshes / spheres")
+    armature: PointerProperty(type=bpy.types.Object, name="Armature", poll=_armature_poll,
+                              update=_variant_ptr_changed, description="This variant's skeleton (none: one fixed joint)")
+    show: BoolProperty(name="Show", default=True)
+    needs_export: BoolProperty(default=False, options={"HIDDEN"})
+    export_sig: StringProperty(default="", options={"HIDDEN"})
+    coll_data: StringProperty(default="", options={"HIDDEN"})
+    anim_reach: FloatProperty(default=0.0, options={"HIDDEN"})
+
+
+def variant_parent_record(etype):
+    """The database parent a placed custom actor with variants gets: its Variant field (the 'variant lump), or
+    None."""
+    a = _custom(etype)
+    if a is None or not uses_variants(a) or not len(a.variants):
+        return None
+    names = [clean(v.name) for v in a.variants if clean(v.name)]
+    if not names:
+        return None
+    return {"etype": "custom-actor-variant", "label": "Custom actor variant",
+            "panels": [{"panel": "custom-fields", "fields": [{
+                "key": VARIANT_KEY, "label": "Variant", "type": "enum", "default": names[0], "variant": True,
+                "lump": {"key": VARIANT_LUMP, "type": "symbol"}, "write_if": "always",
+                "note": "Which variant of the custom actor (its model, collision, armature); the first when the "
+                        "name is unknown",
+                "choices": [{"id": x, "value": x, "label": x} for x in names]}]}]}
+
+
+def placed_variant(a, o):
+    """The variant a placed actor (object o) uses: its Variant field, else (none / unknown) the first."""
+    names = variant_names(a)
+    if not names:
+        return ""
+    v = o.get(VARIANT_KEY) if o is not None else None
+    return v if v in names else names[0]
 
 
 def _rename_track(self, ctx):
@@ -413,6 +631,11 @@ def _rename_track(self, ctx):
         for p in REF_PROPS:                             # picks naming the old track follow it
             if getattr(a, p, None) == old:
                 setattr(a, p, t.name)
+        for va in variant_views(a)[1:]:                 # the other variants' track of that name too
+            ad = va.armature.animation_data if va.armature is not None and va.armature != a.armature else None
+            vt = ad.nla_tracks.get(old) if ad is not None else None
+            if vt is not None and ad.nla_tracks.get(t.name) is None:
+                vt.name = t.name
 
 
 class OGCustomActorAnim(bpy.types.PropertyGroup):
@@ -451,6 +674,12 @@ class OGCustomActor(bpy.types.PropertyGroup):
                               description="The skeleton (none: one fixed joint)")
     anims: CollectionProperty(type=OGCustomActorAnim)
     anim_index: IntProperty()
+    use_variants: BoolProperty(name="Use variants", default=False, update=_use_variants_changed,
+                               description="Variants: the same actor (code, settings, etype) with several models: each "
+                                           "variant its own model, collision and armature (its own art group); a "
+                                           "placed one picks its variant (its 'variant lump)")
+    variants: CollectionProperty(type=OGCustomActorVariant)
+    variant_index: IntProperty(description="The variant the panels show (Collision, spheres, bounds)")
     origin: EnumProperty(name="Export origin", items=ORIGINS, default="MODEL",
                          description="The point of the model that is the actor's position in game")
     bounds_auto: BoolProperty(name="Auto", default=True, description="From the model's size")
@@ -747,7 +976,17 @@ def root_collection(scene, create=False):
 
 
 def sub(a, kind, create=False):
-    """The actor's Model / Collision collection."""
+    """The actor's Model / Collision collection (a variant's view: the variant's own; create: a new one under the
+    actor's)."""
+    if is_view(a):
+        v = a.variant
+        if kind in ("Model", "Collision"):
+            c = v.model if kind == "Model" else v.collision
+            if c is None and create:
+                c = variant_collection(a.actor, kind, clean(v.name))
+                setattr(v, kind.lower(), c)
+            return c
+        a = a.actor
     if a.collection is None:
         return None
     name = f"{a.collection.name}.{kind}"
@@ -758,6 +997,30 @@ def sub(a, kind, create=False):
             c.hide_render = True     # collision shapes stay out of renders (still seen in the viewport)
         a.collection.children.link(c)
     return c
+
+
+def variant_collection(a, kind, vname):
+    """A new <actor>.<kind>.<variant> collection under the actor's Model / Collision one."""
+    parent = sub(a, kind, create=True)
+    if parent is None:
+        return None
+    name = f"{parent.name}.{vname}"
+    c = bpy.data.collections.new(name)
+    if kind == "Collision":
+        c.hide_render = True
+    parent.children.link(c)
+    return c
+
+
+def stray_objects(a):
+    """Objects of a variant actor's Model / Collision collections in no variant's collection (not exported)."""
+    if not variant_views(a):
+        return []
+    mine = {o for v in a.variants for c in (v.model, v.collision) if c is not None for o in c.all_objects}
+    if a.armature is not None:
+        mine.add(a.armature)
+    return [o for k in ("Model", "Collision") for c in [sub(a, k)] if c is not None
+            for o in c.all_objects if o not in mine and o.type in ("MESH", "EMPTY", "ARMATURE")]
 
 
 def model_objects(a):
@@ -970,10 +1233,11 @@ def _set_bone(self, value):
     """Picking a bone parents the object to it (world position kept); empty unparents it."""
     arm = None
     for sc in bpy.data.scenes:
-        for a in getattr(sc, "og_custom_actors", ()):
-            c = sub(a, "Collision")
-            if c is not None and self.name in c.all_objects and a.armature is not None:
-                arm = a.armature
+        for a0 in getattr(sc, "og_custom_actors", ()):
+            for a in variant_views(a0) or [a0]:              # (variants: the one holding it, its armature)
+                c = sub(a, "Collision")
+                if c is not None and self.name in c.all_objects and a.armature is not None:
+                    arm = a.armature
     from mathutils import Matrix
     # (unparented: its own transform, up to date even before the scene updates)
     mw = self.matrix_basis.copy() if self.parent is None else self.matrix_world.copy()
@@ -1043,6 +1307,18 @@ def track_range(t):
     if not t.strips:
         return 0.0, 0.0
     return min(s.frame_start for s in t.strips), max(s.frame_end for s in t.strips)
+
+
+def export_tracks(a):
+    """The NLA tracks exported, in order: the list's ticked ones. A variant: its own armature's tracks, the list's
+    ticked names first (in the list's order), then its tracks the list doesn't have (in NLA order); the code plays
+    them by position (variant_anim_notes)."""
+    inc = [x.track for x in a.anims if x.include and x.track]
+    if not is_view(a):
+        return inc
+    have = [t.name for t in tracks(a)]
+    listed = {x.track for x in a.anims}
+    return [t for t in inc if t in have] + [t for t in have if t not in listed]
 
 
 def sync_anims(a):
@@ -1126,7 +1402,7 @@ def measure_anim_reach(scene, a, step=3):
     alone, every few frames). Leaves the frame and the tracks' solo as they were."""
     arm = a.armature
     ad = arm.animation_data if arm is not None else None
-    tr = [track_of(a, x) for x in a.anims if x.include]
+    tr = [ad.nla_tracks.get(t) for t in export_tracks(a)] if ad is not None else []
     tr = [t for t in tr if t is not None]
     if not tr:
         return 0.0
@@ -1236,7 +1512,7 @@ def engine_names():
 def engine_clash(n):
     """A generated name of actor n the engine already defines ('' if none)."""
     mine = [n, f"{n}-post", f"{n}-event", f"{n}-idle", f"{n}-play", f"{n}-die", f"*{n}-sg*",
-            f"*{n}-nav-enemy-info*"]
+            f"*{n}-nav-enemy-info*", f"{n}-variant", f"{n}-variant-skel"]
     eng = engine_names()
     return next((x for x in mine if x in eng), "")
 
@@ -1257,7 +1533,8 @@ def checks(scene, a):
 
 def checks_cached(scene, a):
     """checks() for panel draws: kept until something in the scene changes (depsgraph update)."""
-    key = (a.as_pointer(), _SGEN[0], export_inputs(a), a.name, a.template, a.trigger_anim, a.coll_meshes)
+    key = (a.as_pointer(), _SGEN[0], export_inputs(a), a.name, a.template, a.trigger_anim, a.coll_meshes,
+           tuple((v.name, v.model, v.collision, v.armature) for v in a.variants) if uses_variants(a) else ())
     c = _CHECKS.get(key)
     if c is None:
         if len(_CHECKS) > 64:
@@ -1272,6 +1549,105 @@ _SGEN = [0]      # bumped by edits only: not a selection change, a move, a plain
 
 
 def _checks(scene, a):
+    if uses_variants(a) and not is_view(a):
+        return _variant_checks(scene, a)
+    return _name_checks(scene, a) + _body_checks(scene, a)
+
+
+def _variant_checks(scene, a):
+    """A variant actor's checks: each variant's (shown once when every variant has it, else with its name), its
+    name / collections / armature, and what differs between the variants."""
+    out = _name_checks(scene, a)
+    views = variant_views(a)
+    if not views:
+        return out + [("Use variants: no variant yet (Add Variant: its name, its Model / Collision collections)",
+                       True)]
+    n = clean(a.name)
+    names = [clean(v.name) for v in a.variants]
+    first = views[0]
+    per = []
+    for va in views:
+        v, vn, msgs = va.variant, clean(va.variant.name), []
+        if not vn:
+            msgs.append(("needs a name", True))
+        elif names.count(vn) > 1:
+            msgs.append((f"another variant is also named '{vn}'", True))
+        elif n:
+            an = f"{n}-{vn}"
+            if an in game_names():
+                msgs.append((f"the game already has '{an}' (its art group's name): pick another name", True))
+            elif scene is not None and actor_by_name(scene, an) is not None:
+                msgs.append((f"a custom actor is named '{an}' (this variant's art group): rename one", True))
+            elif an in _project_actors():
+                msgs.append((f"another .blend of the project has a custom actor '{an}' (this variant's art "
+                             "group): rename one", True))
+        if v.model is None:
+            msgs.append(("no Model collection (pick one)", True))
+        if v.collision is None and a.template in COLLIDING:
+            msgs.append(("no Collision collection (pick one)", True))
+        if (first.armature is None) != (v.armature is None):
+            msgs.append(("no armature, the first variant has one: pick one (the code plays the same animations)"
+                         if v.armature is None else "an armature, the first variant has none: give it one too (its "
+                         "animations are the code's)", True))
+        msgs += _body_checks(scene, va)
+        per.append(msgs)
+    common = set(per[0]).intersection(*per[1:]) if len(per) > 1 else set(per[0])
+    for m in [m for m in per[0] if m in common]:
+        if m not in out:
+            out.append(m)
+    for va, msgs in zip(views, per):
+        out += [(f"variant '{va.variant.name}': {t}", r) for t, r in msgs if (t, r) not in common]
+    out += variant_anim_notes(a, views)
+    counts = [len(used_meshes(va)) for va in views]
+    if len(set(counts)) > 1:
+        out.append(("variants have different collision mesh counts ("
+                    + ", ".join(f"{va.variant.name} {c}" for va, c in zip(views, counts))
+                    + "): each variant gets its own collision setup in the code, check that's what you want", False))
+    bones = [[b.name for b in va.armature.data.bones] if va.armature is not None else [] for va in views]
+    if any(b != bones[0] for b in bones[1:]) and (a.exploder or (a.template == "nav_enemy" and a.nav_neck)):
+        out.append(("variants' skeletons differ: the code's bone numbers (exploder joints / head bone) are the first "
+                    "variant's", False))
+    stray = stray_objects(a)
+    if stray:
+        out.append((f"{len(stray)} object(s) of its Model / Collision collections in no variant's collection "
+                    f"('{stray[0].name}' ...): not exported", False))
+    return out
+
+
+def variant_anim_notes(a, views=None):
+    """Warnings for variants whose exported animations differ from the first's (names / order / count): the code
+    knows each animation by its number in the art group (def-art-elt <name>-<anim>-ja = the same index in every
+    variant), so another one plays in its place."""
+    views = views if views is not None else variant_views(a)
+    if len(views) < 2:
+        return []
+    from .export.actors_export import anim_name
+    ref = [anim_name(t) for t in export_tracks(views[0])]
+    out = []
+    for va in views[1:]:
+        got = [anim_name(t) for t in export_tracks(va)]
+        if got == ref:
+            continue
+        diffs = []
+        for i in range(max(len(ref), len(got))):
+            r = ref[i] if i < len(ref) else None
+            g = got[i] if i < len(got) else None
+            if r == g:
+                continue
+            if r is None:
+                diffs.append(f"its '{g}' is never played (the code has no animation {i + 1})")
+            elif g is None:
+                diffs.append(f"'{r}' has nothing (an animation past its last: broken / a crash)")
+            else:
+                diffs.append(f"'{r}' plays its '{g}'")
+        out.append((f"variant '{va.variant.name}': animations differ from '{views[0].variant.name}''s "
+                    f"({', '.join(ref) or 'none'} vs {', '.join(got) or 'none'}): the code knows them by their "
+                    f"number (each <name>-<anim>-ja is a def-art-elt index, the same in every variant), so "
+                    + "; ".join(diffs[:3]) + (" ..." if len(diffs) > 3 else ""), False))
+    return out
+
+
+def _name_checks(scene, a):
     out = []
     n = clean(a.name)
     if not n:
@@ -1287,6 +1663,13 @@ def _checks(scene, a):
     elif n in _project_actors():
         out.append((f"another .blend of the project ('{_project_actors()[n]}') has a custom actor '{n}': their "
                     "files would overwrite each other (rename one)", True))
+    elif scene is not None and any(n in art_names(x) for x in scene.og_custom_actors if x != a and uses_variants(x)):
+        out.append((f"'{n}' is another custom actor's variant art group: rename one", True))
+    return out
+
+
+def _body_checks(scene, a):
+    out = []
     meshes = [o for o in model_objects(a) if o.type == "MESH"]
     arm = a.armature
     if a.template == "camera":
@@ -1640,8 +2023,10 @@ class OG_OT_CaDelete(bpy.types.Operator):
                         if isinstance(data, kind):
                             coll.remove(data)
                             break
-            pv = bpy.data.collections.get(f"{c.name}.Preview")       # (its placed ones' preview meshes)
-            for x in reversed(cols + ([pv] if pv is not None else [])):
+            # (its placed ones' preview meshes: <name>.Preview, a variant's <name>.Preview.<variant>)
+            pv = [x for x in bpy.data.collections if x.name == f"{c.name}.Preview"
+                  or x.name.startswith(f"{c.name}.Preview.")]
+            for x in reversed(cols + [x for x in pv if x not in cols]):
                 bpy.data.collections.remove(x)
         return bpy.ops.og.ca_remove()
 
@@ -1955,6 +2340,7 @@ class OG_OT_CaSphereAdd(bpy.types.Operator):
         a = active(ctx.scene)
         if a is None or a.collection is None:
             return {"CANCELLED"}
+        a = cur(a)                              # (variants: the active one's Collision collection)
         c = sub(a, "Collision", create=True)
         kind = "main-" if self.main else ("nav-" if self.nav else "")
         o = bpy.data.objects.new(f"{clean(a.name) or 'actor'}-{kind}sphere", None)
@@ -2217,6 +2603,9 @@ class OG_OT_CaPlace(bpy.types.Operator):
     bl_label = "Place in Level"
     bl_options = {"REGISTER", "UNDO"}
     name: StringProperty(options={"SKIP_SAVE"}, description="The custom actor (empty: the active one)")
+    variant: StringProperty(options={"SKIP_SAVE"},
+                            description="Its variant (empty: Spawn Objects' Variant from the list, the active "
+                                        "variant from the OpenGOAL Actors tab)")
 
     def execute(self, ctx):
         a = actor_by_name(ctx.scene, self.name) if self.name else active(ctx.scene)
@@ -2226,12 +2615,119 @@ class OG_OT_CaPlace(bpy.types.Operator):
             return {"CANCELLED"}
         from .operators.spawn import make_actor
         from .collections import select_only
-        o = make_actor(ctx, clean(a.name), ctx.scene.cursor.location)   # (its preview: the Model collection)
+        var = None
+        names = variant_names(a)
+        if names:
+            pick = self.variant
+            if not pick and self.name:                    # (Spawn Objects: its Variant list)
+                pick = str(getattr(ctx.scene.og_props, "spawn_variant", "") or "")
+            if not pick and not self.name:
+                pick = clean(cur(a).variant.name) if is_view(cur(a)) else ""
+            var = pick if pick in names else names[0]
+        # (its preview: the Model collection / its variant's)
+        o = make_actor(ctx, clean(a.name), ctx.scene.cursor.location, variant=var)
         if a.template == "crate":                         # its Crate settings start from the template's
             o["og_crate_type"] = a.crate_type
             o["og_crate_pickup"] = a.crate_pickup
             o["og_crate_pickup_amount"] = a.crate_amount
         select_only(o, ctx)
+        return {"FINISHED"}
+
+
+class OG_OT_CaVariantAdd(bpy.types.Operator):
+    """Add a variant: its name, and its own Model / Collision collections (under the actor's), picked in its fields.
+    The first one takes the meshes already in the actor's Model / Collision collections and its armature"""
+    bl_idname = "og.ca_variant_add"
+    bl_label = "Add Variant"
+    bl_options = {"REGISTER", "UNDO"}
+    name: StringProperty(name="Name", default="",
+                         description="The variant's name: the placed actor's 'variant lump; its art group is "
+                                     "<actor>-<name>-ag")
+
+    @classmethod
+    def poll(cls, ctx):
+        a = active(ctx.scene)
+        return a is not None and a.collection is not None and a.template in CODED
+
+    def invoke(self, ctx, event):
+        a = active(ctx.scene)
+        have = {clean(v.name) for v in a.variants}
+        self.name = next(f"v{k}" for k in range(1, 999) if f"v{k}" not in have)
+        return ctx.window_manager.invoke_props_dialog(self)
+
+    def draw(self, ctx):
+        self.layout.prop(self, "name")
+        n = clean(self.name)
+        if n != self.name:
+            r = self.layout.row(); r.enabled = False
+            r.label(text=f"Saved as '{n}'", icon="INFO")
+
+    def execute(self, ctx):
+        a = active(ctx.scene)
+        if a is None or a.collection is None or a.template not in CODED:
+            return {"CANCELLED"}
+        have = {clean(v.name) for v in a.variants}
+        base = clean(self.name) or "v"
+        vn = base if base not in have else next(f"{base}-{k}" for k in range(2, 999) if f"{base}-{k}" not in have)
+        first = not len(a.variants)
+        model, coll = sub(a, "Model", create=True), sub(a, "Collision", create=True)
+        mc = variant_collection(a, "Model", vn)
+        cc = variant_collection(a, "Collision", vn)
+        if first:
+            # an actor made before its variants: what it has becomes its first variant
+            for parent, dst in ((model, mc), (coll, cc)):
+                for o in list(parent.objects):
+                    if o.name not in dst.objects:
+                        dst.objects.link(o)
+                    parent.objects.unlink(o)
+        arm = a.armature if first else None
+        v = a.variants.add()
+        v["name"] = vn                                   # (no callbacks: set below)
+        v.prev = vn
+        v.model, v.collision = mc, cc
+        if arm is not None:
+            v.armature = arm
+        a.variant_index = len(a.variants) - 1
+        if not a.use_variants:
+            a["use_variants"] = True
+        _variants_changed(a, ctx)
+        self.report({"INFO"}, f"Variant '{vn}': collections {mc.name}, {cc.name}"
+                              + (" (the actor's model / collision moved in)" if first else ""))
+        return {"FINISHED"}
+
+
+class OG_OT_CaVariantRemove(bpy.types.Operator):
+    """Remove this variant from the list (its collections and objects stay; placed actors using it fall back to the
+    first variant)"""
+    bl_idname = "og.ca_variant_remove"
+    bl_label = "Remove Variant"
+    bl_options = {"REGISTER", "UNDO"}
+    index: IntProperty(options={"SKIP_SAVE"})
+
+    def execute(self, ctx):
+        a = active(ctx.scene)
+        if a is None or not (0 <= self.index < len(a.variants)):
+            return {"CANCELLED"}
+        a.variants.remove(self.index)
+        a.variant_index = min(a.variant_index, max(0, len(a.variants) - 1))
+        _variants_changed(a, ctx)
+        return {"FINISHED"}
+
+
+class OG_OT_CaVariantActive(bpy.types.Operator):
+    """Show / edit this variant in the panels (Collision, spheres, bounds; Place in Level places it)"""
+    bl_idname = "og.ca_variant_active"
+    bl_label = "Active Variant"
+    bl_options = {"REGISTER", "UNDO"}
+    og_ui_only = True
+    index: IntProperty(options={"SKIP_SAVE"})
+
+    def execute(self, ctx):
+        a = active(ctx.scene)
+        if a is None or not (0 <= self.index < len(a.variants)):
+            return {"CANCELLED"}
+        a.variant_index = self.index
+        bump()
         return {"FINISHED"}
 
 
@@ -2481,7 +2977,13 @@ class OG_PT_CaSettings(_Tab, bpy.types.Panel):
         l.prop(a, "name")
         l.prop(a, "template")
         l.prop(a, "collection")
-        l.prop(a, "armature")
+        variants = uses_variants(a)
+        if not variants:
+            l.prop(a, "armature")
+        if a.template in CODED:
+            l.prop(a, "use_variants")
+        if variants:
+            _draw_variants(l, a)
         l.prop(a, "origin")
         if a.template in CODED:
             l.prop(a, "code_place")
@@ -2489,12 +2991,14 @@ class OG_PT_CaSettings(_Tab, bpy.types.Panel):
         r.prop(a, "bounds_auto", text="Auto bounds")
         sub_ = r.row(align=True); sub_.enabled = not a.bounds_auto
         sub_.prop(a, "bounds", text="Bounds")
+        cv = cur(a)
         if a.bounds_auto:
             g = l.row(); g.enabled = False; g.scale_y = 0.7
-            g.label(text=f"Bounds: {auto_bounds(a)} m (model, collision"
-                         + (f", animations +{a.anim_reach:.1f} m)" if a.anim_reach else "; animations: at export)"),
+            g.label(text=(f"{cv.variant.name}: " if is_view(cv) else "") + f"Bounds: {auto_bounds(cv)} m (model, collision"
+                         + (f", animations +{cv.anim_reach:.1f} m)" if cv.anim_reach else "; animations: at export)"),
                     icon="INFO")
-        l.operator("og.ca_place", icon="EMPTY_ARROWS")
+        l.operator("og.ca_place", icon="EMPTY_ARROWS",
+                   text=f"Place in Level ({cv.variant.name})" if is_view(cv) else "Place in Level")
         for text, red in checks_cached(ctx.scene, a):
             r = l.row()
             if red:
@@ -2502,6 +3006,33 @@ class OG_PT_CaSettings(_Tab, bpy.types.Panel):
             else:
                 r.enabled = False
             r.label(text=text, icon="ERROR" if red else "INFO")
+
+
+def _draw_variants(l, a):
+    """Settings > Use variants: a collapsible box per variant (name, Model / Collision collections, armature), the
+    active one (the other panels show it) picked by its dot, then Add Variant."""
+    col = l.column(align=True)
+    for i, v in enumerate(a.variants):
+        box = col.box()
+        r = box.row(align=True)
+        r.prop(v, "show", text="", icon="TRIA_DOWN" if v.show else "TRIA_RIGHT", emboss=False)
+        r.operator("og.ca_variant_active", text="", emboss=False,
+                   icon="RADIOBUT_ON" if i == a.variant_index else "RADIOBUT_OFF").index = i
+        r.label(text=(v.name or "(no name)") + ("  (default)" if i == 0 else ""), icon="OUTLINER_COLLECTION")
+        r.operator("og.ca_variant_remove", text="", icon="X", emboss=False).index = i
+        if v.show:
+            c = box.column(align=True)
+            c.prop(v, "name")
+            c.prop(v, "model")
+            c.prop(v, "collision")
+            c.prop(v, "armature")
+    l.operator("og.ca_variant_add", icon="ADD")
+    g = l.column(); g.enabled = False; g.scale_y = 0.7
+    if not len(a.variants):
+        g.label(text="No variant yet: Add Variant names the first one", icon="INFO")
+    g.label(text="Each variant: its own art group (<name>-<variant>-ag), same code", icon="INFO")
+    g.label(text="Placed: its Variant setting ('variant lump; unknown: the first)", icon="BLANK1")
+    g.label(text="Animations: the first variant's list; the others the same names / order", icon="BLANK1")
 
 
 class OG_PT_CaBasic(_Tab, bpy.types.Panel):
@@ -2563,12 +3094,16 @@ class OG_PT_CaCollision(_Tab, bpy.types.Panel):
 
     def draw(self, ctx):
         a = active(ctx.scene)
+        cv = cur(a)                     # (variants: the active one's collision)
         l = self.layout
+        if is_view(cv):
+            r = l.row(); r.enabled = False
+            r.label(text=f"Variant '{cv.variant.name}' (pick another in Settings)", icon="OUTLINER_COLLECTION")
         l.prop(a, "coll_meshes")
         if a.coll_meshes:
-            ms = collision_objects(a)
+            ms = collision_objects(cv)
             for o in ms:
-                _prim_box(l, a, o, False)
+                _prim_box(l, cv, o, False)
             if not ms:
                 r = l.row(); r.alert = True
                 r.label(text="No mesh in the Collision collection", icon="ERROR")
@@ -2577,27 +3112,27 @@ class OG_PT_CaCollision(_Tab, bpy.types.Panel):
             g.label(text="A bridge: one collision mesh, parented to a plank bone (each plank uses it)", icon="INFO")
             return
         r = l.row()
-        r.label(text=f"Spheres ({len(collision_spheres(a))})", icon="SPHERE")
+        r.label(text=f"Spheres ({len(collision_spheres(cv))})", icon="SPHERE")
         r.operator("og.ca_sphere_add", text="", icon="ADD")
-        for o in collision_spheres(a):
-            _prim_box(l, a, o, True)
+        for o in collision_spheres(cv):
+            _prim_box(l, cv, o, True)
         box = l.box()
         box.prop(a, "main_mode")
         if a.main_mode == "MANUAL":
-            mo = main_sphere_object(a)
+            mo = main_sphere_object(cv)
             if mo is None:
                 box.operator("og.ca_sphere_add", text="Add the Main Sphere", icon="ADD").main = True
             else:
                 r = box.row(align=True)
                 r.operator("og.ca_select", text="", icon="RESTRICT_SELECT_OFF", emboss=False).name = mo.name
                 r.label(text=f"{mo.name}  ({sphere_radius(mo):.2f} m)", icon="SPHERE")
-                if a.armature is not None:
-                    box.prop_search(mo, "og_ca_bone", a.armature.data, "bones", text="Follows")
+                if cv.armature is not None:
+                    box.prop_search(mo, "og_ca_bone", cv.armature.data, "bones", text="Follows")
         else:
-            if a.armature is not None:
-                box.prop_search(a, "main_bone", a.armature.data, "bones")
+            if cv.armature is not None:
+                box.prop_search(a, "main_bone", cv.armature.data, "bones")
             g = box.row(); g.enabled = False; g.scale_y = 0.7
-            g.label(text=f"Radius {auto_bounds(a, a.main_mode == 'AUTO_ANIM')} m", icon="INFO")
+            g.label(text=f"Radius {auto_bounds(cv, a.main_mode == 'AUTO_ANIM')} m", icon="INFO")
         g = box.column(); g.enabled = False; g.scale_y = 0.7
         g.label(text="The game checks Jak is inside it before the other collision", icon="INFO")
         box = l.box()
@@ -2606,7 +3141,7 @@ class OG_PT_CaCollision(_Tab, bpy.types.Panel):
             g = box.column(); g.enabled = False; g.scale_y = 0.7
             g.label(text=f"Nav sphere: the Nav Enemy panel's Nav radius ({a.nav_radius:.2f} m)", icon="INFO")
         else:
-            _draw_nav_sphere(box, a)
+            _draw_nav_sphere(box, a, cv)
         g = l.column(); g.enabled = False; g.scale_y = 0.7
         g.label(text="Follows: empty = the whole actor; or parent it to a bone", icon="INFO")
         g.label(text="Carries Jak: he moves with it as it moves / animates", icon="BLANK1")
@@ -2614,12 +3149,12 @@ class OG_PT_CaCollision(_Tab, bpy.types.Panel):
         g.label(text="Spheres: move / scale the empties (radius = display size x scale)", icon="BLANK1")
 
 
-def _draw_nav_sphere(box, a):
-    """The Collision panel's nav sphere box (Auto / Manual / None)."""
+def _draw_nav_sphere(box, a, cv=None):
+    """The Collision panel's nav sphere box (Auto / Manual / None); cv: the variant shown."""
     r = box.row(align=True)
     r.prop(a, "nav_mode")
     if a.nav_mode == "MANUAL":
-        no = nav_sphere_object(a)
+        no = nav_sphere_object(cv if cv is not None else a)
         if no is None:
             box.operator("og.ca_sphere_add", text="Add the Nav Sphere", icon="ADD").nav = True
             g = box.row(); g.enabled = False; g.scale_y = 0.7
@@ -3099,6 +3634,7 @@ class OG_OT_CaBridgeRig(bpy.types.Operator):
         a = active(ctx.scene)
         if a is None or a.template != "bridge":
             return {"CANCELLED"}
+        a = cur(a)                              # (variants: the active one's rig)
         if ctx.mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
         n = clean(a.name) or "bridge"
@@ -3265,6 +3801,10 @@ class OG_PT_CaAnims(_Tab, bpy.types.Panel):
     def draw(self, ctx):
         a = active(ctx.scene)
         l = self.layout
+        if uses_variants(a) and len(a.variants):
+            g = l.column(); g.enabled = False; g.scale_y = 0.7
+            g.label(text=f"The first variant's ('{a.variants[0].name}') armature: the other variants export", icon="INFO")
+            g.label(text="their tracks of these names in this order (then their others)", icon="BLANK1")
         if _anims_stale(a):
             r = l.row(); r.alert = True
             r.operator("og.ca_sync_anims", text="NLA tracks changed: Refresh", icon="FILE_REFRESH")
@@ -3382,7 +3922,8 @@ class OG_PT_CaBake(_Tab, bpy.types.Panel):
         g.label(text="The bake becomes the model's colour (exported with it)", icon="INFO")
 
 
-CLASSES = (OGCustomActorAnim, OGCustomActor, OGCustomActorSettings, OG_OT_CaAdd, OG_OT_CaRemove, OG_OT_CaDelete, OG_OT_CaSyncAnims,
+CLASSES = (OGCustomActorAnim, OGCustomActorVariant, OGCustomActor, OGCustomActorSettings, OG_OT_CaVariantAdd,
+           OG_OT_CaVariantRemove, OG_OT_CaVariantActive, OG_OT_CaAdd, OG_OT_CaRemove, OG_OT_CaDelete, OG_OT_CaSyncAnims,
            OG_OT_CaMoveAnim, OG_OT_CaPickSound, OG_OT_CaPickPart, OG_OT_CaCopyEnemySounds, OG_OT_CaTrackAdd, OG_OT_CaTrackRemove, OG_OT_CaTrackDuplicate, OG_OT_CaTrackEdit,
            OG_OT_CaTrackPlay, OG_OT_CaTrackStart, OG_OT_CaCodeEdit, OG_OT_CaCodeOpen, OG_OT_CaCodeReset, OG_OT_CaSphereAdd, OG_OT_CaSphereRemove, OG_OT_CaSelect, OG_OT_CaExport,
            OG_OT_CaPlace, OG_OT_CaBridgeRig, OG_OT_CaBridgeHole, OG_OT_CaCameraRig, OG_OT_CaCameraView, OG_OT_CaCameraFov, OG_UL_CustomActors, OG_UL_CaAnims,

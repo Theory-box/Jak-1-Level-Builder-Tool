@@ -571,9 +571,12 @@ class OG_PT_ActorFields(Panel):
         # just parents their sub-panels.
         actor = _db.find_actor(etype)
         if not actor:                        # a custom actor: its template's game type (basebutton ...)
-            from ..custom_actors import template_parent
+            from ..custom_actors import template_parent, _custom, variant_names
             tp = template_parent(etype)
             actor = _db.find_actor(tp) if tp else None
+            ca = _custom(etype) if not actor else None
+            if ca is not None and variant_names(ca):
+                actor = {"etype": etype}     # (a Basic actor ... with variants: its Variant field)
         if not actor:
             self.layout.label(text=f"No DB entry for {etype!r}", icon="ERROR")
             return

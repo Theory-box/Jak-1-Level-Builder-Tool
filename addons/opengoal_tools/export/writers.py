@@ -657,11 +657,12 @@ from .navmesh import nav_gc_path as _nav_gc_path, nav_gc_deps as _nav_gc_deps
 
 
 def _custom_models(scene):
-    """The custom actors (OpenGOAL Actors tab) the level places: their models go in its FR3."""
+    """The custom actors (OpenGOAL Actors tab) the level places: their models go in its FR3 (variants: the used
+    variants' models)."""
     if scene is None:
         return []
-    from .actors_export import level_models
-    return level_models(scene, _level_objects(scene))
+    from .actors_export import level_art
+    return level_art(scene, _level_objects(scene))
 
 
 def write_gd(name, ags, code_deps, tpages=None, scene=None, extras_ags=None):

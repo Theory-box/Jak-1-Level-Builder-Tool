@@ -446,6 +446,7 @@ def _parent_chain(etype: str) -> list[dict]:
             from .custom_actors import template_parent
             current = template_parent(etype) or current
     templated = not actor and current not in (None, "custom-actor")
+    custom = not actor and bool(current)
     if not actor and current:
         from .custom_actors import template_extra_parents
         for x in template_extra_parents(etype):   # options' settings (Sync), nearest
@@ -465,6 +466,12 @@ def _parent_chain(etype: str) -> list[dict]:
         ca = find_parent("custom-actor")
         if ca is not None:
             chain.append(ca)
+    if custom:
+        # a custom actor with variants: its Variant field (the 'variant lump), first in its settings
+        from .custom_actors import variant_parent_record
+        vr = variant_parent_record(etype)
+        if vr is not None:
+            chain.append(vr)
     return chain
 
 
