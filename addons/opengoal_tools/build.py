@@ -421,11 +421,33 @@ def _restart_goalc_if_types_changed(state):
             time.sleep(0.5)
 
 
+# game.gp (the build's target list) as the running GOALC loaded it: GOALC reads it only when it starts, so a
+# target added / removed / changed since (a custom actor's (build-actor ...) line: a new variant / actor, a renamed or
+# removed one, the Water bucket; a level's goal-src lines) isn't known to (mi): "No rule to make ...-ag.go" (or the
+# old options). _compile reloads it first ((load-project ...) replaces the whole target list) when it changed.
+_GP_LOADED = {"stamp": None}      # (path, mtime, size) when GOALC loaded it; None: unknown (a GOALC not launched here)
+
+
+def _gp_stamp():
+    p = _game_gp()
+    try:
+        st = p.stat()
+    except OSError:
+        return None
+    return (str(p), st.st_mtime_ns, st.st_size)
+
+
+def game_gp_reload_needed():
+    """game.gp changed since the running GOALC loaded it (or not known: a GOALC this Blender didn't launch)."""
+    return _gp_stamp() != _GP_LOADED["stamp"] or _GP_LOADED["stamp"] is None
+
+
 def launch_goalc(wait_for_nrepl=False):
     global GOALC_PORT
     exe = _goalc()
     if not exe.exists():
         return False, f"goalc not found at {exe}"
+    _GP_LOADED["stamp"] = _gp_stamp()          # (the new GOALC reads game.gp as it is now)
     # Caller is responsible for kill_goalc() + port-free wait before calling here.
     # Do NOT kill internally — it would reset the port-free polling the caller did.
     # Find a free port starting from the user-configured preference.
@@ -762,7 +784,15 @@ def _compile(state, scope):
         scope = "first build since GOALC started: all game code"
     state["status"] = f"Compiling (mi): {scope} — please wait..."
     LAST_COMPILE["summary"] = ""
-    r = goalc_run("(mi)")
+    cmd = "(mi)"
+    stamp = _gp_stamp()
+    if game_gp_reload_needed() and stamp is not None:
+        # game.gp's targets changed since GOALC loaded it: reload them (cheap) instead of a restart (a full compile)
+        cmd = f'(load-project "{_game_gp().relative_to(_data()).as_posix()}") (mi)'
+        log("[build] game.gp changed since GOALC loaded it — reloading it before (mi)")
+    r = goalc_run(cmd)
+    if r == "done" and cmd != "(mi)":
+        _GP_LOADED["stamp"] = stamp
     if r != "done":
         state["error"] = ("Compile failed — see the GOALC console" if r == "failed" else
                           "Compile wait cancelled (GOALC keeps compiling: see its console)" if r == "cancelled" else
