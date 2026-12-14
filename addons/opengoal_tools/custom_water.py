@@ -345,8 +345,90 @@ def grid_mesh(name, sx, sy, res):
     return me
 
 
-def _texture(liquid):
-    """The liquid's default texture: a generated 64 x 64 image (packed into the .blend)."""
+# The game's textures of each liquid (textures.gc def-tex: tpage, name), looked for in the add-on's texture folder
+# (decompiler_out/jak1/textures/<tpage>/<name>.png, the decompiler's texture PNGs; then any tpage folder holding it)
+GAME_TEX = {
+    "WATER": (("training-vis-water", "cv-water"), ("jungle-vis-water", "cv-water"), ("village1-vis-water", "cv-water"),
+              ("sunken-vis-water", "cv-water"), ("maincave-vis-water", "cv-water")),
+    "MUD": (("misty-vis-tfrag", "mis-quicksand-temp"),),
+    "TAR": (("swamp-vis-tfrag", "swp-tar"),),
+    "LAVA": (("lavatube-vis-tfrag", "lava-thicklava"), ("village3-vis-pris", "lava-floor"),
+             ("lavatube-vis-tfrag", "lava-floor")),
+    "DARK_ECO": (("maincave-vis-pris", "cv-darkecowater"), ("sunken-vis-pris", "cv-darkecowater"),
+                 ("robocave-vis-pris", "cv-darkecowater"), ("finalboss-vis-pris", "cv-darkecowater")),
+}
+# what the reflective liquids reflect (their env-map textures)
+GAME_ENV = {
+    "WATER": (("environment-generic", "environment-ocean"),),
+    "DARK_ECO": (("maincave-vis-pris", "environment-darkeco"), ("sunken-vis-pris", "environment-darkeco"),
+                 ("misty-vis-tfrag", "environment-darkeco"), ("ogre-vis-pris", "environment-darkeco")),
+}
+ENV_LIQUIDS = ()                      # the liquids whose default material reflects
+ADDON_TEX = ("textures", "water")     # the add-on's own files: <add-on>/textures/water/<liquid>[_env|_metal].png
+
+
+def _game_tex_root():
+    try:
+        from .textures import _tex_root
+        return _tex_root()
+    except Exception:
+        return None
+
+
+def find_texture(liquid, kind=""):
+    """(path, 'game' / 'add-on') of the liquid's texture file (kind '' the colour, 'env' what it reflects, 'metal'
+    how much it reflects), or (None, 'generated'): the game's (its texture folder), else the add-on's bundled one."""
+    from pathlib import Path
+    table = {"": GAME_TEX, "env": GAME_ENV}.get(kind, {})
+    root = _game_tex_root()
+    if root is not None and table.get(liquid):
+        try:
+            if root.is_dir():
+                for tp, nm in table[liquid]:
+                    p = root / tp / f"{nm}.png"
+                    if p.is_file():
+                        return p, "game"
+                for _tp, nm in table[liquid]:
+                    p = next(iter(sorted(root.glob(f"*/{nm}.png"))), None)
+                    if p is not None:
+                        return p, "game"
+        except OSError:
+            pass
+    p = Path(__file__).parent.joinpath(*ADDON_TEX) / f"{liquid.lower()}{'_' + kind if kind else ''}.png"
+    if p.is_file():
+        return p, "add-on"
+    return None, "generated"
+
+
+def _load(path):
+    """A texture file as an image (one per file; packed into the .blend so it travels with it)."""
+    for im in bpy.data.images:
+        try:
+            if im.get(MAT_KEY + "_file") == str(path):
+                return im
+        except (AttributeError, TypeError):
+            pass
+    img = bpy.data.images.load(str(path), check_existing=False)
+    img[MAT_KEY + "_file"] = str(path)
+    try:
+        img.pack()
+    except RuntimeError:
+        pass
+    return img
+
+
+def texture_sources(liquid):
+    """{kind: (path or None, source)} of the liquid's default material's textures."""
+    kinds = ("", "env", "metal") if liquid in ENV_LIQUIDS else ("",)
+    return {k: find_texture(liquid, k) for k in kinds}
+
+
+def _texture(liquid, src=None):
+    """The liquid's default texture: the game's / the add-on's file (find_texture), else a generated 64 x 64 image
+    (packed into the .blend)."""
+    p, _s = src if src is not None else find_texture(liquid)
+    if p is not None:
+        return _load(p)
     name = f"og-water-{liquid.lower().replace('_', '-')}"
     img = bpy.data.images.get(name)
     if img is not None:
@@ -370,19 +452,31 @@ def _texture(liquid):
     return img
 
 
+def _sig(srcs):
+    return "|".join(f"{k}={s}={p or ''}" for k, (p, s) in sorted(srcs.items()))
+
+
 def default_material(liquid):
-    """The liquid's default material (shared by the actors using it: edit it, or give the plane your own)."""
+    """The liquid's default material (shared by the actors using it: edit it, or give the plane your own). Made
+    again (the same material) when its texture files changed (a game texture folder / add-on file appeared)."""
     name = f"OG Water - {label(liquid)}"
+    srcs = texture_sources(liquid)
     m = bpy.data.materials.get(name)
-    if m is not None and m.get(MAT_KEY) == liquid:
+    if m is not None and m.get(MAT_KEY) == liquid and m.get(MAT_KEY + "_src") == _sig(srcs):
         return m
-    m = bpy.data.materials.new(name)
+    if m is None or m.get(MAT_KEY) != liquid:
+        m = bpy.data.materials.new(name)
     m[MAT_KEY] = liquid
+    m[MAT_KEY + "_src"] = _sig(srcs)
     m.use_nodes = True
     nt = m.node_tree
-    bsdf = next((n for n in nt.nodes if n.type == "BSDF_PRINCIPLED"), None)
+    nt.nodes.clear()
+    out = nt.nodes.new("ShaderNodeOutputMaterial")
+    out.location = (300, 300)
+    bsdf = nt.nodes.new("ShaderNodeBsdfPrincipled")
+    nt.links.new(bsdf.outputs[0], out.inputs["Surface"])
     tex = nt.nodes.new("ShaderNodeTexImage")
-    tex.image = _texture(liquid)
+    tex.image = _texture(liquid, srcs[""])
     tex.location = (-400, 300)
     if bsdf is not None:
         nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
@@ -750,7 +844,16 @@ def draw(l, a):
         sx, sy = bone_spacing(a)
         g.label(text=f"{len(o.data.vertices)} vertices, {len(bs)} wave bones ({max(sx, sy):.2f} m apart)", icon="INFO")
     g.label(text="Delete the faces you don't need in Edit Mode (the bones stay)", icon="BLANK1")
-    g.label(text="Its material: the liquid's default (change it freely)", icon="BLANK1")
+    g.label(text="Its material: the liquid's default (change it freely);", icon="BLANK1")
+    m = o.data.materials[0] if o is not None and len(o.data.materials) else None
+    src = (m.get(MAT_KEY + "_src") or "") if is_default_material(m) else ""
+    if src:
+        what = {"": "colour", "env": "reflection", "metal": "reflect mask"}
+        parts = [x.split("=", 2) for x in src.split("|")]
+        g.label(text="  textures: " + ", ".join(f"{what.get(p[0], p[0])} {p[1]}" for p in parts if len(p) == 3),
+                icon="BLANK1")
+    g.label(text="(game textures: decompile with textures; else textures/water in", icon="BLANK1")
+    g.label(text="the add-on's folder, see its README.txt; else generated)", icon="BLANK1")
     box = l.box()
     box.label(text="Jak in it", icon="MOD_FLUIDSIM")
     c = box.column(align=True)
