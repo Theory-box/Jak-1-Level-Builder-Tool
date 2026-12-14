@@ -34,12 +34,15 @@ LIQUIDS = [("WATER", "Water", "Wade / swim, splashes; drowning below the surface
 WAVE_DIRS = [("RANDOM", "Random", "The game's way: each wave its own direction (its X / Z div), no main direction"),
              ("ANGLE", "Angle", "The waves travel in one direction (Direction, each wave turned a little by Spread) "
                                 "at one speed (m/s)"),
-             ("CENTER_IN", "Center in", "Rings travelling toward a center (an empty) at one speed (Spread twists "
-                                        "them into spirals)"),
-             ("CENTER_OUT", "Center out", "Rings travelling away from a center (an empty) at one speed (Spread "
-                                          "twists them into spirals)")]
-# Angle / Center: each wave's turn from the main direction, x Spread (Spread 20 deg: -15, +10, -5, +20 deg)
+             ("CENTER_IN", "Center in", "Rings travelling toward a center (an empty) at one speed (Irregularity: "
+                                        "each wave's center, length and speed a little off)"),
+             ("CENTER_OUT", "Center out", "Rings travelling away from a center (an empty) at one speed "
+                                          "(Irregularity: each wave's center, length and speed a little off)")]
+# Angle: each wave's turn from the main direction, x Spread (Spread 20 deg: -15, +10, -5, +20 deg)
 SPREAD_OFFS = (-0.75, 0.5, -0.25, 1.0)
+# Center in / out, per wave slot at Irregularity 1 (x it): its ring center moved (direction (rad), x its wavelength),
+# its wavelength and speed changed (fractions). Fixed: the same rings every export.
+RING_JIT = ((0.6, 0.20, 0.12, -0.10), (2.7, 0.16, -0.10, 0.12), (4.3, 0.24, 0.06, 0.08), (5.6, 0.12, -0.14, -0.06))
 MESH_MODES = [("REPLACE", "Replace it", "A new grid of the Size / Mesh resolution (your edits are lost)"),
               ("KEEP", "Keep my mesh", "Only the rig and the weights again: the bones on a grid over your mesh's bounds")]
 
@@ -181,10 +184,14 @@ class OGCaWater(bpy.types.PropertyGroup):
                          description="How fast the waves travel")
     spread: FloatProperty(name="Spread", default=math.radians(20.0), min=0.0, max=math.radians(60.0),
                           subtype="ANGLE", update=_bump,
-                          description="Angle / Center: each wave travels a little off the main direction (waves 1-4: "
+                          description="Angle: each wave travels a little off the main direction (waves 1-4: "
                                       "-0.75, +0.5, -0.25, +1 x Spread), so they cross instead of all running "
-                                      "parallel. Center: the rings twist into spirals (about this angle halfway out). "
-                                      "0: all the same direction")
+                                      "parallel. 0: all the same direction")
+    irregular: FloatProperty(name="Irregularity", default=0.5, min=0.0, max=1.0, subtype="FACTOR", update=_bump,
+                             description="Center in / out: each wave's ring center moves off the center (up to a "
+                                         "quarter of its length), its length and speed change a little (up to "
+                                         "14%), so the rings aren't perfect circles. 0: plain rings round the "
+                                         "center")
     center: PointerProperty(type=bpy.types.Object, name="Center",
                             description="Center in / out: the waves' center (an empty; relative to the plane, it "
                                         "moves / turns with each placed one)")
@@ -234,17 +241,21 @@ def used_waves(w):
 
 
 def wave_offsets(w):
-    """Each used wave's turn (radians) from the main direction (Angle / Center: SPREAD_OFFS x Spread; Random 0)."""
-    if w.direction == "RANDOM":
+    """Each used wave's turn (radians) from the main direction (Angle: SPREAD_OFFS x Spread; else 0)."""
+    if w.direction != "ANGLE":
         return [0.0 for _ in _used(w)]
     return [SPREAD_OFFS[i % len(SPREAD_OFFS)] * w.spread for i, *_ in _used(w)]
+
+
+def _radial(w):
+    return w.direction in ("CENTER_IN", "CENTER_OUT")
 
 
 def wave_terms(w):
     """[(scale, wavelength m, direction (gx, gz) in the plane's game axes (x, z = -Blender y), speed m/s)]: the game's
     ripple conversion (ripple.cpp ripple-create-wave-table: wavelength 16 cells / |div|, speed in cells a second)
-    with Wave direction applied (Angle: Direction turned by the wave's spread, one speed; Center: the direction is
-    radial, at run time: center_arms)."""
+    with Wave direction applied (Angle: Direction turned by the wave's spread, one speed; Center: radial (direction
+    0, 0), the length / speed a little off per wave by Irregularity: RING_JIT)."""
     out = []
     for (i, s, x, z, sp), off in zip(_used(w), wave_offsets(w)):
         n = math.hypot(x, z)
@@ -254,39 +265,29 @@ def wave_terms(w):
         elif w.direction == "ANGLE":
             d, v = (math.cos(w.angle + off), -math.sin(w.angle + off)), w.speed
         else:
-            d, v = (0.0, 0.0), w.speed
+            j = RING_JIT[i % len(RING_JIT)]
+            L *= 1.0 + w.irregular * j[2]
+            d, v = (0.0, 0.0), w.speed * (1.0 + w.irregular * j[3])
         out.append((s, L, d, v))
+    return out
+
+
+def ring_offsets(w):
+    """Center in / out: each used wave's ring center relative to the center (game axes x, z, m): Irregularity x
+    RING_JIT (a fraction of its wavelength, in a fixed direction per wave); (0, 0) otherwise."""
+    if not _radial(w):
+        return [(0.0, 0.0) for _ in _used(w)]
+    out = []
+    for (i, *_), (s, L, d, v) in zip(_used(w), wave_terms(w)):
+        j = RING_JIT[i % len(RING_JIT)]
+        r = w.irregular * j[1] * L
+        out.append((r * math.cos(j[0]), r * math.sin(j[0])))
     return out
 
 
 def main_direction(w):
     """Angle: the main travel direction (game axes x, z)."""
     return math.cos(w.angle), -math.sin(w.angle)
-
-
-def spiral_radius(a):
-    """Center in / out: the distance (m) where the spirals' angle is the wave's spread: halfway from the center to
-    the plane's farthest corner (its bound box: cheap enough to draw)."""
-    from mathutils import Vector
-    from .custom_actors import origin_point
-    o = water_mesh(a)
-    if o is None:
-        return 1.0
-    p = origin_point(a)
-    cx, cz = center_offset(a)
-    pts = [o.matrix_world @ Vector(c) - p for c in o.bound_box]
-    return max(1.0, 0.5 * max(math.hypot(q.x - cx, -q.y - cz) for q in pts))
-
-
-def center_arms(w, rho):
-    """Center in / out: each used wave's spiral arms (an integer, the phase going round the center: + m x angle;
-    0 = plain rings), so the wave travels about its spread off the radius at rho (m): m = 2 pi rho tan(spread) / L
-    rounded (the angle shrinks farther out). Signed like the travel (Center in: inward)."""
-    if w.direction not in ("CENTER_IN", "CENTER_OUT"):
-        return [0 for _ in _used(w)]
-    sign = 1.0 if w.direction == "CENTER_OUT" else -1.0
-    return [int(round(sign * 2 * math.pi * rho * math.tan(off) / L)) for (s, L, d, v), off
-            in zip(wave_terms(w), wave_offsets(w))]
 
 
 def drift(w):
@@ -304,17 +305,15 @@ def max_height(w):
     return s / 128.0 * w.global_scale * (2.0 if w.pulse else 1.0)
 
 
-def height(w, gx, gz, t, center=(0.0, 0.0), arms=None):
-    """Python reference of the wave height (m) at plane-local game x / z (m), t seconds (no fade). arms: Center's
-    center_arms."""
+def height(w, gx, gz, t, center=(0.0, 0.0)):
+    """Python reference of the wave height (m) at plane-local game x / z (m), t seconds (no fade). center: Center
+    in / out's center (each wave's rings round it + its ring_offsets)."""
     h = 0.0
     terms = wave_terms(w)
-    arms = arms or [0] * len(terms)
-    for (s, L, d, v), m in zip(terms, arms):
-        if w.direction in ("CENTER_IN", "CENTER_OUT"):
-            r = math.hypot(gx - center[0], gz - center[1])
-            th = math.atan2(gz - center[1], gx - center[0])
-            p = (r if w.direction == "CENTER_OUT" else -r) / L + m * th / (2 * math.pi) - v * t / L
+    for (s, L, d, v), (ox, oz) in zip(terms, ring_offsets(w)):
+        if _radial(w):
+            r = math.hypot(gx - center[0] - ox, gz - center[1] - oz)
+            p = (r if w.direction == "CENTER_OUT" else -r) / L - v * t / L
         else:
             p = (gx * d[0] + gz * d[1]) / L - v * t / L
         h += s * math.cos(2 * math.pi * p)
@@ -1048,8 +1047,8 @@ def draw(l, a):
             box.label(text="Reset Waves (the arrow) to set its waves", icon="ERROR")
         else:
             terms = wave_terms(w)
-            radial = w.direction in ("CENTER_IN", "CENTER_OUT")
-            arms = center_arms(w, spiral_radius(a)) if radial else [0] * len(terms)
+            radial = _radial(w)
+            rings = ring_offsets(w)
             k = 0
             for i, wv in enumerate(list(w.waves)[:w.wave_count]):
                 r = box.row(align=True)
@@ -1061,7 +1060,7 @@ def draw(l, a):
                     r.prop(wv, "speed", text="")
                 if (wv.xdiv or wv.zdiv) and wv.scale > 0 and k < len(terms):
                     s, L, d, v = terms[k]
-                    m = arms[k]
+                    off = math.hypot(*rings[k])
                     k += 1
                     g = box.row(); g.enabled = False; g.scale_y = 0.6
                     txt = f"    {L:.1f} m long, {s / 128 * w.global_scale:.2f} m high"
@@ -1069,8 +1068,8 @@ def draw(l, a):
                         txt += f", {v:.1f} m/s toward {math.degrees(math.atan2(-d[1], d[0])) % 360:.0f} deg"
                     else:
                         txt += f", rings {'in' if w.direction == 'CENTER_IN' else 'out'} {abs(v):.1f} m/s"
-                        if m:
-                            txt += f", {abs(m)}-arm spiral"
+                        if off > 0.005:
+                            txt += f", {off:.1f} m off center"
                     g.label(text=txt)
         c = box.column(align=True)
         c.prop(w, "direction")
@@ -1080,7 +1079,7 @@ def draw(l, a):
             r = c.row(align=True)
             r.prop(w, "center")
             r.operator("og.ca_water_center", text="", icon="EMPTY_SINGLE_ARROW")
-            c.prop(w, "speed"); c.prop(w, "spread")
+            c.prop(w, "speed"); c.prop(w, "irregular", slider=True)
         c.prop(w, "push")
         c = box.column(align=True)
         c.prop(w, "fade_start"); c.prop(w, "fade_end")

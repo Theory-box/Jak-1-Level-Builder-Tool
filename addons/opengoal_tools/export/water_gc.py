@@ -39,6 +39,7 @@ def water_gc(scene, a):
     b = CA.bounds(a)
     terms = CW.wave_terms(w)
     radial = w.direction in ("CENTER_IN", "CENTER_OUT")
+    rings = CW.ring_offsets(w)
     sign = 1.0 if w.direction == "CENTER_OUT" else -1.0
     x0, x1, y0, y1 = CW.plane_bounds(a)
     hx, hz = (x1 - x0) / 2 * M, (y1 - y0) / 2 * M
@@ -53,15 +54,18 @@ def water_gc(scene, a):
     heap = -(-(4096 + 128 * nodes) // 1024) * 1024     # (+ 3 nodes: the game's, + 1: the GLB's end joint)
     out = ["", f";; ---- custom actor {n} (OpenGOAL Actors tab: Water, {CW.label(w.liquid).lower()}) ----",
            f";; {len(terms)} wave(s), {w.direction.lower().replace('_', ' ')} direction"
-           + ("" if w.direction == "RANDOM" else f" (spread {math.degrees(w.spread):.0f} deg"
-              + (f", spiral arms {CW.center_arms(w, CW.spiral_radius(a))})" if radial else ")"))
+           + (f" (spread {math.degrees(w.spread):.0f} deg)" if w.direction == "ANGLE" else "")
+           + (f" (irregularity {w.irregular:.2f}: ring centers off by "
+              + ", ".join(f"{math.hypot(*o):.1f}" for o in rings) + " m)" if radial else "")
            + f"; height = the water height + clamp(sum scale cos(phase), 127) x {_f(w.global_scale)} m / 128"
            + (" x the pulse" if w.pulse else ""),
            f"(deftype {n} (water-vol)",
            "  ((wv-offs   float 4)            ; each wave's phase now (rotation units)",
            "   (wv-xmul   float 4)            ; its phase per game unit along world x (Center: along the radius)",
            "   (wv-zmul   float 4)            ; ... along world z",
-           "   (wv-center vector :inline)     ; Center in / out: the center (world)",
+           "   (wv-cx     float 4)            ; Center in / out: each wave's ring center (world x ...",
+           "   (wv-cz     float 4)            ; ... z)",
+           "   (wv-center vector :inline)     ; Center in / out: the center (world; the push)",
            "   (wv-push   vector :inline)     ; Pushes Jak: his push (units / s, world)",
            "   (wv-amp    float)              ; game units per wave scale unit now (fade, pulse)",
            "   (wv-fade   float)",
@@ -73,12 +77,11 @@ def water_gc(scene, a):
            f"(set! (-> {n} method-table 13)",
            f"      (the-as function (new 'static 'entity-info :package \"game\" :art-group '() :pool '*16k-dead-pool* :heap-size {heap})))"]
     # ---- the wave height at a world x / z
-    arms = CW.center_arms(w, CW.spiral_radius(a)) if radial else [0] * len(terms)
     sum_terms = []
     for i, (s, L, d, v) in enumerate(terms):
-        # (Center: the radius, + the spiral's arms x the angle round the center, rotation units)
-        arg = ((f"(* r (-> this wv-xmul {i}))" + (f" (* {_f(arms[i])} th)" if arms[i] else "")) if radial else
-               f"(* x (-> this wv-xmul {i})) (* z (-> this wv-zmul {i}))")
+        # (Center: the distance to the wave's ring center, rotation units)
+        arg = (f"(* (sqrtf (+ (square (- x (-> this wv-cx {i}))) (square (- z (-> this wv-cz {i}))))) (-> this wv-xmul {i}))"
+               if radial else f"(* x (-> this wv-xmul {i})) (* z (-> this wv-zmul {i}))")
         sum_terms.append(f"(* {_f(s)} (cos (+ (-> this wv-offs {i}) {arg})))")
     out += [f"(defun {n}-wave ((this {n}) (x float) (z float))",
             "  \"The waves' height (game units) at world x z.\""]
@@ -86,13 +89,6 @@ def water_gc(scene, a):
         out += ["  0.0)"]
     else:
         body = (f"(+ {' '.join(sum_terms)})" if len(sum_terms) > 1 else sum_terms[0])
-        if radial and any(arms):
-            body = ("(let* ((dx (- x (-> this wv-center x))) (dz (- z (-> this wv-center z)))"
-                    " (r (sqrtf (+ (* dx dx) (* dz dz)))) (th (atan dz dx)))"
-                    f"\n      {body})")
-        elif radial:
-            body = (f"(let ((r (sqrtf (+ (square (- x (-> this wv-center x))) (square (- z (-> this wv-center z)))))))"
-                    f"\n      {body})")
         out += ["  (if (= (-> this wv-amp) 0.0)",
                 "    0.0",
                 f"    (* (fmax -127.0 (fmin 127.0 {body})) (-> this wv-amp))))"]
@@ -188,6 +184,11 @@ def water_gc(scene, a):
         out += [f"    (set-vector! v {_f(ox * M)} 0.0 {_f(oz * M)} 1.0)",
                 "    (vector-orient-by-quat! v v (-> this root quat))",
                 "    (vector+! (-> this wv-center) (-> this root trans) v)"]
+        for i, (rx, rz) in enumerate(rings):            # (each wave's ring center: the center + its offset)
+            out += [f"    (set-vector! v {_f((ox + rx) * M)} 0.0 {_f((oz + rz) * M)} 1.0)",
+                    "    (vector-orient-by-quat! v v (-> this root quat))",
+                    f"    (set! (-> this wv-cx {i}) (+ (-> this root trans x) (-> v x)))",
+                    f"    (set! (-> this wv-cz {i}) (+ (-> this root trans z) (-> v z)))"]
     elif push > 0:
         if w.direction == "ANGLE":
             dx, dz = CW.main_direction(w)                 # (the main direction: the waves spread round it)
