@@ -221,10 +221,16 @@ EFFECTS = (
     ("caustics", "Caustics", "Underwater shimmer: 4 slots cycling"),
     ("actor", "Triggered slot", "The slot follows Light switch actors (and the game's actors that set its "
                                 "palette fade control: cave crystals ...): switchable lights"),
+    ("switch", "Timed switch", "The slot turns on / off by On / Off times, fading over Switch time: the electric "
+                               "water's timer (the same times + offset: in step with it)"),
     ("fog_pitch", "Fog by camera pitch", "Looking up, the fog fades toward a colour and clears (like Boggy Swamp)"),
     ("fog_breath", "Fog breathing", "The fog distances slowly go in and out"),
 )
 EFFECT_LABEL = {k: l for k, l, _d in EFFECTS}
+# the number each kind is stored as in the .blend (never change / reuse one; new kinds get the next number)
+EFFECT_NUM = {"flicker": 0, "pulse": 1, "lightning": 2, "lava": 3, "caustics": 4, "actor": 5, "fog_pitch": 6,
+              "fog_breath": 7, "switch": 8}
+EFFECT_ITEMS = [(k, l, d, EFFECT_NUM[k]) for k, l, d in EFFECTS]
 # shown in each effect's box: how it works, then what it is good for
 EFFECT_HELP = {
     "flicker": ("The slots stay at Base; now and then one of them flares up",
@@ -245,6 +251,9 @@ EFFECT_HELP = {
     "actor": ("The slot follows its palette fade control: a Light switch (or the game's",
               "cave crystals) turns it on and off, fading. Off: the slot is dark.",
               "For: light switches, lights a button turns on, lit when a door opens."),
+    "switch": ("The slot is Base - Swing while off, Base + Swing while on: on for On time,",
+               "off for Off time, fading over Switch time (the electric water's timer).",
+               "For: lights in step with an electric water (the same times + offset), beacons."),
     "fog_pitch": ("Looking up, the fog moves toward the colour and gets clearer;",
                   "looking ahead or down it is the mood's fog.",
                   "For: a thick swamp or cave fog that opens up toward the sky."),
@@ -257,7 +266,7 @@ SHAPES = [("sine", "Smooth", "A smooth wave"), ("triangle", "Linear", "Goes in a
 
 
 class OGMoodEffect(bpy.types.PropertyGroup):
-    kind: EnumProperty(name="Effect", items=[(k, l, d) for k, l, d in EFFECTS])
+    kind: EnumProperty(name="Effect", items=EFFECT_ITEMS)
     enabled: BoolProperty(name="On", default=True)
     expanded: BoolProperty(default=True)
     slot: IntProperty(name="Slot", default=5, min=0, max=7, description="The (first) palette slot this effect uses")
@@ -289,6 +298,17 @@ class OGMoodEffect(bpy.types.PropertyGroup):
     dist_max: FloatProperty(name="Farthest", default=1.25, min=0.05, soft_max=4.0,
                             description="Fog start / end times this at the farthest")
     shape: EnumProperty(name="Shape", items=SHAPES, default="sine")
+    # Timed switch (the electric water's timer: custom_water el_on / el_off / el_delay / el_switch)
+    on_time: FloatProperty(name="On time (s)", default=5.0, min=0.05, max=3600.0,
+                           description="How long it stays on each time (an electric water's On time)")
+    off_time: FloatProperty(name="Off time (s)", default=5.0, min=0.0, max=3600.0,
+                            description="How long it stays off between (0: always on; an electric water's Off time)")
+    switch_time: FloatProperty(name="Switch time (s)", default=0.125, min=0.0, max=10.0,
+                               description="It fades between off and on over this (an electric water's Switch time; "
+                                           "0: at once)")
+    offset: FloatProperty(name="Offset (s)", default=0.0, min=0.0, max=3600.0,
+                          description="Its on / off cycle starts this much later (an electric water's Offset: the "
+                                      "same times and offset switch together)")
 
 
 EFFECT_DEFAULTS = {
@@ -298,6 +318,7 @@ EFFECT_DEFAULTS = {
     "lava": dict(slot=4, strength=1.0),
     "caustics": dict(slot=4),
     "actor": dict(slot=1),
+    "switch": dict(slot=6, base=0.5, strength=0.5),
     "fog_pitch": dict(color=(0.0, 32 / 255, 48 / 255)),
     "fog_breath": dict(period=20.0),
 }
@@ -305,7 +326,7 @@ EFFECT_DEFAULTS = {
 
 def effect_slots(e):
     """Palette slots an effect writes."""
-    if e.kind in ("pulse", "actor"):
+    if e.kind in ("pulse", "actor", "switch"):
         return [e.slot]
     if e.kind == "flicker":
         return list(range(e.slot, e.slot + e.count))
@@ -316,6 +337,67 @@ def effect_slots(e):
     if e.kind == "caustics":
         return list(range(e.slot, e.slot + 4))
     return []
+
+
+def switch_timing(e):
+    """A Timed switch's timer, the numbers an electric water with the same On / Off time and Offset writes in its
+    'sync / 'percent lumps (export/water_gc.electric_lumps: the same rounding), so both run the game's sync-info
+    phase on the same clock: None when always on (Off time 0, like the water); else {period (s), phase, percent,
+    lo, hi (the slot off / on), rate (1 / Switch time; 0: at once), a, b (the fade's low / high point of the
+    cycle, below)}.
+    The fade: the water seeks its fade 0 <-> 1 at rate a second; once it runs (steady state) each cycle the fade
+    starts the on part at a and rises to b, starts the off part at b and falls to a: on part longer than the off
+    one (or equal) b = 1, a = max(0, 1 - off x rate); shorter: a = 0, b = min(1, on x rate)."""
+    on, off = max(0.05, float(e.on_time)), float(e.off_time)
+    if off <= 0:
+        return None
+    period = on + off
+    rate = 1.0 / e.switch_time if e.switch_time > 0 else 0.0
+    if not rate:
+        a, b = 0.0, 1.0
+    elif on >= off:
+        a, b = max(0.0, 1.0 - off * rate), 1.0
+    else:
+        a, b = 0.0, min(1.0, on * rate)
+    return {"period": round(period, 4), "phase": round((-float(e.offset) / period) % 1.0, 6),
+            "percent": round(on / period, 6), "lo": e.base - e.strength, "hi": e.base + e.strength,
+            "rate": rate, "a": a, "b": b}
+
+
+def _f32(x):
+    import struct
+    return struct.unpack("f", struct.pack("f", x))[0]
+
+
+def switch_ticks(tm):
+    """The timer's period in game ticks: load-params! (the int (* 300.0 period)), in float32 like the game."""
+    return int(_f32(300.0 * _f32(tm["period"])))
+
+
+def switch_phase(ticks, tm):
+    """Python reference of the game's sync-info get-current-phase (sync-info.gc: load-params! + setup-params!) for
+    the timer tm (switch_timing / an electric water's lumps) at the game clock (current-time) ticks."""
+    pt = switch_ticks(tm)
+    pf = float(pt)
+    o = _f32(tm["phase"]) * pf
+    o -= int(o / pf) * pf
+    u = float(ticks % pt) + o
+    return (u - int(u / pf) * pf) / pf
+
+
+def switch_value(e, ticks):
+    """Python reference of the Timed switch's slot value at the game clock ticks (the generated GOAL's formula)."""
+    tm = switch_timing(e)
+    if tm is None:
+        return e.base + e.strength
+    ph = switch_phase(ticks, tm)
+    secs = switch_ticks(tm) / 300.0
+    t = ph * secs                                           # seconds into the cycle
+    if ph < _f32(tm["percent"]):
+        k = min(1.0, tm["a"] + t * tm["rate"]) if tm["rate"] else 1.0
+    else:
+        k = max(0.0, tm["b"] - (t - tm["percent"] * secs) * tm["rate"]) if tm["rate"] else 0.0
+    return tm["lo"] + (tm["hi"] - tm["lo"]) * k
 
 
 TIME_MODES = [("normal", "Normal", "The game's clock"),
@@ -892,7 +974,7 @@ class OG_OT_MoodFxAdd(bpy.types.Operator):
     bl_label = "Add Effect"
     bl_options = {"REGISTER", "UNDO"}
     index: IntProperty(options={"HIDDEN"})
-    kind: EnumProperty(name="Effect", items=[(k, l, d) for k, l, d in EFFECTS])
+    kind: EnumProperty(name="Effect", items=EFFECT_ITEMS)
 
     def execute(self, ctx):
         if not (0 <= self.index < len(ctx.scene.og_mood_funcs)):
@@ -1362,7 +1444,7 @@ def _draw_effect(layout, i, j, e):
     c = box.column(align=True)
     c.enabled = e.enabled
     k = e.kind
-    if k in ("flicker", "pulse", "lava", "caustics", "actor"):
+    if k in ("flicker", "pulse", "lava", "caustics", "actor", "switch"):
         c.prop(e, "slot", text="First slot" if k in ("flicker", "lava", "caustics") else "Slot")
     if k == "flicker":
         c.prop(e, "count"); c.prop(e, "base"); c.prop(e, "strength"); c.prop(e, "speed")
@@ -1384,6 +1466,16 @@ def _draw_effect(layout, i, j, e):
         c.prop(e, "speed")
     elif k == "actor":
         _grey(box, "Use a Light switch actor (or the game's cave crystals ...) on this slot", "INFO")
+    elif k == "switch":
+        c.prop(e, "base"); c.prop(e, "strength", text="Swing (±)")
+        c = box.column(align=True); c.enabled = e.enabled
+        c.prop(e, "on_time"); c.prop(e, "off_time"); c.prop(e, "switch_time"); c.prop(e, "offset")
+        _draw_range(box, e.base - e.strength, e.base + e.strength)
+        tm = switch_timing(e)
+        _grey(box, "Off time 0: always on (Base + Swing)" if tm is None else
+              f"On {max(0.05, e.on_time):g} s, off {e.off_time:g} s (every {tm['period']:g} s); an electric", "INFO")
+        if tm is not None:
+            _grey(box, "water with these times + offset switches in step with it")
     elif k == "fog_pitch":
         c.prop(e, "color"); c.prop(e, "amount"); c.prop(e, "clear")
     elif k == "fog_breath":

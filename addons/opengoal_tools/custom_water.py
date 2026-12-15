@@ -238,10 +238,12 @@ class OGCaWater(bpy.types.PropertyGroup):
     el_mode: EnumProperty(name="Turns on", items=EL_MODES, default="TIMED", update=_bump,
                           description="Electric water: always on, or on / off times (a placed one can follow a mood "
                                       "effect instead: Water Settings)")
-    el_on: FloatProperty(name="On time (s)", default=2.5, min=0.05, max=3600.0,
-                         description="How long it stays on (shocking) each time (Lost Precursor City: 2.5 s)")
-    el_off: FloatProperty(name="Off time (s)", default=2.5, min=0.0, max=3600.0,
-                          description="How long it stays off between (0: always on)")
+    el_on: FloatProperty(name="On time (s)", default=5.0, min=0.05, max=3600.0,
+                         description="How long it stays on (shocking) each time (Lost Precursor City: 2.5 s). A "
+                                     "mood function's Timed switch effect with the same times and offset lights "
+                                     "the area in step with it")
+    el_off: FloatProperty(name="Off time (s)", default=5.0, min=0.0, max=3600.0,
+                          description="How long it stays off between (0: always on; Lost Precursor City: 2.5 s)")
     el_delay: FloatProperty(name="Offset (s)", default=0.0, min=0.0, max=3600.0,
                             description="Its on / off cycle starts this much later (the game's clock: waters with the "
                                         "same times and offset switch together; give another one an offset to "
@@ -268,6 +270,8 @@ class OGCaWater(bpy.types.PropertyGroup):
     show_waves: BoolProperty(name="Wave settings", default=True)
     show_plane: BoolProperty(name="Plane", default=True,
                              description="The plane's settings (closes once Generate Water Plane made it)")
+    show_electric: BoolProperty(name="Electric water", default=True,
+                                description="The electric water's settings (liquid Electric water)")
 
 
 def ensure_waves(w):
@@ -1158,6 +1162,8 @@ def draw_placed_electric(l, o, w):
         g = box.column(); g.enabled = False; g.scale_y = 0.7
         g.label(text=("Always on; or follow a mood effect" if e["mode"] == "ALWAYS" else
                       f"On {e['on']:g} s, off {e['off']:g} s (every {e['period']:g} s)"), icon="INFO")
+        if e["mode"] == "TIMED":
+            g.label(text="(a mood Timed switch with these times + offset lights in step)", icon="BLANK1")
     c = box.column(align=True)
     for key, attr, lab in PLACED_EL_LOOK:
         _own_row(c, o, w, key, attr, lab)
@@ -1407,12 +1413,12 @@ def draw(l, a):
     """The Water panel's body (custom_actors.OG_PT_CaWater)."""
     w = a.water
     l.prop(w, "liquid")
-    if w.liquid == "ELECTRIC":
-        draw_electric(l, a)
     box = l.box()
     box.prop(w, "show_plane", icon="TRIA_DOWN" if w.show_plane else "TRIA_RIGHT", emboss=False)
     if w.show_plane:
         draw_plane(box, a)
+    if w.liquid == "ELECTRIC":
+        draw_electric(l, a)
     box = l.box()
     box.label(text="Jak in it", icon="MOD_FLUIDSIM")
     c = box.column(align=True)
@@ -1427,10 +1433,12 @@ def draw(l, a):
 
 
 def draw_electric(l, a):
-    """The Electric water box (liquid Electric water): when it is on, its colour, sparks and sounds."""
+    """The Electric water fold (liquid Electric water; under Plane): when it is on, its colour, sparks and sounds."""
     w = a.water
     box = l.box()
-    box.label(text="Electric water", icon="LIGHT_SUN")
+    box.prop(w, "show_electric", icon="TRIA_DOWN" if w.show_electric else "TRIA_RIGHT", emboss=False)
+    if not w.show_electric:
+        return
     box.row().prop(w, "el_mode", expand=True)
     if w.el_mode == "TIMED":
         c = box.column(align=True)

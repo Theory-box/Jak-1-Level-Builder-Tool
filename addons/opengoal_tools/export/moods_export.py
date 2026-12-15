@@ -293,7 +293,43 @@ def _slot_fx_lines(e, p, state):
     if k == "actor":
         return [f"  ;; slot {s} follows its palette fade control (Light switch, crystals ...)",
                 f"  (set! (-> arg0 times {s} w) (-> *palette-fade-controls* control {s} fade))"]
+    if k == "switch":
+        return _switch_lines(e)
     return []
+
+
+def _f6(x):
+    s = f"{float(x):.6f}".rstrip("0")
+    return s + "0" if s.endswith(".") else s
+
+
+def _switch_lines(e):
+    """Timed switch: the electric water's timer (water_gc: its 'sync / 'percent lumps + sync-info get-current-phase,
+    the same numbers: moods.switch_timing), on while the phase < percent; the slot fades lo <-> hi over Switch time
+    (the water's fade seek, its steady state: from a in the on part, from b in the off part)."""
+    from ..moods import switch_timing, switch_ticks
+    s = e.slot
+    tm = switch_timing(e)
+    head = f"  ;; timed switch slot {s}: on {_f(e.on_time)} s / off {_f(e.off_time)} s, offset {_f(e.offset)} s"
+    if tm is None:
+        return [head + " (off 0: always on)", f"  (set! (-> arg0 times {s} w) {_f(e.base + e.strength)})"]
+    pct = _f6(tm["percent"])
+    if tm["rate"]:
+        ton = tm["percent"] * switch_ticks(tm) / 300.0
+        k = (f"(if (< ph {pct}) (fmin 1.0 (+ {_f6(tm['a'])} (* sec {_f6(tm['rate'])}))) "
+             f"(fmax 0.0 (- {_f6(tm['b'])} (* (- sec {_f6(ton)}) {_f6(tm['rate'])}))))")
+    else:
+        k = f"(if (< ph {pct}) 1.0 0.0)"
+    return [head,
+            # (sync-info.gc: load-params! period ticks, setup-params! offset, get-current-phase)
+            f"  (let* ((pt (the int (* 300.0 {_f(tm['period'])})))",
+            "         (pf (the float pt))",
+            f"         (o0 (* {_f6(tm['phase'])} pf))",
+            "         (o (- o0 (* (the float (the int (/ o0 pf))) pf)))",
+            "         (u (+ (the float (mod (the-as uint (current-time)) (the-as uint pt))) o))",
+            "         (ph (/ (- u (* (the float (the int (/ u pf))) pf)) pf))",
+            "         (sec (* 0.0033333334 ph pf)))",
+            f"    (set! (-> arg0 times {s} w) (+ {_f(tm['lo'])} (* {_f(tm['hi'] - tm['lo'])} {k}))))"]
 
 
 # Lock time / Time speed drive the game's own clock (sun, moon, sky follow) while Jak is
