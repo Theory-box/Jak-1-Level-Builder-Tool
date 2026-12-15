@@ -219,8 +219,9 @@ EFFECTS = (
                                          "(needs a sky with flash textures, like Rock Village's)"),
     ("lava", "Lava glow", "A flickering glow from below on actors, and 4 slots cross-fading at random"),
     ("caustics", "Caustics", "Underwater shimmer: 4 slots cycling"),
-    ("actor", "Triggered slot", "The slot follows Light switch actors (and the game's actors that set its "
-                                "palette fade control: cave crystals ...): switchable lights"),
+    ("actor", "Triggered slot", "The slot follows Light switch actors, electric waters driving it (Drive a light "
+                                "slot) and the game's actors that set its palette fade control (cave crystals ...): "
+                                "switchable lights"),
     ("switch", "Timed switch", "The slot turns on / off by On / Off times, fading over Switch time: the electric "
                                "water's timer (the same times + offset: in step with it)"),
     ("fog_pitch", "Fog by camera pitch", "Looking up, the fog fades toward a colour and clears (like Boggy Swamp)"),
@@ -638,7 +639,8 @@ _ACT_SLOTS: dict = {}
 
 def actor_slots(scene, col, cached=False):
     """{slot: {labels}} of the level's actors that set a palette slot (Light switch, Cave
-    Crystal with a slot picked; chained crystals use their chain place + 1). cached (panel draws, on every
+    Crystal with a slot picked, electric water with Drive a light slot; chained crystals use their chain place + 1,
+    not listed). cached (panel draws, on every
     redraw): walked again only after an edit (custom_actors._SGEN: not a click / move)."""
     if not cached:
         return _actor_slots(scene, col)
@@ -660,6 +662,11 @@ def _actor_slots(scene, col):
             v = str(o.get("og_crystal_slot", "chain"))
             if v[:1] == "s" and v[1:].isdigit():
                 out.setdefault(int(v[1:]), set()).add("Cave Crystal")
+        elif et:
+            from .custom_water import drive_slot       # (an electric water driving a light slot)
+            s = drive_slot(o, et)
+            if s is not None:
+                out.setdefault(s, set()).add("Electric water")
     return out
 
 
@@ -727,6 +734,18 @@ def mood_slot_label(scene, v):
 
 
 def _mood_slot_items(self, ctx):
+    if getattr(self, "drive", False):
+        # (driving a slot: the slots a Triggered slot effect copies first; any other slot lights nothing until
+        # the level's mood function gets one)
+        out = [("0", "None", "Drives no light slot")]
+        trig = sorted({s for e in _level_effects(ctx.scene) if e.kind == "actor" for s in effect_slots(e) if s < 8})
+        out += [(f"{s + 1}.{len(out)}", f"Triggered slot: slot {s}", "This slot of the level's mood function "
+                 "follows its palette fade control: it lights with the water") for s in trig]
+        out += [(f"{s + 1}.{len(out) + s}", f"Slot {s} ({SLOT_NAMES[s]}): no Triggered slot effect",
+                 "Add a Triggered slot effect on it to the level's mood function (Moods tab), else it lights nothing")
+                for s in range(8) if s not in trig]
+        _ITEMS.setdefault("mslot_drive", [])[:] = [(a, b, c, i) for i, (a, b, c) in enumerate(out)]
+        return _ITEMS["mslot_drive"]
     out = [("0", "None", "Not following: always full strength")]
     seen = set()
     for e in _level_effects(ctx.scene):
@@ -748,17 +767,40 @@ class OG_OT_PickMoodSlot(bpy.types.Operator):
     bl_options = {"REGISTER", "UNDO"}
     bl_property = "pick"
     prop_key: StringProperty(options={"HIDDEN"})
+    # (drive: the slot an actor drives (an electric water's Drive a light slot), not one it follows; ca_prop: the
+    # active custom actor's property instead of the active object's, a sub-record path: "water.el_drive")
+    drive: BoolProperty(options={"HIDDEN", "SKIP_SAVE"})
+    ca_prop: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
     pick: EnumProperty(name="Effect", items=_mood_slot_items)
+
+    @classmethod
+    def description(cls, ctx, props):
+        if props.drive:
+            return ("Pick the palette slot this water drives: it sets the slot's palette fade control on / off with "
+                    "itself (a Triggered slot effect on that slot in the level's mood function lights with it)")
+        return "Pick the effect (palette slot of the level's mood) this follows"
 
     def invoke(self, ctx, event):
         ctx.window_manager.invoke_search_popup(self)
         return {"RUNNING_MODAL"}
 
     def execute(self, ctx):
+        v = int(self.pick.split(".")[0])
+        if self.ca_prop:
+            from .custom_actors import active
+            a = active(ctx.scene)
+            *path, last = self.ca_prop.split(".")
+            for p in path:
+                a = getattr(a, p, None) if a is not None else None
+            if a is None or not hasattr(a, last):
+                return {"CANCELLED"}
+            setattr(a, last, v)
+            return {"FINISHED"}
         o = ctx.active_object
         if o is None or not self.prop_key:
             return {"CANCELLED"}
-        o[self.prop_key] = int(self.pick.split(".")[0])
+        o[self.prop_key] = v
+        o.update_tag()
         return {"FINISHED"}
 
 

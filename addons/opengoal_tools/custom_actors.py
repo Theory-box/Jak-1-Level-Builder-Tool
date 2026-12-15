@@ -2906,6 +2906,7 @@ class OG_OT_CaPickSound(bpy.types.Operator):
     bl_label = "Pick Sound"
     bl_property = "sound"
     prop: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+    obj_key: StringProperty(options={"HIDDEN", "SKIP_SAVE"})     # (a placed actor's own: its custom property)
     sound: EnumProperty(name="Sound", items=_sfx_enum)
 
     def invoke(self, ctx, event):
@@ -2913,10 +2914,21 @@ class OG_OT_CaPickSound(bpy.types.Operator):
         return {"RUNNING_MODAL"}
 
     def execute(self, ctx):
+        v = "" if self.sound == "__none" else self.sound.split("__")[0]
+        if self.obj_key:
+            o = ctx.active_object
+            if o is None:
+                return {"CANCELLED"}
+            o[self.obj_key] = v
+            o.update_tag()
+            return {"FINISHED"}
         a = active(ctx.scene)
-        if a is None or not hasattr(a, self.prop):
+        *path, last = self.prop.split(".")           # (a sub-record's: "water.el_snd_on")
+        for p in path:
+            a = getattr(a, p, None) if a is not None else None
+        if a is None or not hasattr(a, last):
             return {"CANCELLED"}
-        setattr(a, self.prop, "" if self.sound == "__none" else self.sound.split("__")[0])
+        setattr(a, last, v)
         return {"FINISHED"}
 
 

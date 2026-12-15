@@ -466,6 +466,12 @@ def collect_actors(scene, depsgraph=None):
         if _wl:
             bsph_r = max(bsph_r, _wr)
             log(f"  [water] {o.name}  water-height {_wl['water-height'][1:]}" + ("  vol: the plane" if "vol" in _wl else ""))
+            from .. import custom_water as _CW
+            from ..custom_actors import _custom as _cust
+            _wa = _cust(etype)
+            if _wa is not None and _wa.water.liquid == "ELECTRIC":
+                for _t in _CW.drive_warnings(scene, o, _wa.water, cached=True):
+                    log(f"  [water] WARNING {o.name}: {_t}")
 
         # Main path under another lump name (some actors start at 'patha') and
         # optional keyframe ("vector4m@<kf>"; blank = default res time).

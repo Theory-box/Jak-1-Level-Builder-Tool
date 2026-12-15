@@ -166,6 +166,12 @@ class OG_PT_LevelSettings(Panel):
                              + ("add a Triggered slot effect on it to the mood function" if level_func(ctx.scene, col)
                                 else "use one of this file's mood functions with a Triggered slot on it"),
                         icon="ERROR")
+            from ..custom_water import drive_conflicts
+            for slot, labels in ([] if _ignored_w(ctx.scene, "mood_drive_clash")
+                                 else drive_conflicts(ctx.scene, col, cached=True)):
+                h = body.row(); h.enabled = False; h.scale_y = 0.8
+                h.label(text=f"Slot {slot}: driven differently by {', '.join(labels[:3])}"
+                             + (" ..." if len(labels) > 3 else "") + " (the nearest one wins)", icon="ERROR")
             r = body.row(align=True)
             r.prop(s, "ocean")
             r.operator("og.level_use_ocean", text="", icon="FILE_BLEND")    # this file's ocean maps

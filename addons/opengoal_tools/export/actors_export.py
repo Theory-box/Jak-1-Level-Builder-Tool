@@ -3,7 +3,7 @@
 export_actor: the actor's Model + Collision objects as custom_assets/jak1/models/custom_levels/
 <name>.glb (glTF: +Y up, metres, skin, one animation per included action in the list's order,
 custom properties for the collision settings, the active colour attribute), then a
-(build-actor "<name>" [:gen-mesh #t] [:texture-bucket 2: Water]) line in game.gp. Only written when it changed.
+(build-actor "<name>" [:gen-mesh #t] [:texture-bucket 2: Water / electric water]) line in game.gp. Only written when it changed.
 On OpenGOAL 0.3.6+ (custom_actors.bone_fix_on) the glb gets the bone shift counter-fix:
 an end joint under the skin's last joint (still channels in every animation) and +1 on
 every vertex's bone indices (checked in game: without the end joint the last bone breaks).
@@ -667,7 +667,7 @@ def _export_one(scene, a, glb_only=False, checked=False):
         skin = (js_out.get("skins") or [{}])[0]
         bones = {js_out["nodes"][j].get("name"): s for s, j in enumerate(skin.get("joints", []))}
         a.coll_data = json.dumps({"sig": sig, "prims": prims, "bones": bones, "main": main})
-        register(name, gen_mesh=gen_mesh, bucket=WATER_BUCKET if getattr(a, "template", "") == "water" else None)
+        register(name, gen_mesh=gen_mesh, bucket=water_bucket(a))
     if not glb_only and not CA.is_view(a):                # (variants: the actor's code once, after them)
         write_always(scene, a)
     return ""
@@ -745,9 +745,19 @@ def _unmark(marks):
 WATER_BUCKET = 2    # build-actor :texture-bucket: the level's water bucket (drawn after actors / Jak, no depth writes)
 
 
+def water_bucket(a):
+    """The build line's :texture-bucket of a custom actor: WATER_BUCKET for a Water template actor of a see-through
+    liquid (water, electric water: Jak half under it shows through), else None (the normal bucket: lava / mud / tar /
+    dark eco are opaque; in the water bucket, without depth writes, they looked slightly see-through)."""
+    if getattr(a, "template", "") != "water":
+        return None
+    from .. import custom_water as CW
+    return WATER_BUCKET if CW.transparent(a.water.liquid) else None
+
+
 def register(name, gen_mesh=False, bucket=None):
     """Its (build-actor ...) line in game.gp (replaced if the options changed). bucket: :texture-bucket (the Water
-    template: WATER_BUCKET, so Jak half under it shows through; default 0)."""
+    template's see-through liquids: WATER_BUCKET (water_bucket), so Jak half under it shows through; default 0)."""
     opts = (" :gen-mesh #t" if gen_mesh else "") + (f" :texture-bucket {bucket}" if bucket is not None else "")
     line = f'(build-actor "{name}"{opts}) {_TAG}'
     gp = _game_gp()

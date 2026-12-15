@@ -25,8 +25,9 @@ Settings panel; unset: the template's), its liquid's flags, the diving floor (Fl
 Volume depth, unless a VOL_ mesh is linked (the game tests Jak's position, his feet, against it).
 Electric water (see "electric water" below): + 'sync / 'percent (on / off times) or 'follow-slot / 'follow-threshold
 (a mood effect: only set on placed ones); + 'elec-color (vector) / 'elec-glow / 'elec-switch / 'elec-rate (floats) /
-'elec-sound (uint32 0 / 1) / 'elec-part (the group's name, "none") only when the placed one set its own (different
-from the template's, compiled into the code as their defaults).
+'elec-snd-on / 'elec-snd-loop / 'elec-snd-off (a sound's name, "none") / 'elec-part (the group's name, "none") /
+'drive-slot (uint32: 1 + the light slot it drives, 0 none) only when the placed one set its own (different from the
+template's, compiled into the code as their defaults).
 """
 from __future__ import annotations
 
@@ -102,7 +103,9 @@ def water_gc(scene, a):
                 "   (el-cam     float)             ; the camera's distance to the plane",
                 "   (el-swr     float)             ; the colour's switch: el-fade a second (1 / Switch time: 'elec-switch)",
                 "   (el-rate    float)             ; spark groups a second over the plane ('elec-rate a second per 100 m2)",
-                "   (el-sound   symbol)            ; its sounds on ('elec-sound)",
+                "   (el-son     string)            ; its Turn on / Turn off sounds (#f: none; 'elec-snd-on / -off)",
+                "   (el-soff    string)",
+                "   (el-drive   int32)             ; 1 + the light slot it drives (its palette fade control; 'drive-slot)",
                 "   (el-on      symbol)            ; on now"]
     out += ["   (wv-frame  time-frame)))       ; the frame counter at the last phase update",
            _def_actor(a, n, b, art, anims),
@@ -208,11 +211,10 @@ def water_gc(scene, a):
     if el:
         out += ["      (set! (-> self el-cam) d)"]
         # (its sounds at the plane's point nearest the camera: a big plane is heard everywhere)
-        out += [f"      (when (-> self el-sound)",
-                f"        (set-vector! (-> self el-snd) (fmax {_f(cx - hx)} (fmin {_f(cx + hx)} (-> p x))) 0.0 "
+        out += [f"      (set-vector! (-> self el-snd) (fmax {_f(cx - hx)} (fmin {_f(cx + hx)} (-> p x))) 0.0 "
                 f"(fmax {_f(cz - hz)} (fmin {_f(cz + hz)} (-> p z))) 1.0)",
-                "        (vector-orient-by-quat! (-> self el-snd) (-> self el-snd) (-> self root quat))",
-                "        (vector+! (-> self el-snd) (-> self el-snd) (-> self root trans)))"]
+                "      (vector-orient-by-quat! (-> self el-snd) (-> self el-snd) (-> self root quat))",
+                "      (vector+! (-> self el-snd) (-> self el-snd) (-> self root trans))"]
     out[-1] += "))"
     pulse = " (+ 1.0 (square (cos (* 5.0 (the float (logand (current-time) #xffff))))))" if w.pulse else ""
     out += [f"  (set! (-> self wv-amp) (* {_f(amp)} (-> self wv-fade){pulse}))",
@@ -359,7 +361,7 @@ def water_gc(scene, a):
         out += ["  :event",
                 "    (behavior ((proc process) (argc int) (message symbol) (block event-message-block))",
                 "      (case message",
-                "        (('notify) (if (and (-> self el-sound) (= (-> block param 0) 'attack)) (sound-play \"get-shocked\" :position (the-as symbol (-> self el-snd)))))",
+                "        (('notify) (if (= (-> block param 0) 'attack) (sound-play \"get-shocked\" :position (the-as symbol (-> self el-snd)))))",
                 "        (else ((-> (method-of-type water-vol water-vol-idle) event) proc argc message block))))"]
     out += ["  :trans",
             "    (behavior ()",
@@ -380,10 +382,12 @@ def water_gc(scene, a):
 # ── electric water ─────────────────────────────────────────────────────────
 # Like sunken-water.gc (Lost Precursor City): while on the volume's deadly flag makes water-vol update! hit Jak (the
 # attack-event: the default 'drown), the colour fades to the on one (draw color-mult / color-emissive, as the light
-# crystals tint their model), sparks launch over the surface and water-loop plays; water-on / water-off when it
-# switches, get-shocked when it hits. When it is on: always ('percent / 'sync absent), the game's sync timer
-# ('sync: period s, phase; on while the phase < 'percent), or a palette slot of the level's mood ('follow-slot: 1 +
-# the slot, like the actor light's Follow effect; on while its strength > 'follow-threshold).
+# crystals tint their model), sparks launch over the surface and its While on sound loops (water-loop); Turn on /
+# Turn off sounds (water-on / water-off) when it switches, get-shocked when it hits. When it is on: always ('percent /
+# 'sync absent), the game's sync timer ('sync: period s, phase; on while the phase < 'percent), or a palette slot of
+# the level's mood ('follow-slot: 1 + the slot, like the actor light's Follow effect; on while its strength >
+# 'follow-threshold). Drive a light slot (the other direction): its palette fade control = its colour's fade, every
+# frame (sunken-water.gc does it for slot 3), for a mood Triggered slot effect.
 
 def el_part_expr(scene, a):
     """(GOAL for the sparks' group or '', note): this .blend's group, the level's copy of a game group (Game
@@ -449,7 +453,11 @@ def _electric_lines(n, plane):
     fields method-22 set (the placed one's lumps, else the template's)."""
     cx, cz, hx, hz = plane
     sw = "(seek! (-> self el-fade) {} (* (-> self el-swr) (seconds-per-frame)))"
-    out = [f"(defun {n}-el-want ((this {n}))",
+    out = [f"(defun {n}-el-sound ((this {n}) (key symbol) (dflt string))",
+           "  \"A sound's name: the placed one's lump key (the string none: no sound), else dflt (the template's; #f: none).\"",
+           "  (let ((s (res-lump-struct (-> this entity) key string)))",
+           "    (cond ((not s) dflt) ((string= s \"none\") (the-as string #f)) (else s))))",
+           f"(defun {n}-el-want ((this {n}))",
            "  \"Electric water: should it be on now (always / the sync timer's on part / the mood slot over its threshold)?\"",
            "  (case (-> this el-mode)",
            "    ((1) (< (get-current-phase (-> this el-sync)) (-> this el-pct)))",
@@ -466,12 +474,14 @@ def _electric_lines(n, plane):
            f"  (let ((want ({n}-el-want self)))",
            "    (when (!= want (-> self el-on))",
            "      (set! (-> self el-on) want)",
-           "      (when (-> self el-sound)",
-           "        (cond",
-           "          (want (sound-play \"water-on\" :position (the-as symbol (-> self el-snd))))",
-           "          (else",
-           "            (if (nonzero? (-> self sound)) (stop! (-> self sound)))",
-           "            (sound-play \"water-off\" :position (the-as symbol (-> self el-snd)))))))",
+           "      (cond",
+           "        (want",
+           "          (if (-> self el-son)",
+           "            (sound-play-by-name (string->sound-name (-> self el-son)) (new-sound-id) 1024 0 0 (sound-group sfx) (the-as symbol (-> self el-snd)))))",
+           "        (else",
+           "          (if (nonzero? (-> self sound)) (stop! (-> self sound)))",
+           "          (if (-> self el-soff)",
+           "            (sound-play-by-name (string->sound-name (-> self el-soff)) (new-sound-id) 1024 0 0 (sound-group sfx) (the-as symbol (-> self el-snd)))))))",
            "    (cond",
            "      (want",
            "        (when (!= (-> self el-fade) 1.0)",
@@ -498,18 +508,24 @@ def _electric_lines(n, plane):
             "        (logclear! (-> self flag) (water-flag deadly))",
             "        (when (!= (-> self el-fade) 0.0)",
             "          " + sw.format("0.0"),
-            f"          ({n}-el-look self)))))",
+            f"          ({n}-el-look self))))",
+            # (Drive a light slot: its palette fade control = its on / off, faded like its colour (sunken-water.gc
+            # does it for slot 3); every frame (the controls are reset each frame), the nearest writer wins)
+            "    (if (< 0 (-> self el-drive))",
+            "      (set-fade! *palette-fade-controls* (+ (-> self el-drive) -1) (-> self el-fade) (-> self el-cam) (-> self root trans))))",
             "  0)"]
     return out
 
 
 def _electric_init(scene, a, n, area):
-    """water-vol-method-22's electric part: its colours, switch, sparks rate, sounds (the placed one's lumps
-    'elec-color / 'elec-glow / 'elec-switch / 'elec-rate / 'elec-sound / 'elec-part when it set them, else the
-    template's compiled in), how it turns on (lumps), its state now, sparks, sound."""
+    """water-vol-method-22's electric part: its colours, switch, sparks rate, sounds, driven light slot (the placed
+    one's lumps 'elec-color / 'elec-glow / 'elec-switch / 'elec-rate / 'elec-snd-on / -loop / -off / 'elec-part /
+    'drive-slot when it set them, else the template's compiled in), how it turns on (lumps), its state now, sparks,
+    sound."""
     w = a.water
     r, g, b = (max(0.0, float(c)) for c in w.el_color)
     part, note = el_part_expr(scene, a)
+    snd = {attr: el_sound_expr(getattr(w, attr)) for attr in ("el_snd_on", "el_snd_loop", "el_snd_off")}
     out = ["  ;; electric water: off = its colours now, on = the On colour (multiplier) + Glow x it (emissive)",
            "  (set! (-> this el-mult quad) (-> this draw color-mult quad))",
            "  (set! (-> this el-emis quad) (-> this draw color-emissive quad))",
@@ -524,9 +540,13 @@ def _electric_init(scene, a, n, area):
            "    (set! (-> this el-swr) (if (< 0.0 s) (/ 1.0 s) 10000.0)))",
            f"  (set! (-> this el-rate) (* {_f(max(0.0, area) / 100.0)} (res-lump-float (-> this entity) 'elec-rate "
            f":default {_f(w.el_rate)})))",
-           "  (set! (-> this el-sound) (!= (res-lump-value (-> this entity) 'elec-sound uint32 :default (the-as uint128 "
-           f"{1 if w.el_sound else 0})) 0))",
+           f"  (set! (-> this el-son) ({n}-el-sound this 'elec-snd-on {snd['el_snd_on']}))",
+           f"  (set! (-> this el-soff) ({n}-el-sound this 'elec-snd-off {snd['el_snd_off']}))",
            "  (set! (-> this el-slot) (min 8 (the int (res-lump-value (-> this entity) 'follow-slot uint32))))",
+           # (Drive a light slot: the placed one's 'drive-slot (1 + slot, 0 none), else the template's; none while it
+           # follows a mood slot: the opposite direction)
+           "  (set! (-> this el-drive) (if (< 0 (-> this el-slot)) 0 (min 8 (the int (res-lump-value (-> this entity) "
+           f"'drive-slot uint32 :default (the-as uint128 {max(0, min(8, int(w.el_drive)))}))))))",
            "  (set! (-> this el-thresh) (res-lump-float (-> this entity) 'follow-threshold :default 0.5))",
            "  (set! (-> this el-pct) (res-lump-float (-> this entity) 'percent :default 0.5))",
            "  (set! (-> this el-mode)",
@@ -547,10 +567,27 @@ def _electric_init(scene, a, n, area):
     out += ["  (let* ((pn (res-lump-struct (-> this entity) 'elec-part string))",
             f"         (g (the-as sparticle-launch-group (if pn (lookup-part-group-by-name pn) {part or '#f'}))))",
             "    (if g (set! (-> this part) (create-launch-control g this))))",
-            "  (if (-> this el-sound)",
-            "    (set! (-> this sound) (new 'process 'ambient-sound (static-sound-spec \"water-loop\" :fo-min 15 :fo-max 30) "
-            "(-> this root trans))))"]
+            # (While on: its loop as an ambient sound (sunken's water-loop spec: falloff 15 - 30 m), its name from the
+            # lump / template at run time: a sound-spec of its own on the process heap)
+            f"  (let ((s ({n}-el-sound this 'elec-snd-loop {snd['el_snd_loop']})))",
+            "    (when s",
+            "      (let ((sp (new 'process 'sound-spec)))",
+            "        (set! (-> sp mask) (sound-mask fo-min fo-max))",
+            "        (set! (-> sp num) 1.0)",
+            "        (set! (-> sp group) (sound-group sfx))",
+            "        (set! (-> sp sound-name) (string->sound-name s))",
+            "        (set! (-> sp volume) 1024)",
+            "        (set! (-> sp fo-min) 15)",
+            "        (set! (-> sp fo-max) 30)",
+            "        (set! (-> this sound) (new 'process 'ambient-sound sp (-> this root trans))))))"]
     return out
+
+
+def el_sound_expr(name):
+    """GOAL for a template sound (a string literal; '' / a name unsafe in code: (the-as string #f), none)."""
+    from .actors_export import sound_ok
+    name = (name or "").strip()
+    return f'"{name}"' if sound_ok(name) else "(the-as string #f)"
 
 
 def electric_lumps(o, a, scene=None):
@@ -570,8 +607,16 @@ def electric_lumps(o, a, scene=None):
     for attr, lump in (("el_glow", "elec-glow"), ("el_switch", "elec-switch"), ("el_rate", "elec-rate")):
         if attr in own:
             out[lump] = ["float", round(float(own[attr]), 4)]
-    if "el_sound" in own:
-        out["elec-sound"] = ["uint32", 1 if own["el_sound"] else 0]
+    for attr, lump in CW.EL_SOUND_LUMPS.items():      # (its own sounds: a name, "none" for none)
+        if attr in own:
+            from .actors_export import sound_ok
+            out[lump] = ["string", own[attr] if sound_ok(own[attr]) else "none"]
+    # Drive a light slot: its own (1 + slot, 0 none) when different from the template's; none while it follows
+    key = CW.EL_DRIVE[0]
+    if e["mode"] != "MOOD" and o is not None and key in o:
+        d = CW.el_value(o, w, key, "el_drive")
+        if d != max(0, min(8, int(w.el_drive))):
+            out["drive-slot"] = ["uint32", d]
     if "el_part" in own:
         import bpy
         name, _note = el_part_name(scene or bpy.context.scene, a, own["el_part"])

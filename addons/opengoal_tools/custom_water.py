@@ -11,7 +11,10 @@ Liquids: water / mud / tar / lava / dark eco: the Water Volume liquids' flags an
 (the game's texture when extracted, else the add-on's file, else generated; water and dark eco reflect: build-actor's
 env map from a metallic texture + a Specular Tint texture; change the material freely), the vanilla wave settings.
 Electric water: Lost Precursor City's (sunken-water.gc): deadly while on (always, on / off times, or a placed one
-following a palette slot of the level's mood), its colour / sparks / sounds while on (export/water_gc.py).
+following a palette slot of the level's mood), its colour / sparks / sounds while on, optionally driving a light slot
+(its palette fade control, for a mood Triggered slot effect) (export/water_gc.py).
+See-through liquids (water, electric water) are built into the level's water bucket (build-actor :texture-bucket 2)
+with an alpha blended default material; lava / mud / tar / dark eco: the normal bucket, opaque.
 """
 from __future__ import annotations
 
@@ -46,7 +49,12 @@ EL_MODES = [("ALWAYS", "Always on", "Always shocking"),
 # while on, seek 8 a second), 5 s period half on (load-params! 1500 ticks, 'percent default 0.5)
 EL_PART = "group-sunken-water-deadly-water"
 EL_THRESHOLD = 0.5      # a placed one following a mood effect: on while the slot is stronger (unless its own)
-EL_SOUNDS = ("water-loop", "water-on", "water-off", "get-shocked")
+# its sounds (sunken-water.gc): Turn on / While on (a loop) / Turn off ("": none); get-shocked always when it hits
+EL_SOUND_DEFAULTS = {"el_snd_on": "water-on", "el_snd_loop": "water-loop", "el_snd_off": "water-off"}
+EL_SHOCK_SOUND = "get-shocked"
+# the see-through liquids: drawn in the level's water bucket (build-actor :texture-bucket 2: after actors / Jak, no
+# depth writes) with an alpha blended material; the others are opaque, in the normal bucket
+TRANSPARENT_LIQUIDS = ("WATER", "ELECTRIC")
 WAVE_DIRS = [("RANDOM", "Random", "The game's way: each wave its own direction (its X / Z div), no main direction"),
              ("ANGLE", "Angle", "The waves travel in one direction (Direction, each wave turned a little by Spread) "
                                 "at one speed (m/s)"),
@@ -76,27 +84,30 @@ LIQUID_CODE_FLAG = {"MUD": "mud", "LAVA": "lava", "DARK_ECO": "dark-eco"}
 
 # Vanilla ripple settings per liquid: waves (scale, xdiv, zdiv, speed), global scale (m), wave grid (m: the ripple
 # grid of the game's water meshes), fade start / end (m), wade / swim / volume depth (m), pulse.
-#   water: training-obs.gc ripple-for-training-water (3072, fade 40-60 m; the water meshes' grid: 2 m)
-#   mud: mud.gc ripple-for-mud (3072; the game's mud doesn't fade: 100-150 m here)
+#   water: training-obs.gc ripple-for-training-water (3072; the water meshes' grid: 2 m)
+#   mud: mud.gc ripple-for-mud (3072)
 #   tar: no rippling tar in the game: mud's waves, slower and lower
-#   lava: ogre-obs.gc ripple-for-ogre-lava (2048, the ogre lava's 4 m grid; no fade: 100-150 m here)
-#   dark eco: dark-eco-pool.gc ripple-for-misty-dark-eco-pool (1.5 m x (1 + cos^2): the pulse; fade 40-60 m)
+#   lava: ogre-obs.gc ripple-for-ogre-lava (2048, the ogre lava's 4 m grid)
+#   dark eco: dark-eco-pool.gc ripple-for-misty-dark-eco-pool (1.5 m x (1 + cos^2): the pulse)
+#   electric: sunken-water.gc ripple-for-sunken-water (training's waves, 3072)
+# Fade: 100-150 m for all (the game's water / dark eco / sunken fade at 40-60 m, its mud / lava don't fade: here
+# the waves stay visible further; one water's 99 tilted bones: about 7 us a frame)
 # Volume depth: 10 m for all (shallower volumes let a falling Jak drop through their bottom)
 VOL_DEPTH = 10.0
+FADE = (100.0, 150.0)
 PRESETS = {
     "WATER": dict(waves=((40, 1, 0, 1.5), (40, -1, 1, 1.5), (20, 5, 3, 0.75)), scale=0.75, cell=2.0,
-                  fade=(40.0, 60.0), wade=0.5, swim=1.0, depth=VOL_DEPTH, pulse=False),
+                  fade=FADE, wade=0.5, swim=1.0, depth=VOL_DEPTH, pulse=False),
     "MUD": dict(waves=((40, 1, 0, 1.5), (40, -1, 1, 1.5), (20, 5, 3, 0.75)), scale=0.75, cell=2.0,
-                fade=(100.0, 150.0), wade=0.5, swim=0.0, depth=VOL_DEPTH, pulse=False),
+                fade=FADE, wade=0.5, swim=0.0, depth=VOL_DEPTH, pulse=False),
     "TAR": dict(waves=((40, 1, 0, 0.5), (40, -1, 1, 0.5), (20, 5, 3, 0.25)), scale=0.25, cell=2.0,
-                fade=(40.0, 60.0), wade=0.5, swim=0.0, depth=VOL_DEPTH, pulse=False),
+                fade=FADE, wade=0.5, swim=0.0, depth=VOL_DEPTH, pulse=False),
     "LAVA": dict(waves=((40, 2, 0, 3.0), (40, -2, 2, 1.8)), scale=0.5, cell=4.0,
-                 fade=(100.0, 150.0), wade=0.0, swim=1.0, depth=VOL_DEPTH, pulse=False),
+                 fade=FADE, wade=0.0, swim=1.0, depth=VOL_DEPTH, pulse=False),
     "DARK_ECO": dict(waves=((40, 2, 0, 0.5), (15, -2, 2, 2.0), (3, 5, 3, 2.0)), scale=1.5, cell=2.0,
-                     fade=(40.0, 60.0), wade=0.0, swim=1.0, depth=VOL_DEPTH, pulse=True),
-    # electric: sunken-water.gc ripple-for-sunken-water (3072, fade 163840 / 245760 = 40-60 m)
+                     fade=FADE, wade=0.0, swim=1.0, depth=VOL_DEPTH, pulse=True),
     "ELECTRIC": dict(waves=((40, 1, 0, 1.5), (40, -1, 1, 1.5), (20, 5, 3, 0.75)), scale=0.75, cell=2.0,
-                     fade=(40.0, 60.0), wade=0.5, swim=1.0, depth=VOL_DEPTH, pulse=False),
+                     fade=FADE, wade=0.5, swim=1.0, depth=VOL_DEPTH, pulse=False),
 }
 # default materials: (base colour, highlight colour, alpha: < 1 = alpha blended; only water: the game's only
 # see-through liquid)
@@ -115,6 +126,27 @@ REFLECTION = {"WATER": 0.55, "DARK_ECO": 0.6, "ELECTRIC": 0.55}
 
 def label(liquid):
     return next((x[1] for x in LIQUIDS if x[0] == liquid), liquid)
+
+
+def transparent(liquid):
+    """A see-through liquid (water, electric water): the water bucket + an alpha blended default material."""
+    return liquid in TRANSPARENT_LIQUIDS
+
+
+def material_blended(m):
+    """Is the material exported alpha blended (glTF BLEND: build-actor blends it)? The glTF exporter (Blender 4.2+)
+    decides by the shader: a Principled BSDF's Alpha linked or below 1."""
+    if m is None:
+        return False
+    nt = m.node_tree if getattr(m, "use_nodes", False) else None
+    if nt is None:
+        return m.diffuse_color[3] < 1.0
+    for n in nt.nodes:
+        if n.type == "BSDF_PRINCIPLED":
+            s = n.inputs.get("Alpha")
+            if s is not None and (s.is_linked or s.default_value < 1.0):
+                return True
+    return False
 
 
 # ── properties ─────────────────────────────────────────────────────────────
@@ -205,9 +237,9 @@ class OGCaWater(bpy.types.PropertyGroup):
     cell: FloatProperty(name="Wave grid (m)", default=2.0, min=0.05, max=50.0,
                         description="The game's ripple grid: X / Z div and speed count in these cells (the game's "
                                     "water: 2 m, the ogre lava: 4 m)")
-    fade_start: FloatProperty(name="Fade start (m)", default=40.0, min=0.0,
+    fade_start: FloatProperty(name="Fade start (m)", default=FADE[0], min=0.0,
                               description="The waves fade from this camera distance ...")
-    fade_end: FloatProperty(name="Fade end (m)", default=60.0, min=0.0,
+    fade_end: FloatProperty(name="Fade end (m)", default=FADE[1], min=0.0,
                             description="... to nothing at this one (and stop being computed)")
     direction: EnumProperty(name="Wave direction", items=WAVE_DIRS, default="RANDOM", update=_bump)
     angle: FloatProperty(name="Direction", default=0.0, subtype="ANGLE",
@@ -264,9 +296,18 @@ class OGCaWater(bpy.types.PropertyGroup):
     el_rate: FloatProperty(name="Sparks a second", default=12.0, min=0.0, max=500.0,
                            description="Spark groups launched a second per 100 m2 of the plane while it is on, at "
                                        "random points of its surface (the game's: about 12)")
-    el_sound: BoolProperty(name="Sounds", default=True,
-                           description="The game's: water-loop while on, water-on / water-off when it switches, "
-                                       "get-shocked when it hits Jak")
+    el_snd_on: StringProperty(name="Turn on", default=EL_SOUND_DEFAULTS["el_snd_on"],
+                              description="Played once when it turns on (none: silent; Lost Precursor City: water-on)")
+    el_snd_loop: StringProperty(name="While on", default=EL_SOUND_DEFAULTS["el_snd_loop"],
+                                description="Looped while it is on, at the plane's point nearest the camera (none: "
+                                            "silent; Lost Precursor City: water-loop)")
+    el_snd_off: StringProperty(name="Turn off", default=EL_SOUND_DEFAULTS["el_snd_off"],
+                               description="Played once when it turns off (none: silent; Lost Precursor City: "
+                                           "water-off)")
+    el_drive: IntProperty(name="Drive a light slot", default=0, min=0, max=8,
+                          description="1 + the palette slot it drives (0: none): it sets that slot's palette fade "
+                                      "control to its own on / off (faded over its Switch time, like its colour), so "
+                                      "a level mood's Triggered slot effect on that slot lights up with it")
     show_waves: BoolProperty(name="Wave settings", default=True)
     show_plane: BoolProperty(name="Plane", default=True,
                              description="The plane's settings (closes once Generate Water Plane made it)")
@@ -761,7 +802,7 @@ def default_material(liquid, refl=None):
     if bsdf is not None:
         nt.links.new(tex.outputs["Color"], bsdf.inputs["Base Color"])
         bsdf.inputs["Roughness"].default_value = 0.2
-        if LOOKS[liquid][2] < 1.0:
+        if transparent(liquid):
             nt.links.new(tex.outputs["Alpha"], bsdf.inputs["Alpha"])    # (glTF BLEND: build-actor alpha blends it)
     if liquid in ENV_LIQUIDS:
         # build-actor's reflection (env map): the glTF metallic-roughness texture (blue: how much reflects; it also
@@ -777,7 +818,7 @@ def default_material(liquid, refl=None):
         et.image = _texture(liquid, srcs["env"], "env")
         et.location = (-400, -300)
         nt.links.new(et.outputs["Color"], bsdf.inputs["Specular Tint"])
-    blend = LOOKS[liquid][2] < 1.0                    # (glTF BLEND; else OPAQUE: dark eco only reflects)
+    blend = transparent(liquid)                       # (glTF BLEND; else OPAQUE: dark eco only reflects)
     try:
         m.surface_render_method = "BLENDED" if blend else "DITHERED"
     except (AttributeError, TypeError):
@@ -907,9 +948,12 @@ def placed_depths(o, w):
 
 
 # A placed electric water's own settings (unset: the template's): how it turns on (Always on / On / off times), its
-# times and offset, its look (On colour, Glow, Switch time), its sparks (group, rate) and its sounds. Only on placed
-# ones (the level's mood, not the template's): the mood effect it follows (og_water_el_follow: 1 + the palette slot,
-# 0 / unset: none; the actor light's Follow effect picker) and its threshold (unset: EL_THRESHOLD).
+# times and offset, its look (On colour, Glow, Switch time), its sparks (group, rate), its sounds (Turn on / While
+# on / Turn off: a sound name, "" none) and the light slot it drives (og_water_el_drive: 1 + the palette slot, 0
+# none). Only on placed ones (the level's mood, not the template's): the mood effect it follows
+# (og_water_el_follow: 1 + the palette slot, 0 / unset: none; the actor light's Follow effect picker) and its
+# threshold (unset: EL_THRESHOLD). Follow (the mood -> the water) and Drive (the water -> the mood) are opposite
+# directions: a water that follows a slot drives none.
 PLACED_EL = (("og_water_el_on", "el_on", "On time (s)"), ("og_water_el_off", "el_off", "Off time (s)"),
              ("og_water_el_delay", "el_delay", "Offset (s)"))
 PLACED_EL_LOOK = (("og_water_el_color", "el_color", "On colour"), ("og_water_el_glow", "el_glow", "Glow"),
@@ -917,12 +961,18 @@ PLACED_EL_LOOK = (("og_water_el_color", "el_color", "On colour"), ("og_water_el_
 EL_MODE_KEY = "og_water_el_mode"
 EL_PART_KEY = "og_water_el_part"
 EL_RATE = ("og_water_el_rate", "el_rate", "Sparks a second")
-EL_SOUND_KEY = "og_water_el_sound"
+EL_SOUNDS = (("og_water_el_snd_on", "el_snd_on", "Turn on"), ("og_water_el_snd_loop", "el_snd_loop", "While on"),
+             ("og_water_el_snd_off", "el_snd_off", "Turn off"))
+EL_SOUND_LUMPS = {"el_snd_on": "elec-snd-on", "el_snd_loop": "elec-snd-loop", "el_snd_off": "elec-snd-off"}
 EL_THRESHOLD_KEY = "og_water_el_threshold"
 EL_FOLLOW = "og_water_el_follow"
-PLACED_VALUES = PLACED_DEPTHS + PLACED_EL + PLACED_EL_LOOK + (
-    EL_RATE, (EL_MODE_KEY, "el_mode", "Turns on"), (EL_PART_KEY, "el_part", "Sparks"), (EL_SOUND_KEY, "el_sound", "Sounds"),
+EL_DRIVE = ("og_water_el_drive", "el_drive", "Drive a light slot")
+# (the look / sparks / sounds: a placed one's own ones become lumps, el_own)
+EL_OWN = PLACED_EL_LOOK + (EL_RATE, (EL_PART_KEY, "el_part", "Sparks")) + EL_SOUNDS
+PLACED_VALUES = PLACED_DEPTHS + PLACED_EL + PLACED_EL_LOOK + EL_SOUNDS + (
+    EL_RATE, (EL_MODE_KEY, "el_mode", "Turns on"), (EL_PART_KEY, "el_part", "Sparks"), EL_DRIVE,
     (EL_THRESHOLD_KEY, None, "Mood threshold"))
+_STR_ATTRS = ("el_part", "el_snd_on", "el_snd_loop", "el_snd_off")
 
 
 def _placed(o, w, key, attr):
@@ -955,10 +1005,10 @@ def el_value(o, w, key, attr):
             return tuple(round(x, 4) for x in c[:3]) if len(c) >= 3 else t
         if attr == "el_mode":
             return str(v) if str(v) in ("ALWAYS", "TIMED") else t
-        if attr == "el_part":
+        if attr in _STR_ATTRS:
             return str(v).strip()
-        if attr == "el_sound":
-            return bool(v)
+        if attr == "el_drive":
+            return max(0, min(8, int(v)))
         return max(0.0, float(v))
     except (TypeError, ValueError):
         return t
@@ -966,8 +1016,7 @@ def el_value(o, w, key, attr):
 
 def el_settings(o, w):
     """{attr: value} of a placed electric water's look, sparks and sounds (its own, else the template's)."""
-    return {attr: el_value(o, w, key, attr)
-            for key, attr, _l in PLACED_EL_LOOK + (EL_RATE, (EL_PART_KEY, "el_part", ""), (EL_SOUND_KEY, "el_sound", ""))}
+    return {attr: el_value(o, w, key, attr) for key, attr, _l in EL_OWN}
 
 
 def el_own(o, w):
@@ -976,7 +1025,7 @@ def el_own(o, w):
     out = {}
     if o is None:
         return out
-    for key, attr, _l in PLACED_EL_LOOK + (EL_RATE, (EL_PART_KEY, "el_part", ""), (EL_SOUND_KEY, "el_sound", "")):
+    for key, attr, _l in EL_OWN:
         if key not in o:
             continue
         v, t = el_value(o, w, key, attr), _template_value(w, attr)
@@ -992,11 +1041,8 @@ def electric(o, w):
     'slot' of the level's mood: on while > threshold) / 'TIMED' (period s, phase 0-1 and percent: the game's 'sync /
     'percent lumps, on while the sync phase < percent) / 'ALWAYS', ...}."""
     v = {k: _placed(o, w, key, k) for key, k, _l in PLACED_EL}
-    try:
-        f = int(o.get(EL_FOLLOW, 0) or 0) if o is not None else 0
-    except (TypeError, ValueError):
-        f = 0
-    if 0 < f <= 8:
+    f = el_follow(o)
+    if f:
         return {"mode": "MOOD", "slot": f - 1, "threshold": el_value(o, w, EL_THRESHOLD_KEY, None)}
     on, off = max(0.05, v["el_on"]), v["el_off"]
     if el_value(o, w, EL_MODE_KEY, "el_mode") == "ALWAYS" or off <= 0:
@@ -1013,6 +1059,145 @@ def electric_on(t, e):
         return True
     P = e["period"]
     return ((t + e["phase"] * P) % P) / P < e["percent"]
+
+
+# ── driving a light slot (the water -> the level's mood) ───────────────────
+# A driving electric water sets its slot's palette fade control (set-fade!) every frame to its el-fade (0 off .. 1
+# on, faded over its Switch time: its colour's fade), like sunken-water.gc does for slot 3 and the Light switch for
+# its slot; a level mood function's Triggered slot effect on that slot copies it into the slot's strength. Several
+# actors writing one control: the nearest to the camera wins each frame (set-fade!'s actor-dist).
+
+def el_follow(o):
+    """1 + the palette slot a placed electric water follows (Follow effect; 0: none)."""
+    try:
+        f = int(o.get(EL_FOLLOW, 0) or 0) if o is not None else 0
+    except (TypeError, ValueError):
+        return 0
+    return f if 0 < f <= 8 else 0
+
+
+def el_drive(o, w):
+    """1 + the palette slot a placed electric water (o; None: the template) drives (0: none): its own when set, else
+    the template's; none while it follows a mood slot (the opposite direction: not both)."""
+    if el_follow(o):
+        return 0
+    return el_value(o, w, EL_DRIVE[0], "el_drive")
+
+
+def drive_signature(o, w):
+    """What a driving electric water writes into its slot: equal signatures switch in step (same mode, times,
+    offset, Switch time)."""
+    e = electric(o, w)
+    if e["mode"] != "TIMED":
+        return ("electric", "always")
+    return ("electric", "timed", round(e["period"], 4), round(e["phase"], 6), round(e["percent"], 6),
+            round(el_value(o, w, PLACED_EL_LOOK[2][0], "el_switch"), 4))
+
+
+def drive_slot(o, et=None):
+    """The palette slot (0-7) a placed object drives as an electric water (None: not one / none)."""
+    from .custom_actors import _custom
+    from .collections import actor_etype
+    a = _custom(et if et is not None else (actor_etype(o) or ""))
+    if a is None or a.template != "water" or a.water.liquid != "ELECTRIC":
+        return None
+    d = el_drive(o, a.water)
+    return d - 1 if d else None
+
+
+_DRIVERS: dict = {}
+
+
+def palette_drivers(scene, col=None, cached=False):
+    """{slot: [(object name, label, signature, etype)]} of the level's actors writing a palette fade control:
+    electric waters driving a light slot, Light switches, Cave Crystals with a slot picked (chained crystals: their
+    chain place, not known here). cached (panel draws): walked again only after an edit (custom_actors._SGEN)."""
+    if col is None:
+        from .collections import _active_level_col
+        col = _active_level_col(scene)
+    if cached:
+        from .custom_actors import _SGEN
+        key = (scene.name, col.name if col is not None else None, _SGEN[0])
+        if _DRIVERS.get("key") != key:
+            _DRIVERS.update(key=key, v=_palette_drivers(scene, col))
+        return _DRIVERS["v"]
+    return _palette_drivers(scene, col)
+
+
+def _palette_drivers(scene, col):
+    from .collections import _level_objects, actor_etype
+    from .custom_actors import _custom
+    out = {}
+    for o in _level_objects(scene, col):
+        et = actor_etype(o)
+        if not et:
+            continue
+        if et == "light-switch":
+            try:
+                s = int(o.get("og_ls_slot", 5))
+            except (TypeError, ValueError):
+                continue
+            out.setdefault(s, []).append((o.name, "Light switch", ("light-switch", o.name), et))
+        elif et == "cavecrystal":
+            v = str(o.get("og_crystal_slot", "chain"))
+            if v[:1] == "s" and v[1:].isdigit():
+                out.setdefault(int(v[1:]), []).append((o.name, "Cave Crystal", ("cavecrystal", o.name), et))
+        else:
+            a = _custom(et)
+            if a is not None and a.template == "water" and a.water.liquid == "ELECTRIC":
+                d = el_drive(o, a.water)
+                if d:
+                    out.setdefault(d - 1, []).append((o.name, "Electric water", drive_signature(o, a.water), et))
+    return out
+
+
+def _names(xs):
+    return ", ".join(xs[:3]) + (f" (+{len(xs) - 3})" if len(xs) > 3 else "")
+
+
+def drive_conflicts(scene, col=None, cached=False):
+    """[(slot, [labels])]: slots an electric water drives that other actors (other electric waters with other times /
+    offset / Switch time, Light switches, Cave Crystals) write differently."""
+    out = []
+    for s, ds in sorted(palette_drivers(scene, col, cached).items()):
+        if any(d[1] == "Electric water" for d in ds) and len({d[2] for d in ds}) > 1:
+            out.append((s, [f"{lab} '{n}'" for n, lab, _sig, _et in ds]))
+    return out
+
+
+def drive_clash(scene, o, w, cached=False):
+    """'' or why a placed electric water's light slot jumps: other actors write it differently."""
+    d = el_drive(o, w)
+    if not d:
+        return ""
+    me = drive_signature(o, w)
+    others = [f"{lab} '{n}'" for n, lab, sig, _et in palette_drivers(scene, None, cached).get(d - 1, ())
+              if n != o.name and sig != me]
+    if not others:
+        return ""
+    return (f"light slot {d - 1} is also driven by {_names(others)} with other settings: in game the one nearest the "
+            "camera wins, the light jumps between them (same times / offset / Switch time, or another slot)")
+
+
+def drive_warnings(scene, o, w, cached=False):
+    """[text] of a placed electric water driving a light slot: other actors writing that slot differently (the one
+    nearest the camera wins each frame: the light jumps between them), no Triggered slot effect on it."""
+    d = el_drive(o, w)
+    if not d:
+        return []
+    s = d - 1
+    clash = drive_clash(scene, o, w, cached)
+    out = [clash] if clash else []
+    try:
+        from .moods import level_func, effect_slots
+        from .collections import _active_level_col
+        f = level_func(scene, _active_level_col(scene))
+        if not any(e.enabled and e.kind == "actor" and s in effect_slots(e) for e in (f.effects if f else ())):
+            out.append(f"light slot {s}: the level's mood function has no Triggered slot effect on it (Moods tab): "
+                       "nothing lights up")
+    except Exception:
+        pass
+    return out
 
 
 def depth_warnings(w, wade, swim):
@@ -1063,10 +1248,10 @@ class OG_OT_CaWaterDepth(bpy.types.Operator):
             if attr == "el_color":
                 o[self.key] = [float(c) for c in v]
                 o.id_properties_ui(self.key).update(subtype="COLOR", min=0.0, max=1.0, soft_min=0.0, soft_max=1.0)
-            elif attr in ("el_mode", "el_part"):
+            elif attr == "el_mode" or attr in _STR_ATTRS:
                 o[self.key] = str(v)
-            elif attr == "el_sound":
-                o[self.key] = bool(v)
+            elif attr == "el_drive":
+                o[self.key] = int(v)
             else:
                 o[self.key] = round(float(v), 4)
                 rna = a.water.bl_rna.properties.get(attr) if attr else None
@@ -1101,10 +1286,10 @@ def _fmt(attr, v):
         return " ".join(f"{c:g}" for c in v)
     if attr == "el_mode":
         return dict((k, lab) for k, lab, _d in EL_MODES).get(v, v)
-    if attr == "el_part":
+    if attr in _STR_ATTRS:
         return v or "(none)"
-    if attr == "el_sound":
-        return "on" if v else "off"
+    if attr == "el_drive":
+        return f"slot {v - 1}" if v else "none"
     return f"{v:g}"
 
 
@@ -1122,6 +1307,15 @@ def _own_row(c, o, w, key, attr, lab):
         elif attr == "el_part":
             r.label(text=f"{lab}:")
             r.operator("og.ca_pick_part", text=el_value(o, w, key, attr) or "(none)", icon="PARTICLES").obj_key = key
+        elif attr in EL_SOUND_LUMPS:
+            r.label(text=f"{lab}:")
+            r.operator("og.ca_pick_sound", text=el_value(o, w, key, attr) or "(none)", icon="SOUND").obj_key = key
+        elif attr == "el_drive":
+            from .moods import mood_slot_label
+            r.label(text=f"{lab}:")
+            op = r.operator("og.pick_mood_slot", text=mood_slot_label(bpy.context.scene, el_value(o, w, key, attr)),
+                            icon="OUTLINER_OB_LIGHT")
+            op.prop_key, op.drive = key, True
         else:
             r.prop(o, f'["{key}"]', text=lab)
         op = r.operator("og.ca_water_depth", text="", icon="LOOP_BACK")
@@ -1134,18 +1328,36 @@ def _own_row(c, o, w, key, attr, lab):
 
 
 def draw_placed_electric(l, o, w):
-    """A placed electric water: the mood effect it follows (only here: the level's mood) and its threshold, else
-    how it turns on and its times; its look, sparks and sounds (each its own or the template's)."""
+    """A placed electric water: its mood link (Follow a mood slot: the mood -> the water, only here: the level's
+    mood; or Drive a light slot: the water -> the mood; not both), the follow threshold, else how it turns on and its
+    times; its look, sparks and sounds (each its own or the template's)."""
     from .moods import mood_slot_label
     box = l.box()
     box.label(text="Electric water", icon="LIGHT_SUN")
-    r = box.row(align=True)
-    r.label(text="Follow effect:")
-    try:
-        f = int(o.get(EL_FOLLOW, 0) or 0)
-    except (TypeError, ValueError):
-        f = 0
+    mb = box.box()
+    mb.label(text="Mood link (one way or the other, not both):", icon="LINKED")
+    f = el_follow(o)
+    r = mb.row(align=True)
+    r.label(text="Follow a mood slot:")
     r.operator("og.pick_mood_slot", text=mood_slot_label(bpy.context.scene, f), icon="LIGHT_SUN").prop_key = EL_FOLLOW
+    cc = mb.column(align=True)
+    if f:
+        g = cc.row(); g.enabled = False
+        g.label(text="Drive a light slot: none (it follows a slot: clear Follow first)")
+    else:
+        _own_row(cc, o, w, *EL_DRIVE)
+    g = mb.column(); g.enabled = False; g.scale_y = 0.7
+    d = el_drive(o, w)
+    if f:
+        g.label(text="Follow: the mood's slot turns the water on (mood -> water)", icon="INFO")
+    elif d:
+        g.label(text=f"Drive: the water lights slot {d - 1} with its on / off and Switch", icon="INFO")
+        g.label(text="time (water -> mood): a Triggered slot effect on that slot", icon="BLANK1")
+    else:
+        g.label(text="Follow: the mood turns it on; Drive: it lights a mood slot", icon="INFO")
+    for t in drive_warnings(bpy.context.scene, o, w, cached=True):
+        r = mb.row()
+        r.label(text=t, icon="ERROR")
     e = electric(o, w)
     c = box.column(align=True)
     if e["mode"] == "MOOD":
@@ -1172,7 +1384,10 @@ def draw_placed_electric(l, o, w):
     part = el_value(o, w, EL_PART_KEY, "el_part")
     if part:
         _own_row(c, o, w, *EL_RATE)
-    _own_row(box.column(align=True), o, w, EL_SOUND_KEY, "el_sound", "Sounds")
+    c = box.column(align=True)
+    c.label(text="Sounds:", icon="SPEAKER")
+    for key, attr, lab in EL_SOUNDS:
+        _own_row(c, o, w, key, attr, lab)
     why = electric_part_usable(bpy.context.scene, part) if EL_PART_KEY in o else ""
     if why:
         r = box.row()
@@ -1217,6 +1432,10 @@ def checks(scene, a):
     if w.fade_end <= w.fade_start:
         out.append(("Fade end should be past Fade start (the waves stop at Fade start)", False))
     out += depth_warnings(w, w.wade, w.swim)
+    if not transparent(w.liquid) and any(material_blended(m) for m in o.data.materials):
+        out.append((f"{label(w.liquid)} is drawn opaque (the normal bucket, not the water one) but the plane's "
+                    "material is alpha blended (Alpha linked or below 1): make it opaque, or it sorts wrong with "
+                    "what's behind it", False))
     if w.liquid == "ELECTRIC":
         out += electric_warnings(a, scene)
     if o.get(SIG_KEY) and edited(o):
@@ -1450,14 +1669,26 @@ def draw_electric(l, a):
     r.operator("og.ca_pick_part", text=w.el_part or "(none)", icon="PARTICLES").prop = "water.el_part"
     if w.el_part:
         box.prop(w, "el_rate")
-    box.prop(w, "el_sound")
+    c = box.column(align=True)
+    c.label(text="Sounds:", icon="SPEAKER")
+    for _k, attr, lab in EL_SOUNDS:
+        r = c.row(align=True)
+        r.label(text=lab)
+        r.operator("og.ca_pick_sound", text=getattr(w, attr) or "(none)", icon="SOUND").prop = f"water.{attr}"
+    from .moods import mood_slot_label
+    r = box.row(align=True)
+    r.label(text="Drive a light slot")
+    op = r.operator("og.pick_mood_slot", text=mood_slot_label(bpy.context.scene, w.el_drive), icon="OUTLINER_OB_LIGHT")
+    op.ca_prop, op.drive = "water.el_drive", True
     for t, red in electric_warnings(a):
         r = box.row(); r.alert = red
         r.label(text=t, icon="ERROR")
     g = box.column(); g.enabled = False; g.scale_y = 0.7
     g.label(text="It shocks Jak while on (the game's 'drown hit: hurts; at the", icon="INFO")
-    g.label(text="last hit point he drowns). Placed (Water Settings): any of", icon="BLANK1")
-    g.label(text="these its own, or follow a mood effect (the level's lighting)", icon="BLANK1")
+    g.label(text="last hit point he drowns). Drive a light slot: it sets that", icon="BLANK1")
+    g.label(text="palette slot on / off with it (a mood Triggered slot effect)", icon="BLANK1")
+    g.label(text="Placed (Water Settings): any of these its own, or follow", icon="BLANK1")
+    g.label(text="a mood slot instead of driving one (the other direction)", icon="BLANK1")
 
 
 def electric_part_usable(scene, g):
@@ -1492,6 +1723,16 @@ def electric_warnings(a, scene=None):
         out.append((why, False))
     if w.el_mode == "TIMED" and w.el_off <= 0:
         out.append(("Off time 0: always on", False))
+    try:
+        from .custom_actors import clean
+        et = clean(a.name)
+        for s, ds in sorted(palette_drivers(scene or bpy.context.scene, None, cached=True).items()):
+            if any(d[3] == et for d in ds) and any(d[1] == "Electric water" for d in ds) and len({d[2] for d in ds}) > 1:
+                out.append((f"light slot {s} is driven differently by {_names([f'{d[1]} {d[0]!r}' for d in ds])}: "
+                            "in game the one nearest the camera wins (same times / offset / Switch time, or another "
+                            "slot)", False))
+    except Exception:
+        pass
     return out
 
 
