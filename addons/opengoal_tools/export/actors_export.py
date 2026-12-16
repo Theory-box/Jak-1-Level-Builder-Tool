@@ -3,7 +3,7 @@
 export_actor: the actor's Model + Collision objects as custom_assets/jak1/models/custom_levels/
 <name>.glb (glTF: +Y up, metres, skin, one animation per included action in the list's order,
 custom properties for the collision settings, the active colour attribute), then a
-(build-actor "<name>" [:gen-mesh #t] [:texture-bucket 2: Water / electric water]) line in game.gp. Only written when it changed.
+(build-actor "<name>" [:gen-mesh #t] [:texture-bucket N: its render bucket, custom_actors.render_bucket]) line in game.gp. Only written when it changed.
 On OpenGOAL 0.3.6+ (custom_actors.bone_fix_on) the glb gets the bone shift counter-fix:
 an end joint under the skin's last joint (still channels in every animation) and +1 on
 every vertex's bone indices (checked in game: without the end joint the last bone breaks).
@@ -667,7 +667,7 @@ def _export_one(scene, a, glb_only=False, checked=False):
         skin = (js_out.get("skins") or [{}])[0]
         bones = {js_out["nodes"][j].get("name"): s for s, j in enumerate(skin.get("joints", []))}
         a.coll_data = json.dumps({"sig": sig, "prims": prims, "bones": bones, "main": main})
-        register(name, gen_mesh=gen_mesh, bucket=water_bucket(a))
+        register(name, gen_mesh=gen_mesh, bucket=CA.render_bucket(a))
     if not glb_only and not CA.is_view(a):                # (variants: the actor's code once, after them)
         write_always(scene, a)
     return ""
@@ -756,8 +756,8 @@ def water_bucket(a):
 
 
 def register(name, gen_mesh=False, bucket=None):
-    """Its (build-actor ...) line in game.gp (replaced if the options changed). bucket: :texture-bucket (the Water
-    template's see-through liquids: WATER_BUCKET (water_bucket), so Jak half under it shows through; default 0)."""
+    """Its (build-actor ...) line in game.gp (replaced if the options changed). bucket: :texture-bucket (its render
+    bucket: custom_actors.render_bucket; None: build-actor's default 0)."""
     opts = (" :gen-mesh #t" if gen_mesh else "") + (f" :texture-bucket {bucket}" if bucket is not None else "")
     line = f'(build-actor "{name}"{opts}) {_TAG}'
     gp = _game_gp()
@@ -1815,8 +1815,25 @@ def button_gc(scene, a):
     rider = ("(eq? (handle->process (-> (the-as collide-sticky-rider (-> block param 0)) rider-handle)) *target*)")
     move_to = "        (('move-to) (move-to-vec-or-quat! self (the-as vector (-> block param 0)) (the-as quaternion (-> block param 1))))"
     plain = [m for on, m in ((a.button_flop, "'flop"), (a.button_punch, "'punch"), (a.button_uppercut, "'uppercut"),
-                             (a.button_yellow, "'eco-yellow")) if on]
+                             (a.button_spin, "'spin"), (a.button_spin, "'spin-air"), (a.button_yellow, "'eco-yellow")) if on]
     red = [s for m in CA.button_red_modes(a) for s in (("'spin", "'spin-air") if m == "spin" else (f"'{m}",))]
+    # the Flut Flut's attacks: both send 'flut-attack (target-flut.gc: target-danger-set! in target-flut-running-attack /
+    # target-flut-air-attack; the air attack's landing: a touch-tracker with 'flut-attack); one of them: Jak's state
+    fways = CA.button_flut_ways(a)
+    fstates = [s for w, ss in (("air", ("target-flut-air-attack", "target-flut-air-attack-hit-ground")),
+                               ("run", ("target-flut-running-attack",))) if w in fways for s in ss]
+    clauses = []                                      # (attack modes, condition or None)
+    if plain:
+        clauses.append((plain, None))
+    if red:
+        # (Jak's red eco, as the game tests it for his attacks: target.gc)
+        clauses.append((red, "(and *target* (= (-> *target* fact eco-type) (pickup-type eco-red)) (>= (-> *target* fact eco-level) 1.0))"))
+    if fstates:
+        both = "air" in fways and "run" in fways
+        clauses.append((["'flut-attack"], None if both else
+                        "(and *target* " + (f"(= (-> *target* next-state name) '{fstates[0]})" if len(fstates) == 1 else
+                                            "(or " + " ".join(f"(= (-> *target* next-state name) '{s})" for s in fstates) + ")")
+                        + ")"))
     if a.button_nav:
         # (nav enemies walk the nav mesh, they don't touch its collision: one of them close to it)
         out += [f"(defbehavior {n}-nav-on? {n} ()",
@@ -1830,24 +1847,24 @@ def button_gc(scene, a):
             "  :event",
             "    (behavior ((proc process) (argc int) (message symbol) (block event-message-block))",
             "      (case message"]
-    if len(plain) == 1 and not red:
+    if len(clauses) == 1 and len(clauses[0][0]) == 1 and clauses[0][1] is None:
         out += ["        (('attack)",
-                f"         (when (= (-> block param 1) {plain[0]})"] + [f"           {x}" for x in press]
+                f"         (when (= (-> block param 1) {clauses[0][0][0]})"] + [f"           {x}" for x in press]
         out[-1] += "))"
-    elif plain or red:
+    elif clauses:
         out += ["        (('attack)",
                 "         (case (-> block param 1)"]
-        if plain:
-            out += [f"           (({' '.join(plain)})"] + [f"            {x}" for x in press]
-            out[-1] += ")"
-        if red:
-            # (Jak's red eco, as the game tests it for his attacks: target.gc)
-            out += [f"           (({' '.join(red)})",
-                    "            (when (and *target* (= (-> *target* fact eco-type) (pickup-type eco-red)) (>= (-> *target* fact eco-level) 1.0))"]
-            out += [f"              {x}" for x in press]
-            out[-1] += "))"
+        for modes, cond in clauses:
+            if cond is None:
+                out += [f"           (({' '.join(modes)})"] + [f"            {x}" for x in press]
+                out[-1] += ")"
+            else:
+                out += [f"           (({' '.join(modes)})", f"            (when {cond}"]
+                out += [f"              {x}" for x in press]
+                out[-1] += "))"
         out[-1] += "))"
-    if a.button_touch or a.button_flut:
+    flut_touch = "touch" in fways
+    if a.button_touch or flut_touch:
         cond = "#t" if a.button_touch else "(= (send-event *target* 'query 'mode) 'flut)"
         out += ["        (('ridden)",
                 f"         (when (and {rider} {cond})"] + [f"           {x}" for x in press]
@@ -1856,7 +1873,7 @@ def button_gc(scene, a):
     out += ["  :enter (behavior () (press! self #f))"]
     if _life(a)["isnd"]:
         out += ["  :exit (behavior () (if (nonzero? (-> self sound)) (stop! (-> self sound))))"]   # (idle: while up)
-    ride = a.button_touch or a.button_flut or idle_ja       # (who stands on it: 'ridden / carried while it moves)
+    ride = a.button_touch or flut_touch or idle_ja       # (who stands on it: 'ridden / carried while it moves)
     if a.button_nav:
         out += ["  :trans",
                 "    (behavior ()",

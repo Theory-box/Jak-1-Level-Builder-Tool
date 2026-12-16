@@ -25,45 +25,53 @@ from . import custom_water as CW
 
 ROOT_COL = "Custom Actors"
 MAX_BONES = 100
+# The template list. A .blend stores an actor's template as the item's NUMBER (the 5th field), so every item keeps
+# its number for good: 0-10 are the ones of release 2026.12.05 (art_group ... bridge, camera); a new template takes
+# the next free number (water: 11; then 12 ...). The list order is only the display order (the Template menus): new
+# templates go at the bottom, except water (shown above Camera animation).
 TEMPLATES = [("art_group", "Art group", "Only the art group (model, skeleton, animations): no code. In a level "
-                                        "it plays its first animation"),
+                                        "it plays its first animation", "BRUSH_DATA", 0),
              ("basic", "Basic actor", "An actor with code: plays its idle animation, an animation when triggered, "
-                                      "collision from the Collision meshes and spheres"),
+                                      "collision from the Collision meshes and spheres", "PACKAGE", 1),
              ("platform", "Platform", "A floating platform (a child of the game's plat): your model and "
                                       "collision; placed, it gets the Path / Sync settings like the Floating "
-                                      "Platform, Jak rides it, it bobs when landed on"),
+                                      "Platform, Jak rides it, it bobs when landed on", "MESH_PLANE", 2),
              ("nav_enemy", "Nav enemy", "An enemy (a child of the game's nav-enemy, like babak): walks its nav "
-                                        "mesh, notices and chases Jak, dies when attacked; its animations by role"),
+                                        "mesh, notices and chases Jak, dies when attacked; its animations by role",
+              "MOD_ARMATURE", 3),
              ("button", "Button", "A button (a child of the game's basebutton): Jak flops on it (or punches, "
                                   "shoots it ... Button panel; or it gets 'trigger) and it plays its press animation, "
                                   "then notifies; the Wall Button's "
-                                  "settings (timeout, notify actor, chain)"),
+                                  "settings (timeout, notify actor, chain)", "EVENT_RETURN", 4),
              ("crate", "Crate", "A crate (a child of the game's crate): your model and collision; placed, the "
-                                "Crate settings (type = what breaks it: wood / iron / steel / dark eco, contents)"),
+                                "Crate settings (type = what breaks it: wood / iron / steel / dark eco, contents)",
+              "OUTLINER_OB_LIGHT", 5),
              ("door", "Door", "A door (a child of the game's eco-door): opens with blue eco / when Jak comes close / "
                               "on 'trigger, closes by itself or after a time; placed, the Eco Door settings (one-way, "
-                              "auto-close, lock by a button)"),
+                              "auto-close, lock by a button)", "EVENT_RETURN", 6),
              ("collectable", "Collectable", "A collectable item: collected on touch or attack (or pulled by "
                                             "blue eco), gives a game pickup / triggers an actor / counts itself, "
-                                            "respawns as you choose"),
+                                            "respawns as you choose", "OUTLINER_OB_LIGHT", 7),
              ("rigid", "Rigid body", "A physics platform (a child of the game's rigid-body-platform, like the "
                                     "pontoons): floats on water or in mid-air, tilts and sinks under Jak, pushed "
-                                    "by flops / bonks; collision like a Basic actor's (stand on it, hurts, breaks)"),
+                                    "by flops / bonks; collision like a Basic actor's (stand on it, hurts, breaks)",
+              "PHYSICS", 8),
              ("bridge", "Rope bridge", "A rope bridge (a child of the game's ropebridge): planks on bones that "
                                        "sag and swing under Jak (Make Bridge Rig makes the skeleton, placeholder "
-                                       "planks / ropes and the plank collision)"),
+                                       "planks / ropes and the plank collision)", "MOD_ARRAY", 9),
              ("water", "Water", "Water / mud / tar / lava / dark eco / electric water (a child of the game's water-vol): a plane with "
                                 "waves (a grid of bones the code moves like the game's ripples; Generate Water "
-                                "Plane), Jak wades / swims in it, floaters linked to it follow its waves"),
+                                "Plane), Jak wades / swims in it, floaters linked to it follow its waves",
+              "MOD_OCEAN", 11),
              ("camera", "Camera animation", "A camera art group: a bone named 'camera' (its animations are the "
-                                            "shots). Played by a Camera animation actor or an actor's camera choice")]
+                                            "shots). Played by a Camera animation actor or an actor's camera choice",
+              "CAMERA_DATA", 10)]
+TEMPLATE_LABELS = {t[0]: t[1] for t in TEMPLATES}
 TEMPLATE_PARENT = {"platform": "plat", "nav_enemy": "nav-enemy", "button": "basebutton", "crate": "crate", "door": "eco-door",
                    "rigid": "rigid-body-platform", "bridge": "process-drawable",
                    "water": "water-vol"}   # the game type placed actors are a child of
 # the list's / spawn list's icon per template: the Spawn Objects category icons (spawn_items.CATEGORY_ICONS)
-TEMPLATE_ICONS = {"art_group": "BRUSH_DATA", "basic": "PACKAGE", "platform": "MESH_PLANE",
-                  "nav_enemy": "MOD_ARMATURE", "camera": "CAMERA_DATA", "button": "EVENT_RETURN", "crate": "OUTLINER_OB_LIGHT", "door": "EVENT_RETURN", "collectable": "OUTLINER_OB_LIGHT",
-                  "rigid": "PHYSICS", "bridge": "MOD_ARRAY", "water": "MOD_OCEAN"}
+TEMPLATE_ICONS = {t[0]: t[3] for t in TEMPLATES}
 # nav enemy animation roles: (role, nav-enemy-info field, needed: True / "jump" (Can jump) / False, fallback role)
 NAV_ROLES = [("idle", "idle-anim", True, None), ("walk", "walk-anim", True, "idle"),
              ("notice", "notice-anim", True, "idle"), ("run", "run-anim", True, "walk"),
@@ -103,6 +111,21 @@ PRIM_BITS = {("touch", "HURT"): 1, ("touch", "DEADLY"): 2, ("touch", "TRIGGER"):
 BONE_FIX = [("AUTO", "Auto", "On, except on OpenGOAL releases older than 0.3.6 (which don't have the problem)"),
             ("ON", "Always", "Always counter the bone shift"),
             ("OFF", "Never", "Never (an OpenGOAL with the upstream fix)")]
+# The render bucket: build-actor's :texture-bucket N (the art group's 'texture-bucket lump), the level bucket the game
+# draws the actor in (process-drawable.gc: foreground-sink-group N; 4 counts as 2): it sets the draw order. The number
+# is the value written (and stored in the .blend). Background is build-actor's default (game.gp; no option written).
+BUCKETS = [("BACKGROUND", "Background (0)",
+            "Drawn with the level's background meshes (tfrag), before Jak and the other actors and before the shadows: "
+            "shadows fall on it. build-actor's default (game.gp) and every custom actor's so far: solid models "
+            "(platforms, crates, doors, rocks)", 0),
+           ("ACTORS", "Actors (1)",
+            "Where the game draws its own actors (the default of an art group without the setting: Jak, Daxter, the "
+            "enemies, most game objects), after the shadows: no shadow falls on it", 1),
+           ("WATER", "Water / see-through (2)",
+            "The water bucket: drawn after every actor and Jak, blended and without depth writes, so what is behind "
+            "it (Jak half under it) shows through. The game's water surfaces (water-anim, e.g. the Lost Precursor "
+            "City water); for alpha blended materials (water, glass, ghosts). Opaque parts stay opaque but can draw "
+            "over each other in the wrong order", 2)]
 
 
 def clean(s):
@@ -114,6 +137,8 @@ def export_inputs(a):
     depsgraph handler): animations, origin, collision choice, template."""
     parts = [a.template, a.origin, str(a.coll_meshes), a.armature.name if a.armature else ""]
     parts += [f"{x.track}:{int(x.include)}" for x in a.anims]
+    if not a.bucket_auto:                          # (its build line; auto: unchanged signature as before)
+        parts.append(f"bucket:{a.bucket}")
     if is_view(a):                                 # (a variant: its own tracks too)
         parts += ["variant", art_name(a)] + export_tracks(a)
     return "|".join(parts)
@@ -410,10 +435,17 @@ def part_groups(a, objs=None):
     return [g for g in (getattr(a, p) for p in part_props(a)) if g]
 
 
+# the Button panel's "Pressed by": its rows of toggles, then the checkboxes with their own attacks
+BUTTON_ROWS = (("button_flop", "button_punch", "button_uppercut", "button_spin"),
+               ("button_touch", "button_yellow", "button_nav"))
+BUTTON_GROUPS = (("button_red", ("button_red_flop", "button_red_punch", "button_red_uppercut", "button_red_spin")),
+                 ("button_flut", ("button_flut_touch", "button_flut_air", "button_flut_run")))
+
+
 def button_presses(a):
     """The ways a Button is pressed (Button panel): any of them on."""
-    return (a.button_touch or a.button_flop or a.button_flut or a.button_punch or a.button_uppercut
-            or a.button_yellow or a.button_nav or (a.button_red and button_red_modes(a)))
+    return (a.button_touch or a.button_flop or a.button_spin or a.button_punch or a.button_uppercut
+            or a.button_yellow or a.button_nav or (a.button_red and button_red_modes(a)) or button_flut_ways(a))
 
 
 def button_red_modes(a):
@@ -421,8 +453,17 @@ def button_red_modes(a):
     if not a.button_red:
         return []
     return [m for m, red, plain in (("flop", a.button_red_flop, a.button_flop), ("punch", a.button_red_punch, a.button_punch),
-                                    ("uppercut", a.button_red_uppercut, a.button_uppercut), ("spin", a.button_red_spin, False))
+                                    ("uppercut", a.button_red_uppercut, a.button_uppercut), ("spin", a.button_red_spin, a.button_spin))
             if red and not plain]
+
+
+def button_flut_ways(a):
+    """How Jak on the Flut Flut presses it (Flut Flut on): 'touch' (standing on it), 'air' (its air attack: the dive
+    and its landing), 'run' (its running attack); [] when off. (Touch on already presses it for any Jak.)"""
+    if not a.button_flut:
+        return []
+    return [w for w, on in (("touch", a.button_flut_touch and not a.button_touch), ("air", a.button_flut_air),
+                            ("run", a.button_flut_run)) if on]
 
 
 def _db_changed(self, ctx):
@@ -767,6 +808,15 @@ class OGCustomActor(bpy.types.PropertyGroup):
     bounds_auto: BoolProperty(name="Auto", default=True, description="From the model's size")
     bounds: FloatProperty(name="Bounds (m)", default=5.0, min=0.1, unit="LENGTH",
                           description="Radius of the sphere around the actor: too small and it disappears early")
+    bucket_auto: BoolProperty(name="Auto render bucket", default=True,
+                              description="The render bucket: the level bucket the game draws the actor in, so when "
+                                          "it is drawn (before / after Jak, the other actors, the shadows; see-through "
+                                          "or not). Auto: the Water template's see-through liquids (water, electric "
+                                          "water) and models with an alpha blended material: Water / see-through; "
+                                          "the rest: Background (build-actor's default). Off: the one picked here")
+    bucket: EnumProperty(name="Render bucket", items=BUCKETS, default="BACKGROUND",
+                         description="The level bucket the game draws it in (build-actor :texture-bucket)")
+    show_advanced: BoolProperty(name="Advanced settings", default=False)
     # Basic actor
     anim_reach: FloatProperty(default=0.0, options={"HIDDEN"},
                               description="Written by the export: how far its bones move in its animations")
@@ -847,7 +897,21 @@ class OGCustomActor(bpy.types.PropertyGroup):
     col_collect_sound: StringProperty(name="Collect sound", default="")
     button_touch: BoolProperty(name="Touch", default=False, description="Jak walking onto it presses it")
     button_flop: BoolProperty(name="Flop", default=True, description="Jak's ground pound presses it (the game's buttons)")
-    button_flut: BoolProperty(name="Flut Flut", default=False, description="Jak on the Flut Flut walking onto it presses it")
+    button_flut: BoolProperty(name="Flut Flut", default=False,
+                              description="Jak on the Flut Flut presses it the ways picked here (Touch: walking onto "
+                                          "it; its Air attack / Running attack)")
+    # (the Flut Flut's ways: Touch on by default, so a button made before them (Flut Flut = walking onto it) is the same)
+    button_flut_touch: BoolProperty(name="Touch", default=True,
+                                    description="Jak on the Flut Flut walking onto it presses it")
+    button_flut_air: BoolProperty(name="Air attack", default=False,
+                                  description="The Flut Flut's air attack presses it (its dive and its landing: the "
+                                              "game's 'flut-attack in target-flut-air-attack / -hit-ground)")
+    button_flut_run: BoolProperty(name="Running attack", default=False,
+                                  description="The Flut Flut's running attack presses it (the game's 'flut-attack in "
+                                              "target-flut-running-attack)")
+    button_spin: BoolProperty(name="Spin", default=False,
+                              description="Jak's spin kick presses it (on the ground or in the air: the game's 'spin / "
+                                          "'spin-air)")
     button_speed: FloatProperty(name="Press speed", default=2.0, min=0.1,
                                 description="Speed the press animation plays at (the game's buttons: 2)")
     # more ways to press it (Jak's attack modes the game sends with 'attack; a nav enemy close)
@@ -947,6 +1011,8 @@ class OGCustomActor(bpy.types.PropertyGroup):
                                 description="It explodes when destroyed / collected")
     explode_time: FloatProperty(name="Pieces last (s)", default=2.0, min=0.1, max=5.0,
                                 description="How long the pieces fly before disappearing")
+    show_explode_bones: BoolProperty(name="Bones", default=False,
+                                     description="The bones found (each: select it in Edit Mode)")
     # Platform: Blue eco (a child of the game's plat-eco)
     plat_blue: BoolProperty(name="Activated by blue eco", default=False, update=_db_changed,
                             description="Still until Jak touches it with blue eco (or comes within its notice "
@@ -1832,10 +1898,14 @@ def _body_checks(scene, a):
         if a.button_red and not (a.button_red_flop or a.button_red_punch or a.button_red_uppercut or a.button_red_spin):
             out.append(("Red eco: pick the attacks that press it with red eco", False))
         both = [m for m, red, plain in (("Flop", a.button_red_flop, a.button_flop), ("Punch", a.button_red_punch, a.button_punch),
-                                        ("Uppercut", a.button_red_uppercut, a.button_uppercut)) if a.button_red and red and plain]
+                                        ("Uppercut", a.button_red_uppercut, a.button_uppercut),
+                                        ("Spin", a.button_red_spin, a.button_spin)) if a.button_red and red and plain]
         if both:
             out.append((f"{', '.join(both)} also on without red eco: it presses it without red eco too "
                         "(turn it off in 'Pressed by' for red eco only)", False))
+        if a.button_flut and not (a.button_flut_touch or a.button_flut_air or a.button_flut_run):
+            out.append(("Flut Flut: pick how Jak on the Flut Flut presses it (Touch / Air attack / Running attack)",
+                        False))
         if a.button_nav and a.nav_mode != "NONE":
             out.append(("Nav enemy: placed with a nav mesh link, nav enemies walk around its nav sphere (never "
                         "onto it): set Nav sphere None (Collision panel)", False))
@@ -2821,6 +2891,42 @@ class OG_OT_CaSelect(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class OG_OT_CaSelectBone(bpy.types.Operator):
+    """Select this bone: the actor's armature (the active variant's) becomes the active object, in Edit Mode, with
+    only this bone selected (active)"""
+    bl_idname = "og.ca_select_bone"
+    bl_label = "Select Bone"
+    bl_options = {"REGISTER", "UNDO"}
+    og_ui_only = True               # (a selection change)
+    bone: StringProperty(options={"SKIP_SAVE"})
+
+    def execute(self, ctx):
+        a = active(ctx.scene)
+        arm = cur(a).armature if a is not None else None
+        if arm is None or arm.data.bones.get(self.bone) is None:
+            self.report({"WARNING"}, f"No bone '{self.bone}'")
+            return {"CANCELLED"}
+        vl = ctx.view_layer
+        why = _unselectable(arm, vl)
+        if why:
+            self.report({"WARNING"}, f"Can't select {arm.name} ({why})")
+            return {"CANCELLED"}
+        if ctx.mode != "OBJECT":
+            bpy.ops.object.mode_set(mode="OBJECT")
+        for o in list(ctx.selected_objects):
+            o.select_set(False)
+        arm.select_set(True)
+        vl.objects.active = arm
+        bpy.ops.object.mode_set(mode="EDIT")
+        ebs = arm.data.edit_bones
+        for eb in ebs:
+            eb.select = eb.select_head = eb.select_tail = False
+        eb = ebs.get(self.bone)
+        eb.select = eb.select_head = eb.select_tail = True
+        ebs.active = eb
+        return {"FINISHED"}
+
+
 _PARTS: list = []
 
 
@@ -3340,12 +3446,44 @@ def actor_by_name(scene, name):
 
 # ── panels (the OpenGOAL Actors tab) ───────────────────────────────────────
 
+def variants_label(a):
+    """'X variants' for the list ('' without variants)."""
+    n = len(a.variants) if uses_variants(a) else 0
+    return f"{n} variant{'' if n == 1 else 's'}" if n else ""
+
+
+def list_filter_match(a, flt):
+    """The list's search: the actor's name or its template's name (e.g. 'water' shows every Water actor);
+    * and ? work as in Blender's own filter."""
+    import fnmatch
+    flt = flt.strip().lower()
+    if not flt:
+        return True
+    pat = flt if any(c in flt for c in "*?[") else f"*{flt}*"
+    return any(fnmatch.fnmatchcase(s.lower(), pat) for s in (a.name, TEMPLATE_LABELS.get(a.template, ""), a.template))
+
+
 class OG_UL_CustomActors(bpy.types.UIList):
     def draw_item(self, ctx, layout, data, item, icon, active_data, active_propname):
         r = layout.row(align=True)
         r.prop(item, "name", text="", emboss=False, icon=TEMPLATE_ICONS.get(item.template, "OBJECT_DATA"))
+        vt = variants_label(item)
+        if vt:
+            s = r.row(align=True); s.enabled = False
+            s.label(text=vt)
         if changed(ctx.scene, item):
             r.label(text="", icon="FILE_REFRESH")         # changed since its last export
+
+    def filter_items(self, ctx, data, propname):
+        """The search matches the name or the template's name; sort by name as Blender's own list does."""
+        items = getattr(data, propname)
+        flags = []
+        if self.filter_name:
+            flags = [self.bitflag_filter_item if list_filter_match(a, self.filter_name) else 0 for a in items]
+        order = []
+        if self.use_filter_sort_alpha:
+            order = bpy.types.UI_UL_list.sort_items_by_name(items, "name")
+        return flags, order
 
 
 class OG_UL_CaAnims(bpy.types.UIList):
@@ -3385,7 +3523,7 @@ class _Tab:
 class OG_PT_CaList(_Tab, bpy.types.Panel):
     bl_label = "Custom Actors"
     bl_idname = "OG_PT_ca_list"
-    bl_order = 0
+    bl_order = 1
 
     def draw(self, ctx):
         sc = ctx.scene
@@ -3417,7 +3555,7 @@ class OG_PT_CaList(_Tab, bpy.types.Panel):
 class OG_PT_CaSettings(_Tab, bpy.types.Panel):
     bl_label = "Settings"
     bl_idname = "OG_PT_ca_settings"
-    bl_order = 1
+    bl_order = 2
 
     @classmethod
     def poll(cls, ctx):
@@ -3426,6 +3564,9 @@ class OG_PT_CaSettings(_Tab, bpy.types.Panel):
     def draw(self, ctx):
         a = active(ctx.scene)
         l = self.layout
+        cv = cur(a)
+        l.operator("og.ca_place", icon="EMPTY_ARROWS",
+                   text=f"Place in Level ({cv.variant.name})" if is_view(cv) else "Place in Level")
         l.prop(a, "name")
         l.prop(a, "template")
         l.prop(a, "collection")
@@ -3437,20 +3578,6 @@ class OG_PT_CaSettings(_Tab, bpy.types.Panel):
         if variants:
             _draw_variants(l, a)
         l.prop(a, "origin")
-        if a.template in CODED:
-            l.prop(a, "code_place")
-        r = l.row(align=True)
-        r.prop(a, "bounds_auto", text="Auto bounds")
-        sub_ = r.row(align=True); sub_.enabled = not a.bounds_auto
-        sub_.prop(a, "bounds", text="Bounds")
-        cv = cur(a)
-        if a.bounds_auto:
-            g = l.row(); g.enabled = False; g.scale_y = 0.7
-            g.label(text=(f"{cv.variant.name}: " if is_view(cv) else "") + f"Bounds: {auto_bounds(cv)} m (model, collision"
-                         + (f", animations +{cv.anim_reach:.1f} m)" if cv.anim_reach else "; animations: at export)"),
-                    icon="INFO")
-        l.operator("og.ca_place", icon="EMPTY_ARROWS",
-                   text=f"Place in Level ({cv.variant.name})" if is_view(cv) else "Place in Level")
         for text, red in checks_cached(ctx.scene, a):
             r = l.row()
             if red:
@@ -3458,6 +3585,71 @@ class OG_PT_CaSettings(_Tab, bpy.types.Panel):
             else:
                 r.enabled = False
             r.label(text=text, icon="ERROR" if red else "INFO")
+        box = l.box()
+        box.prop(a, "show_advanced", icon="TRIA_DOWN" if a.show_advanced else "TRIA_RIGHT", emboss=False)
+        if a.show_advanced:
+            _draw_advanced(box, a, cv)
+
+
+def bucket_number(a):
+    """The render bucket picked (Auto off) as its :texture-bucket number."""
+    return next(t[3] for t in BUCKETS if t[0] == a.bucket)
+
+
+def blended_materials(a):
+    """The model meshes' alpha blended materials (glTF BLEND) of actor / variant view a: names."""
+    out = []
+    for o in model_objects(a):
+        if o.type != "MESH":
+            continue
+        for s in o.material_slots:
+            m = s.material
+            if m is not None and m.name not in out and CW.material_blended(m):
+                out.append(m.name)
+    return out
+
+
+def auto_bucket(a):
+    """(number, why) of the Auto render bucket: the Water template's see-through liquids and models with an alpha
+    blended material: the water bucket (2); else the background one (0, build-actor's default)."""
+    if a.template == "water":
+        if CW.transparent(a.water.liquid):
+            return 2, "a see-through liquid"
+        return 0, "an opaque liquid"
+    bl = blended_materials(a)
+    if bl:
+        return 2, f"alpha blended material {bl[0]}" + (f" (+{len(bl) - 1})" if len(bl) > 1 else "")
+    return 0, "no alpha blended material"
+
+
+def render_bucket(a):
+    """The :texture-bucket of its build line: None for the background bucket (0: build-actor's default, nothing
+    written), else the number (Auto: auto_bucket; else the one picked)."""
+    n = auto_bucket(a)[0] if a.bucket_auto else bucket_number(a)
+    return n or None
+
+
+def _draw_advanced(l, a, cv):
+    """Settings > Advanced settings: Code, Auto bounds, Auto render bucket."""
+    if a.template in CODED:
+        l.prop(a, "code_place")
+    r = l.row(align=True)
+    r.prop(a, "bounds_auto", text="Auto bounds")
+    sub_ = r.row(align=True); sub_.enabled = not a.bounds_auto
+    sub_.prop(a, "bounds", text="Bounds")
+    if a.bounds_auto:
+        g = l.row(); g.enabled = False; g.scale_y = 0.7
+        g.label(text=(f"{cv.variant.name}: " if is_view(cv) else "") + f"Bounds: {auto_bounds(cv)} m (model, collision"
+                     + (f", animations +{cv.anim_reach:.1f} m)" if cv.anim_reach else "; animations: at export)"),
+                icon="INFO")
+    r = l.row(align=True)
+    r.prop(a, "bucket_auto", text="Auto render bucket")
+    sub_ = r.row(align=True); sub_.enabled = not a.bucket_auto
+    sub_.prop(a, "bucket", text="")
+    if a.bucket_auto:
+        n, why = auto_bucket(cv)
+        g = l.row(); g.enabled = False; g.scale_y = 0.7
+        g.label(text=f"Render bucket: {next(t[1] for t in BUCKETS if t[3] == n)} ({why})", icon="INFO")
 
 
 def _draw_variants(l, a):
@@ -3490,7 +3682,7 @@ def _draw_variants(l, a):
 class OG_PT_CaBasic(_Tab, bpy.types.Panel):
     bl_label = "Basic Actor"
     bl_idname = "OG_PT_ca_basic"
-    bl_order = 2
+    bl_order = 3
 
     @classmethod
     def poll(cls, ctx):
@@ -3536,7 +3728,7 @@ def _prim_box(l, a, o, sphere):
 class OG_PT_CaCollision(_Tab, bpy.types.Panel):
     bl_label = "Collision"
     bl_idname = "OG_PT_ca_collision"
-    bl_order = 3
+    bl_order = 4
     bl_options = {"DEFAULT_CLOSED"}
 
     @classmethod
@@ -3634,7 +3826,7 @@ def part_row(l, a, prop, label):
 class OG_PT_CaLife(_Tab, bpy.types.Panel):
     bl_label = "Idle & Death"
     bl_idname = "OG_PT_ca_life"
-    bl_order = 3
+    bl_order = 6
 
     @classmethod
     def poll(cls, ctx):
@@ -3682,7 +3874,7 @@ class OG_PT_CaLife(_Tab, bpy.types.Panel):
 class OG_PT_CaExploder(_Tab, bpy.types.Panel):
     bl_label = "Exploder Joints"
     bl_idname = "OG_PT_ca_exploder"
-    bl_order = 3
+    bl_order = 7
     bl_options = {"DEFAULT_CLOSED"}
 
     @classmethod
@@ -3696,22 +3888,24 @@ class OG_PT_CaExploder(_Tab, bpy.types.Panel):
 
     def draw(self, ctx):
         a = active(ctx.scene)
-        l = self.layout
-        l.enabled = a.exploder
-        eb = explode_bones(a)
-        r = l.row()
+        eb = explode_bones(cur(a))
+        box = self.layout.box()                  # (the bones: selectable with Exploder joints off too)
+        r = box.row()
         if not eb:
             r.alert = a.exploder
-        r.label(text=f"{len(eb)} bone(s) found", icon="BONE_DATA")
+        r.prop(a, "show_explode_bones", text=f"{len(eb)} bone(s) found", emboss=False,
+               icon="TRIA_DOWN" if a.show_explode_bones else "TRIA_RIGHT")
+        if a.show_explode_bones and eb:
+            c = box.column(align=True)
+            for b in eb:
+                r = c.row(align=True)
+                r.operator("og.ca_select_bone", text="", icon="RESTRICT_SELECT_OFF", emboss=False).bone = b
+                r.label(text=b, icon="BONE_DATA")
+        l = self.layout.column()
+        l.enabled = a.exploder
         g = l.column(); g.enabled = False; g.scale_y = 0.7
         g.label(text="Bones with '_explode' in their name fly apart:", icon="INFO")
         g.label(text="e.g. arm_explode, lid_explode.01 (Blender's .001 copies count)", icon="BLANK1")
-        if eb:
-            c = l.column(align=True); c.scale_y = 0.7
-            for b in eb[:12]:
-                c.label(text=b, icon="DOT")
-            if len(eb) > 12:
-                c.label(text=f"... and {len(eb) - 12} more", icon="BLANK1")
         l.prop(a, "explode_time")
         if a.template in EXPLODING:
             l.prop(a, "explode_death")
@@ -3748,7 +3942,7 @@ def _code_box(l, a):
 class OG_PT_CaNavEnemy(_Tab, bpy.types.Panel):
     bl_label = "Nav Enemy"
     bl_idname = "OG_PT_ca_nav_enemy"
-    bl_order = 2
+    bl_order = 3
 
     @classmethod
     def poll(cls, ctx):
@@ -3814,7 +4008,7 @@ class OG_PT_CaNavEnemy(_Tab, bpy.types.Panel):
 class OG_PT_CaDoor(_Tab, bpy.types.Panel):
     bl_label = "Door"
     bl_idname = "OG_PT_ca_door"
-    bl_order = 2
+    bl_order = 3
 
     @classmethod
     def poll(cls, ctx):
@@ -3851,7 +4045,7 @@ class OG_PT_CaDoor(_Tab, bpy.types.Panel):
 class OG_PT_CaCollectable(_Tab, bpy.types.Panel):
     bl_label = "Collectable"
     bl_idname = "OG_PT_ca_collectable"
-    bl_order = 2
+    bl_order = 3
 
     @classmethod
     def poll(cls, ctx):
@@ -3890,7 +4084,7 @@ class OG_PT_CaCollectable(_Tab, bpy.types.Panel):
 class OG_PT_CaCrate(_Tab, bpy.types.Panel):
     bl_label = "Crate"
     bl_idname = "OG_PT_ca_crate"
-    bl_order = 2
+    bl_order = 3
 
     @classmethod
     def poll(cls, ctx):
@@ -3918,7 +4112,7 @@ class OG_PT_CaCrate(_Tab, bpy.types.Panel):
 class OG_PT_CaButton(_Tab, bpy.types.Panel):
     bl_label = "Button"
     bl_idname = "OG_PT_ca_button"
-    bl_order = 2
+    bl_order = 3
 
     @classmethod
     def poll(cls, ctx):
@@ -3931,22 +4125,18 @@ class OG_PT_CaButton(_Tab, bpy.types.Panel):
         box = l.box()
         box.label(text="Pressed by", icon="HAND")
         c = box.column(align=True)
-        r = c.row(align=True)
-        r.prop(a, "button_touch", toggle=True)
-        r.prop(a, "button_flop", toggle=True)
-        r.prop(a, "button_flut", toggle=True)
-        r = c.row(align=True)
-        r.prop(a, "button_punch", toggle=True)
-        r.prop(a, "button_uppercut", toggle=True)
-        r.prop(a, "button_yellow", toggle=True)
-        r.prop(a, "button_nav", toggle=True)
+        for row in BUTTON_ROWS:
+            r = c.row(align=True)
+            for p in row:
+                r.prop(a, p, toggle=True)
         if a.button_nav:
             box.prop(a, "button_nav_radius")
-        r = box.row(align=True)
-        r.prop(a, "button_red")
-        s = r.row(align=True); s.enabled = a.button_red
-        for p in ("button_red_flop", "button_red_punch", "button_red_uppercut", "button_red_spin"):
-            s.prop(a, p, toggle=True)
+        for chk, subs in BUTTON_GROUPS:
+            r = box.row(align=True)
+            r.prop(a, chk)
+            s = r.row(align=True); s.enabled = getattr(a, chk)
+            for p in subs:
+                s.prop(a, p, toggle=True)
         has_arm = a.armature is not None
         for title, icon, anim, part, snd in (("Idle (up)", "LOOP_FORWARDS", "button_idle_anim", "idle_part", "idle_sound"),
                                              ("Pressing", "TRIA_DOWN", "button_press", "button_press_part", "button_press_sound"),
@@ -3963,6 +4153,7 @@ class OG_PT_CaButton(_Tab, bpy.types.Panel):
         g.label(text="Pressing: up at its first frame, down at its last (back up: played back)", icon="INFO")
         g.label(text="No Idle / Pressed animation: it stays at that frame of Pressing", icon="BLANK1")
         g.label(text="Red eco: the picked attacks press it only while Jak has red eco", icon="BLANK1")
+        g.label(text="Flut Flut: Jak on the Flut Flut walking onto it / its attacks", icon="BLANK1")
         g.label(text="Placed: the Wall Button's settings (timeout, notify actor, chain)", icon="BLANK1")
         g.label(text="Another actor's 'trigger presses it too", icon="BLANK1")
         _code_box(l, a)
@@ -3971,7 +4162,7 @@ class OG_PT_CaButton(_Tab, bpy.types.Panel):
 class OG_PT_CaPlatform(_Tab, bpy.types.Panel):
     bl_label = "Platform"
     bl_idname = "OG_PT_ca_platform"
-    bl_order = 2
+    bl_order = 3
 
     @classmethod
     def poll(cls, ctx):
@@ -3996,7 +4187,7 @@ class OG_PT_CaPlatform(_Tab, bpy.types.Panel):
 class OG_PT_CaRigid(_Tab, bpy.types.Panel):
     bl_label = "Rigid Body"
     bl_idname = "OG_PT_ca_rigid"
-    bl_order = 2
+    bl_order = 3
 
     @classmethod
     def poll(cls, ctx):
@@ -4170,7 +4361,7 @@ class OG_OT_CaBridgeHole(bpy.types.Operator):
 class OG_PT_CaBridge(_Tab, bpy.types.Panel):
     bl_label = "Rope Bridge"
     bl_idname = "OG_PT_ca_bridge"
-    bl_order = 2
+    bl_order = 3
 
     @classmethod
     def poll(cls, ctx):
@@ -4214,7 +4405,7 @@ class OG_PT_CaBridge(_Tab, bpy.types.Panel):
 class OG_PT_CaWater(_Tab, bpy.types.Panel):
     bl_label = "Water"
     bl_idname = "OG_PT_ca_water"
-    bl_order = 2
+    bl_order = 3
 
     @classmethod
     def poll(cls, ctx):
@@ -4230,7 +4421,7 @@ class OG_PT_CaWater(_Tab, bpy.types.Panel):
 class OG_PT_CaCamera(_Tab, bpy.types.Panel):
     bl_label = "Camera Animation"
     bl_idname = "OG_PT_ca_camera"
-    bl_order = 2
+    bl_order = 3
 
     @classmethod
     def poll(cls, ctx):
@@ -4259,7 +4450,7 @@ class OG_PT_CaCamera(_Tab, bpy.types.Panel):
 class OG_PT_CaAnims(_Tab, bpy.types.Panel):
     bl_label = "Animations"
     bl_idname = "OG_PT_ca_anims"
-    bl_order = 4
+    bl_order = 5
 
     @classmethod
     def poll(cls, ctx):
@@ -4308,7 +4499,7 @@ def _anims_stale(a):
 class OG_PT_CaBuild(_Tab, bpy.types.Panel):
     bl_label = "Custom actor settings"
     bl_idname = "OG_PT_ca_build"
-    bl_order = 5
+    bl_order = 9
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw(self, ctx):
@@ -4357,7 +4548,7 @@ class OG_OT_CaSelectModels(bpy.types.Operator):
 class OG_PT_CaBake(_Tab, bpy.types.Panel):
     bl_label = "Light Baking"
     bl_idname = "OG_PT_ca_bake"
-    bl_order = 6
+    bl_order = 8
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw(self, ctx):
@@ -4395,10 +4586,14 @@ CLASSES = (*CW.CLASSES, OGCustomActorAnim, OGCustomActorVariant, OGCustomActor, 
            OG_OT_CaVariantRemove, OG_OT_CaVariantActive, OG_OT_CaAdd, OG_OT_CaRemove, OG_OT_CaDelete, OG_OT_CaDuplicate,
            OG_OT_CaSelectActor, OG_OT_CaSyncAnims,
            OG_OT_CaMoveAnim, OG_OT_CaPickSound, OG_OT_CaPickPart, OG_OT_CaCopyEnemySounds, OG_OT_CaTrackAdd, OG_OT_CaTrackRemove, OG_OT_CaTrackDuplicate, OG_OT_CaTrackEdit,
-           OG_OT_CaTrackPlay, OG_OT_CaTrackStart, OG_OT_CaCodeEdit, OG_OT_CaCodeOpen, OG_OT_CaCodeReset, OG_OT_CaSphereAdd, OG_OT_CaSphereRemove, OG_OT_CaSelect, OG_OT_CaExport,
+           OG_OT_CaTrackPlay, OG_OT_CaTrackStart, OG_OT_CaCodeEdit, OG_OT_CaCodeOpen, OG_OT_CaCodeReset, OG_OT_CaSphereAdd, OG_OT_CaSphereRemove, OG_OT_CaSelect, OG_OT_CaSelectBone, OG_OT_CaExport,
            OG_OT_CaPlace, OG_OT_CaBridgeRig, OG_OT_CaBridgeHole, OG_OT_CaCameraRig, OG_OT_CaCameraView, OG_OT_CaCameraFov, OG_UL_CustomActors, OG_UL_CaAnims,
-           OG_PT_CaList, OG_PT_CaSettings, OG_PT_CaBasic, OG_PT_CaPlatform, OG_PT_CaNavEnemy, OG_PT_CaButton, OG_PT_CaCrate, OG_PT_CaDoor, OG_PT_CaCollectable, OG_PT_CaRigid, OG_PT_CaBridge, OG_PT_CaLife, OG_PT_CaExploder, OG_PT_CaCollision, OG_PT_CaCamera, OG_PT_CaAnims,
-           OG_PT_CaBuild, OG_OT_CaSelectModels, OG_PT_CaBake, *CW.OPERATORS, OG_PT_CaWater)
+           OG_OT_CaSelectModels, *CW.OPERATORS,
+           # the tab's panels, in their bl_order: list 1, Settings 2, the template's panel 3 (template order), Collision
+           # 4, Animations 5, Idle & Death 6, Exploder Joints 7, Light Baking 8, Custom actor settings 9
+           OG_PT_CaList, OG_PT_CaSettings, OG_PT_CaBasic, OG_PT_CaPlatform, OG_PT_CaNavEnemy, OG_PT_CaButton, OG_PT_CaCrate,
+           OG_PT_CaDoor, OG_PT_CaCollectable, OG_PT_CaRigid, OG_PT_CaBridge, OG_PT_CaWater, OG_PT_CaCamera, OG_PT_CaCollision,
+           OG_PT_CaAnims, OG_PT_CaLife, OG_PT_CaExploder, OG_PT_CaBake, OG_PT_CaBuild)
 
 
 def register_props():
