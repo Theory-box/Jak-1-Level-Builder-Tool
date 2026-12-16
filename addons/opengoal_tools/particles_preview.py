@@ -2398,7 +2398,7 @@ class OG_PT_PartPreview(bpy.types.Panel):
     bl_space_type = "VIEW_3D"
     bl_region_type = "UI"
     bl_category = "OpenGOAL Particles"
-    bl_order = -1
+    bl_order = 19           # (the tab's first: particles_ui.TAB_ORDER - 1; above the Actors tab's panels' orders)
 
     def draw(self, ctx):
         draw_preview(self.layout, ctx)

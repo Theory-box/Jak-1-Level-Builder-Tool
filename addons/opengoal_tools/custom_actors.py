@@ -137,8 +137,9 @@ def export_inputs(a):
     depsgraph handler): animations, origin, collision choice, template."""
     parts = [a.template, a.origin, str(a.coll_meshes), a.armature.name if a.armature else ""]
     parts += [f"{x.track}:{int(x.include)}" for x in a.anims]
-    if not a.bucket_auto:                          # (its build line; auto: unchanged signature as before)
-        parts.append(f"bucket:{a.bucket}")
+    n = render_bucket(a)                           # (its build line's :texture-bucket, Auto or picked: a liquid /
+    if n:                                          # material change shows; bucket 0: the signature as before)
+        parts.append(f"bucket:{n}")
     if is_view(a):                                 # (a variant: its own tracks too)
         parts += ["variant", art_name(a)] + export_tracks(a)
     return "|".join(parts)
@@ -175,6 +176,23 @@ def changed(scene, a):
     if a.code_place in ("ALWAYS", "OWN") and a.code_sig != code_signature(scene, a):
         return "code changed"
     return ""
+
+
+def changed_cached(scene, a):
+    """changed() for panel / list draws (every row, every redraw: file checks and code generation per variant): kept
+    until an edit (_SGEN), an object of it changing (_DIRTY) or its export state (signatures, needs_export) moves;
+    every add-on operator (an export too) drops it (required.track_operators: bump)."""
+    key = (scene.name, a.as_pointer(), _SGEN[0], len(_DIRTY), a.name, a.needs_export, a.export_sig, a.code_sig,
+           tuple((v.needs_export, v.export_sig) for v in a.variants))
+    c = _CHANGED.get(key)
+    if c is None:
+        if len(_CHANGED) > 256:
+            _CHANGED.clear()
+        c = _CHANGED[key] = changed(scene, a)
+    return c
+
+
+_CHANGED: dict = {}
 
 
 def _model_changed(scene, a):
@@ -279,7 +297,7 @@ def _on_depsgraph_first(scene, depsgraph):
         _SGEN[0] += 1
 
 
-_PASS = {"ids": None, "key": None}
+_PASS = {"ids": None, "key": None, "moved": set(), "rebuild": False}
 
 
 def updated_ids(depsgraph):
@@ -290,14 +308,27 @@ def updated_ids(depsgraph):
     key = (depsgraph.as_pointer(), len(ups))
     g = _PASS["ids"]
     if g is None or _PASS["key"] != key:
-        g = {}
+        g, moved, rebuild = {}, set(), False
         for u in ups:
             i = u.id
             if i is not None:
                 i = i.original
                 g.setdefault(type(i), set()).add(i)
-        _PASS.update(ids=g, key=key)
+                if isinstance(i, bpy.types.Object):
+                    if u.is_updated_transform or u.is_updated_geometry:
+                        moved.add(i)
+                    else:
+                        rebuild = True
+        _PASS.update(ids=g, key=key, moved=set() if rebuild else moved, rebuild=rebuild)
     return g
+
+
+def edited_objects(depsgraph):
+    """The objects of this pass that moved or whose geometry changed. None in a relations rebuild (an object added
+    / deleted anywhere: every object is in the updates, the untouched ones shading-only; Blender 5 re-evaluates
+    deformed meshes' geometry and the rigs' actions too): _on_depsgraph then goes by each actor's members."""
+    updated_ids(depsgraph)
+    return _PASS["moved"]
 
 
 def bump():
@@ -307,20 +338,23 @@ def bump():
     _SGEN[0] += 1
 
 
+@bpy.app.handlers.persistent              # (kept through File > Open: else no dirty tracking after a load)
 def _on_depsgraph(scene, depsgraph):
     """Marks custom actors whose objects / actions changed (needs exporting again)."""
     if _EXPORTING or CHANGE[0] == "select" or not getattr(scene, "og_custom_actors", None):
         return
     # (mesh / armature / curve data too: an edit-mode vertex or bone edit can update only the data)
     upd = updated_ids(depsgraph)
-    obj_ids = upd.get(bpy.types.Object, set())
+    obj_ids = edited_objects(depsgraph)
     act_ids = upd.get(bpy.types.Action, set())
     data_ids = set()
     for t, s in upd.items():
         if issubclass(t, (bpy.types.Mesh, bpy.types.Armature, bpy.types.Curve)):
             data_ids |= s
-    if not (obj_ids or act_ids or data_ids):
+    if not (upd.get(bpy.types.Object) or act_ids or data_ids):
         return
+    if _PASS.get("rebuild"):
+        act_ids, data_ids = set(), set()            # (a relations rebuild: only added / removed members count)
     for a0 in scene.og_custom_actors:
         for a in variant_views(a0) or [a0]:         # (variants: each its own export state)
             key = (scene.name, art_name(a))
@@ -332,17 +366,22 @@ def _on_depsgraph(scene, depsgraph):
                 continue
             else:
                 objs = set(a.collection.all_objects)
+            members = frozenset(o.as_pointer() for o in objs)
+            gone = _MEMBERS.get(key, members) != members       # (an object added / deleted / unlinked)
+            _MEMBERS[key] = members
             datas = {o.data for o in objs if o.data is not None}
             acts = set()
             if a.armature is not None and a.armature.animation_data:
                 acts = {s.action for t in a.armature.animation_data.nla_tracks for s in t.strips if s.action}
-            if not objs.isdisjoint(obj_ids) or not acts.isdisjoint(act_ids) or not datas.isdisjoint(data_ids):
+            if gone or not objs.isdisjoint(obj_ids) or not acts.isdisjoint(act_ids) or not datas.isdisjoint(data_ids):
                 # (only noted here: writing a property inside this handler can recurse and overflow
                 # Blender's stack; saved into needs_export on save, cleared by an export)
                 _DIRTY.add(key)
+                _MEMBERS.pop(key, None)         # (taken again once exported)
 
 
 _DIRTY: set = set()
+_MEMBERS: dict = {}                         # (scene, art name): its objects at the last pass
 
 
 def is_dirty(scene, a):
@@ -1551,6 +1590,20 @@ def bounds(a):
     return auto_bounds(a) if a.bounds_auto else a.bounds
 
 
+def auto_bounds_cached(a):
+    """auto_bounds() for panel draws (Advanced settings): kept until something moves or is edited (_GEN)."""
+    key = (actor_of(a).as_pointer(), art_name(a), _GEN[0], a.anim_reach)
+    r = _BOUNDS.get(key)
+    if r is None:
+        if len(_BOUNDS) > 64:
+            _BOUNDS.clear()
+        r = _BOUNDS[key] = auto_bounds(a)
+    return r
+
+
+_BOUNDS: dict = {}
+
+
 def measure_anim_reach(scene, a, step=3):
     """How far (m) any bone gets from its rest place in the exported animations (each track played
     alone, every few frames). Leaves the frame and the tracks' solo as they were."""
@@ -1724,6 +1777,10 @@ def _variant_checks(scene, a):
         v, vn, msgs = va.variant, clean(va.variant.name), []
         if not vn:
             msgs.append(("needs a name", True))
+        elif not vn[0].isalpha():
+            # (its name is a symbol in the code's variant case ('<variant>): digits read as a number there)
+            msgs.append((f"the name '{vn}' must start with a letter (a name of digits / starting with a digit "
+                         "breaks the generated code)", True))
         elif names.count(vn) > 1:
             msgs.append((f"another variant is also named '{vn}'", True))
         elif n:
@@ -2260,6 +2317,19 @@ def _remap(s, idmap, skip=(), depth=0):
                 _remap(it, idmap, depth=depth + 1)
 
 
+def _remap_drivers(idb, idmap):
+    """idb's (an object / its data / shape keys) driver variables' targets that were copied (in idmap): the copies."""
+    ad = getattr(idb, "animation_data", None) if idb is not None else None
+    for fc in (ad.drivers if ad is not None else ()):
+        for var in fc.driver.variables:
+            for t in var.targets:
+                if t.id is not None and t.id in idmap:
+                    try:
+                        t.id = idmap[t.id]
+                    except (AttributeError, TypeError, ValueError):
+                        pass
+
+
 def _layer_collection(lc, col):
     if lc.collection == col:
         return lc
@@ -2286,8 +2356,22 @@ def duplicate_actor(scene, a):
     idmap = {}
     # collections: the tree under the actor's (<name>, <name>.Model, <name>.Model.<variant> ...)
     cols = [src_root] + list(src_root.children_recursive) if src_root is not None else []
+    # + variant collections picked from outside that tree: copied too (beside the original's), not shared
+    extra = []
+    for v in (a.variants if uses_variants(a) else ()):
+        for c in (v.model, v.collision):
+            if c is None or c in cols or c in extra:
+                continue
+            if src_root is not None and src_root in c.children_recursive:
+                notes.append(f"variant collection '{c.name}' holds the actor's collection: shared with the copy")
+                continue
+            extra.append(c)
+    extra = [c for c in extra if not any(c in r.children_recursive for r in extra if r != c)]   # (the outer ones)
+    for r in extra:
+        cols += [c for c in [r] + list(r.children_recursive) if c not in cols]
     for c in cols:
-        nc = bpy.data.collections.new(new if c == src_root else (rename(rx_col, c.name) or c.name))
+        nc = bpy.data.collections.new(new if c == src_root else
+                                      (rename(rx_col, c.name) or rename(rx_obj, c.name) or c.name))
         for attr in ("hide_render", "hide_viewport", "hide_select", "color_tag", "instance_offset", "lineart_usage"):
             if hasattr(c, attr):
                 try:
@@ -2308,6 +2392,16 @@ def duplicate_actor(scene, a):
             p.children.link(idmap[src_root])
         if scene.collection.children.get(src_root.name) is not None:
             scene.collection.children.link(idmap[src_root])
+    for r in extra:
+        parents = [p for p in bpy.data.collections if r.name in p.children and p not in idmap]
+        for p in parents:
+            p.children.link(idmap[r])
+        in_scene = scene.collection.children.get(r.name) is not None
+        if in_scene:
+            scene.collection.children.link(idmap[r])
+        if not parents and not in_scene:
+            (idmap[src_root] if src_root is not None else scene.collection).children.link(idmap[r])
+        notes.append(f"variant collection '{r.name}' (outside the actor's collections) copied as '{idmap[r].name}'")
     # objects: those in the tree, plus the ones the record points at from outside it (armatures, water center)
     objs = {}
     for c in cols:
@@ -2358,16 +2452,15 @@ def duplicate_actor(scene, a):
             for pb in no.pose.bones:
                 for c in pb.constraints:
                     _remap(c, idmap)
-        ad = no.animation_data
-        for fc in (ad.drivers if ad is not None else ()):
-            for var in fc.driver.variables:
-                for t in var.targets:
-                    if t.id is not None and t.id in idmap:
-                        t.id = idmap[t.id]
+        _remap_drivers(no, idmap)
         for k in no.keys():
             v = no[k]
             if isinstance(v, bpy.types.ID) and v in idmap:
                 no[k] = idmap[v]
+    # the copied data's drivers (a camera's lens driven by its rig, shape keys driven by bones ...): the copies'
+    for d, nd in datas.items():
+        _remap_drivers(nd, idmap)
+        _remap_drivers(getattr(nd, "shape_keys", None), idmap)
     # view layers: the copy's collections excluded / hidden as the original's
     if src_root is not None:
         for vl in scene.view_layers:
@@ -3471,7 +3564,7 @@ class OG_UL_CustomActors(bpy.types.UIList):
         if vt:
             s = r.row(align=True); s.enabled = False
             s.label(text=vt)
-        if changed(ctx.scene, item):
+        if changed_cached(ctx.scene, item):
             r.label(text="", icon="FILE_REFRESH")         # changed since its last export
 
     def filter_items(self, ctx, data, propname):
@@ -3543,7 +3636,7 @@ class OG_PT_CaList(_Tab, bpy.types.Panel):
         op.all, op.glb_only = False, True
         r.operator("og.ca_export", text="Export All").all = True
         a = active(sc)
-        why = changed(sc, a) if a is not None else ""
+        why = changed_cached(sc, a) if a is not None else ""
         if why:
             g = l.row(); g.alert = True
             g.label(text=f"Not exported yet: {why}", icon="FILE_REFRESH")
@@ -3639,7 +3732,7 @@ def _draw_advanced(l, a, cv):
     sub_.prop(a, "bounds", text="Bounds")
     if a.bounds_auto:
         g = l.row(); g.enabled = False; g.scale_y = 0.7
-        g.label(text=(f"{cv.variant.name}: " if is_view(cv) else "") + f"Bounds: {auto_bounds(cv)} m (model, collision"
+        g.label(text=(f"{cv.variant.name}: " if is_view(cv) else "") + f"Bounds: {auto_bounds_cached(cv)} m (model, collision"
                      + (f", animations +{cv.anim_reach:.1f} m)" if cv.anim_reach else "; animations: at export)"),
                 icon="INFO")
     r = l.row(align=True)
@@ -4626,10 +4719,11 @@ def _on_load_or_undo(*_args):
     from . import pov
     pov._POV_ETYPES.clear()               # (camera choices per etype: a custom type's template may differ)
     _SEL[0] = None
+    _MEMBERS.clear()                      # (object pointers of another file / undo step)
     bump()
 
 
-_REFRESH = (bpy.app.handlers.load_post, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)
+_REFRESH =(bpy.app.handlers.load_post, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)
 
 
 def unregister_props():

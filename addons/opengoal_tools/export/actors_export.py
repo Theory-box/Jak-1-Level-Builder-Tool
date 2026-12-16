@@ -761,9 +761,29 @@ def register(name, gen_mesh=False, bucket=None):
     opts = (" :gen-mesh #t" if gen_mesh else "") + (f" :texture-bucket {bucket}" if bucket is not None else "")
     line = f'(build-actor "{name}"{opts}) {_TAG}'
     gp = _game_gp()
+    try:
+        old = gp.read_text(encoding="utf-8") if gp.exists() else ""
+    except OSError:
+        old = ""
+    stale = line not in old and any(_TAG in l and f'(build-actor "{name}"' in l for l in old.splitlines())
     rewrite(gp, lambda t: "".join(l for l in t.splitlines(True)
                                   if not (_TAG in l and f'(build-actor "{name}"' in l and line not in l)))
     patch(gp, [line], '(group-list "all-code"', f"{name} build-actor")
+    if stale:
+        touch_glb(name)
+
+
+def touch_glb(name):
+    """Its build line's options changed (e.g. :texture-bucket): goalc rebuilds an art group only when its glb is newer
+    than the <name>-ag.go (the make system compares the input file's time, not the step's options), so the glb's
+    modified time becomes now."""
+    import os
+    p = glb_path(name)
+    try:
+        if p.exists():
+            os.utime(p, None)
+    except OSError:
+        pass
 
 
 def unregister_missing(scene, before=None, skip=()):

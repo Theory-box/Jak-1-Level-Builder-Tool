@@ -195,6 +195,10 @@ classes = (
     *_pov_mod.CLASSES,
     *_moods.CLASSES,
     *_oceans.CLASSES,
+    # sidebar tabs: OpenGOAL, OpenGOAL Actors, OpenGOAL Particles. Blender sorts the region's panels by bl_order, then
+    # registration order, and shows the tabs in their first panel's order: the main tab's panels come first (order 0),
+    # the Actors tab's before the Particles tab's (registered first, and the Particles panels' orders start above
+    # the Actors': particles_ui.TAB_ORDER)
     *_custom_actors.CLASSES,
     *_particles.CLASSES,
     *_particles_ui.CLASSES,          # the OpenGOAL Particles tab

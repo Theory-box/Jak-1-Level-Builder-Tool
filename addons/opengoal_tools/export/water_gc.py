@@ -12,7 +12,8 @@ with the game's water actors), drawn with its art group. Each frame:
     reflection) follow the waves;
   - get-ripple-height (floaters: rigid bodies, ogre-steps ... linked to it) = the water height + <name>-wave;
   - update! (water-vol's, every frame): while Jak is in its volume his water's base height is the wave height under
-    him (use-ripple-offset stays off: that one needs the game's ripple data), and Pushes Jak moves him along the waves
+    him (use-ripple-offset stays off: that one needs the game's ripple data), Floor for diving: his water's
+    bottom-height so the diving floor stays flat, Floor depth under the placed height, and Pushes Jak moves him along the waves
     while he touches it (like the whirlpool), faded by his depth under the surface: 0 above the wade depth, wade ->
     swim depth 0 -> full, full deeper / swimming (the goggles' view follows the push). The goggles (first person
     view) end with the game's 'no-look-around event when he's in them at the swim depth / swimming, and once when he
@@ -21,7 +22,7 @@ Its process heap: an entity's process gets its type's entity-info heap size, cac
 water-vol's (3 KB: the skeleton's nodes / bones didn't fit, process-drawable-art-error "memory"), so the code points
 that slot at its own entity-info sized for its bones (in game: 100 bones -> 17 KB).
 Lumps (water_lumps, export/actors.py): water-height = the placed height, the placed one's wade / swim depths (Water
-Settings panel; unset: the template's), its liquid's flags, the diving floor (Floor for diving: Volume depth - 0.5 m, off: none); attack-event (lava / dark eco / tar); vol = a box over the plane from its surface (the water-height) down
+Settings panel; unset: the template's), its liquid's flags, the diving floor (Floor for diving: the placed one's Floor depth, else the template's (default Volume depth - 0.5 m), off: none); attack-event (lava / dark eco / tar); vol = a box over the plane from its surface (the water-height) down
 Volume depth, unless a VOL_ mesh is linked (the game tests Jak's position, his feet, against it).
 Electric water (see "electric water" below): + 'sync / 'percent (on / off times) or 'follow-slot / 'follow-threshold
 (a mood effect: only set on placed ones); + 'elec-color (vector) / 'elec-glow / 'elec-switch / 'elec-rate (floats) /
@@ -271,8 +272,14 @@ def water_gc(scene, a):
             "      (send-event *target* 'no-look-around (seconds 0.1)))",
             "    (set! (-> this wv-in) in))",
             "  (when (-> this wv-in)",
-            "    (set! (-> *target* water base-height) (get-ripple-height this (-> *target* control trans)))",
-            "    (if (and (= (-> *target* next-state name) 'target-look-around)",
+            "    (set! (-> *target* water base-height) (get-ripple-height this (-> *target* control trans)))"]
+    if w.dive_floor:
+        # (a flat diving floor: collide-cache puts it at base-height - bottom-height, and base-height follows the
+        # waves here; so bottom-height = the wave height - (placed height - Floor depth) every frame: the floor
+        # stays Floor depth (the volume's bottom-height: its lump) under the placed height, crests or troughs)
+        out += ["    (set! (-> *target* water bottom-height)",
+                "          (- (-> *target* water base-height) (- (-> this water-height) (-> this bottom-height))))"]
+    out += ["    (if (and (= (-> *target* next-state name) 'target-look-around)",
             "             (or (logtest? (-> *target* water flag) (water-flag swimming))",
             "                 (and (< 0.0 (-> this swim-height))",
             "                      (>= (- (-> *target* water base-height) (-> *target* control trans y)) (-> this swim-height)))))",
@@ -639,11 +646,13 @@ def water_lumps(o, etype, has_vol=False):
     loc = o.matrix_world.translation
     flags = " ".join(CW.LIQUID_FLAGS.get(w.liquid, ("wt02", "wt03")))
     # (6th value: bottom-height, the water's floor under the surface for a diving Jak (collide-cache: base-height -
-    # bottom-height; water-vol init!'s default when absent: 8 m): Floor for diving on: kept 0.5 m inside the volume,
-    # else a dive left it and he fell through; off: NO_FLOOR deep (absent would be the 8 m floor, 0 / negative keep
-    # the previous water's: water-vol update! only copies a positive one), so he dives out of the volume and falls)
+    # bottom-height; water-vol init!'s default when absent: 8 m): Floor for diving on: the Floor depth (placed: its
+    # own, else the template's; default Volume depth - 0.5 m): the code's update! keeps that floor flat (Floor depth
+    # under the placed height) while the base height follows the waves; this is its value as Jak enters. Off:
+    # NO_FLOOR deep (absent would be the 8 m floor, 0 / negative keep the previous water's: water-vol update! only
+    # copies a positive one), so he dives out of the volume and falls)
     wade, swim = CW.placed_depths(o, w)              # (its own Wade / Swim depth, else the template's)
-    bottom = max(0.5, w.depth - 0.5) if w.dive_floor else NO_FLOOR
+    bottom = CW.placed_floor(o, w) if w.dive_floor else NO_FLOOR
     out = {"water-height": ["water-height", round(loc.z, 4), round(wade, 4), round(swim, 4),
                             f"(water-flags {flags})", round(bottom, 4)]}
     att = CW.LIQUID_ATTACK.get(w.liquid)

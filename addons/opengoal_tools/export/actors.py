@@ -472,6 +472,11 @@ def collect_actors(scene, depsgraph=None):
             if _wa is not None and _wa.water.liquid == "ELECTRIC":
                 for _t in _CW.drive_warnings(scene, o, _wa.water, cached=True):
                     log(f"  [water] WARNING {o.name}: {_t}")
+            if _wa is not None:
+                for _t in _CW.floor_warnings(o, _wa.water, vol_by_target.get(o.name)):
+                    log(f"  [water] WARNING {o.name}: {_t}")
+                if _CW.is_scaled(o):
+                    log(f"  [water] WARNING {o.name}: {_CW.SCALED_WARNING}")
 
         # Main path under another lump name (some actors start at 'patha') and
         # optional keyframe ("vector4m@<kf>"; blank = default res time).

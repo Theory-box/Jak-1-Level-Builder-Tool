@@ -199,6 +199,21 @@ def _bump(self=None, ctx=None):
         pass
 
 
+def floor_auto(w):
+    """The automatic Floor depth (m): Volume depth - 0.5 (at least 0.5)."""
+    return max(0.5, float(w.depth) - 0.5)
+
+
+def _floor_get(self):
+    """Floor depth: the one set by hand (floor_own), else Volume depth - 0.5 (follows it)."""
+    return float(self.floor_own) if self.floor_own > 0 else floor_auto(self)
+
+
+def _floor_set(self, v):
+    self.floor_own = max(0.1, float(v))
+    _bump()
+
+
 class OGCaWater(bpy.types.PropertyGroup):
     """The Water template's settings (custom actor .water)."""
     liquid: EnumProperty(name="Liquid", items=LIQUIDS, default="WATER", update=_liquid_changed,
@@ -226,10 +241,16 @@ class OGCaWater(bpy.types.PropertyGroup):
                                      "Jak is in the water while his feet are inside it. A VOL_ mesh linked to a "
                                      "placed one replaces it")
     dive_floor: BoolProperty(name="Floor for diving", default=True,
-                             description="A diving Jak stops 0.5 m above the volume's bottom (Volume depth - 0.5 m). "
+                             description="A diving Jak stops on a flat floor Floor depth under the placed water's "
+                                         "height (not following the waves). "
                                          "Off: no floor (written 10000 m deep: the game's own 8 m floor doesn't "
                                          "apply either), he dives out through the volume's bottom and falls - put "
                                          "ground or a death plane under it")
+    floor_own: FloatProperty(default=-1.0, options={"HIDDEN"})     # (Floor depth set by hand; <= 0: automatic)
+    floor_depth: FloatProperty(name="Floor depth (m)", min=0.1, soft_max=100.0, get=_floor_get, set=_floor_set,
+                               description="Floor for diving: a diving Jak stops this far under the placed water's "
+                                           "height, flat (the waves don't move it). Unset: Volume depth - 0.5 m "
+                                           "(follows it). Keep it inside the volume (or the linked VOL_ mesh)")
     waves: CollectionProperty(type=OGCaWave)
     wave_count: IntProperty(name="Waves", default=3, min=0, max=MAX_WAVES, update=_bump)
     global_scale: FloatProperty(name="Global scale (m)", default=0.75, min=0.0, max=20.0,
@@ -933,6 +954,61 @@ def rest_track(arm, n):
 # water-vol actors): unset = the template's (water_lumps writes them; the push fade's GOAL reads the volume's
 # wade-height / swim-height, so it follows them too).
 PLACED_DEPTHS = (("og_water_wade", "wade", "Wade depth (m)"), ("og_water_swim", "swim", "Swim depth (m)"))
+# its own Floor depth (Floor for diving on: the flat floor under its placed height; unset: the template's)
+PLACED_FLOOR = ("og_water_floor", "floor_depth", "Floor depth (m)")
+
+
+def placed_floor(o, w):
+    """Floor depth (m) of a placed Water actor (object o; None: the template's): its own when set, else the
+    template's Floor depth."""
+    v = o.get(PLACED_FLOOR[0]) if o is not None else None
+    try:
+        f = float(v) if v is not None else float(w.floor_depth)
+    except (TypeError, ValueError):
+        f = float(w.floor_depth)
+    return max(0.1, f)
+
+
+def linked_vol(o):
+    """The VOL_ mesh linked to placed actor o (its volume instead of the plane's box), or None."""
+    sc = getattr(bpy.context, "scene", None)
+    if o is None or sc is None:
+        return None
+    for v in sc.objects:
+        if v.type == "MESH" and v.name.startswith("VOL_") and any(
+                l.target_name == o.name for l in getattr(v, "og_vol_links", ())):
+            return v
+    return None
+
+
+def floor_warnings(o, w, vol=None):
+    """[text] when the diving floor (Floor for diving on) is outside the volume: deeper than Volume depth, or (a
+    placed one with a VOL_ mesh linked: vol) below that mesh's bottom: a dive leaves the volume and Jak falls."""
+    if not w.dive_floor:
+        return []
+    f = placed_floor(o, w)
+    if vol is not None and o is not None and vol.type == "MESH":
+        from mathutils import Vector
+        mw = vol.matrix_world
+        bottom = min((mw @ Vector(c)).z for c in vol.bound_box)
+        under = o.matrix_world.translation.z - bottom          # (the VOL_ mesh's bottom under the surface, m)
+        if f > under + 1e-4:
+            return [f"Floor depth {f:g} m: below the linked VOL_ mesh's bottom ({under:.2f} m under the surface): "
+                    "a diving Jak leaves the volume and falls (a shallower Floor depth)"]
+        return []
+    if f > w.depth + 1e-4:
+        return [f"Floor depth {f:g} m: deeper than the Volume depth ({w.depth:g} m): a diving Jak leaves the volume "
+                "and falls (a shallower Floor depth or a deeper volume)"]
+    return []
+
+
+SCALED_WARNING = ("Scaled water: the waves Jak and floaters feel and the auto volume stay at the template's size — "
+                  "make the plane the size you want, or link a VOL_ mesh")
+
+
+def is_scaled(o):
+    """A placed actor scaled (not 1, 1, 1: its world scale)."""
+    return o is not None and any(abs(s - 1.0) > 1e-4 for s in o.matrix_world.to_scale())
 
 
 def placed_depths(o, w):
@@ -969,7 +1045,7 @@ EL_FOLLOW = "og_water_el_follow"
 EL_DRIVE = ("og_water_el_drive", "el_drive", "Drive a light slot")
 # (the look / sparks / sounds: a placed one's own ones become lumps, el_own)
 EL_OWN = PLACED_EL_LOOK + (EL_RATE, (EL_PART_KEY, "el_part", "Sparks")) + EL_SOUNDS
-PLACED_VALUES = PLACED_DEPTHS + PLACED_EL + PLACED_EL_LOOK + EL_SOUNDS + (
+PLACED_VALUES = PLACED_DEPTHS + (PLACED_FLOOR,) + PLACED_EL + PLACED_EL_LOOK + EL_SOUNDS + (
     EL_RATE, (EL_MODE_KEY, "el_mode", "Turns on"), (EL_PART_KEY, "el_part", "Sparks"), EL_DRIVE,
     (EL_THRESHOLD_KEY, None, "Mood threshold"))
 _STR_ATTRS = ("el_part", "el_snd_on", "el_snd_loop", "el_snd_off")
@@ -1267,17 +1343,31 @@ def draw_placed(l, o, a):
     """A placed Water actor's settings (Actor Settings > Water): its Wade / Swim depth (template's when unset) and
     the warnings with them."""
     w = a.water
+    if is_scaled(o):
+        _wrapped(l, SCALED_WARNING)
     c = l.column(align=True)
     for key, attr, lab in PLACED_DEPTHS:
         _own_row(c, o, w, key, attr, lab)
+    if w.dive_floor:
+        _own_row(c, o, w, *PLACED_FLOOR)
     wade, swim = placed_depths(o, w)
     for t, red in depth_warnings(w, wade, swim):
         r = l.row(); r.alert = red
         r.label(text=t, icon="ERROR")
+    for t in floor_warnings(o, w, linked_vol(o)):
+        _wrapped(l, t)
     if w.liquid == "ELECTRIC":
         draw_placed_electric(l, o, w)
     g = l.column(); g.enabled = False; g.scale_y = 0.7
     g.label(text=f"Liquid, waves, Volume depth ({w.depth:g} m): the template's", icon="INFO")
+
+
+def _wrapped(l, text, width=58):
+    """A yellow warning (ERROR icon, not red) over a few short lines (the sidebar cuts long labels)."""
+    import textwrap
+    col = l.column(align=True); col.scale_y = 0.8
+    for i, line in enumerate(textwrap.wrap(text, width)):
+        col.label(text=line, icon="ERROR" if i == 0 else "BLANK1")
 
 
 def _fmt(attr, v):
@@ -1432,6 +1522,7 @@ def checks(scene, a):
     if w.fade_end <= w.fade_start:
         out.append(("Fade end should be past Fade start (the waves stop at Fade start)", False))
     out += depth_warnings(w, w.wade, w.swim)
+    out += [(t, False) for t in floor_warnings(None, w)]
     if not transparent(w.liquid) and any(material_blended(m) for m in o.data.materials):
         out.append((f"{label(w.liquid)} is drawn opaque (the normal bucket, not the water one) but the plane's "
                     "material is alpha blended (Alpha linked or below 1): make it opaque, or it sorts wrong with "
@@ -1600,6 +1691,21 @@ class OG_OT_CaWaterReset(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class OG_OT_CaWaterFloorAuto(bpy.types.Operator):
+    """Floor depth back to automatic: Volume depth - 0.5 m (follows it)"""
+    bl_idname = "og.ca_water_floor_auto"
+    bl_label = "Automatic Floor Depth"
+    bl_options = {"REGISTER", "UNDO", "INTERNAL"}
+
+    def execute(self, ctx):
+        a = _active_water(ctx)
+        if a is None:
+            return {"CANCELLED"}
+        a.water.floor_own = -1.0
+        _bump()
+        return {"FINISHED"}
+
+
 class OG_OT_CaWaterCenter(bpy.types.Operator):
     """Add the waves' center (an empty at the plane's origin; move it where the rings start / end)"""
     bl_idname = "og.ca_water_center"
@@ -1643,12 +1749,22 @@ def draw(l, a):
     c = box.column(align=True)
     c.prop(w, "wade"); c.prop(w, "swim"); c.prop(w, "depth")
     box.prop(w, "dive_floor")
+    if w.dive_floor:
+        r = box.row(align=True)
+        r.prop(w, "floor_depth")
+        if w.floor_own > 0:
+            r.operator("og.ca_water_floor_auto", text="", icon="LOOP_BACK")
+        g = box.column(); g.enabled = False; g.scale_y = 0.7
+        g.label(text="A flat floor this far under the placed height" + ("" if w.floor_own > 0 else
+                     " (Volume depth - 0.5 m)"), icon="INFO")
+        for t in floor_warnings(None, w):
+            _wrapped(box, t)
     draw_waves(l, w)
     g = l.column(); g.enabled = False; g.scale_y = 0.7
     g.label(text="Placed: Jak wades / swims at the waves' height; link it as", icon="INFO")
     g.label(text="a floater's water (water-actor: Rigid body, ogre-step ...)", icon="BLANK1")
     g.label(text="Its volume: the plane, Volume depth deep (or link a VOL_ mesh)", icon="BLANK1")
-    g.label(text="Wade / Swim depth: a placed one can have its own (Water Settings)", icon="BLANK1")
+    g.label(text="Wade / Swim / Floor depth: a placed one can have its own (Water Settings)", icon="BLANK1")
 
 
 def draw_electric(l, a):
@@ -1825,4 +1941,4 @@ def draw_waves(l, w):
 
 
 CLASSES = (OGCaWave, OGCaWater)
-OPERATORS = (OG_OT_CaWaterPlane, OG_OT_CaWaterReset, OG_OT_CaWaterCenter, OG_OT_CaWaterDepth)
+OPERATORS = (OG_OT_CaWaterPlane, OG_OT_CaWaterReset, OG_OT_CaWaterCenter, OG_OT_CaWaterDepth, OG_OT_CaWaterFloorAuto)
