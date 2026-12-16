@@ -6,7 +6,8 @@ Where each group's code goes (its part file's Loaded setting):
   it; the levels share it (same ids).
 - "Always loaded" (ALWAYS): the same file in GAME.CGO (game.gp + dgos/game.gd, like the moods).
 - no part file: copied into the level part file (below) of each level using it, with ids from the level's own range
-  (edited.particle_layout: one allocation with the edited actors' particles).
+  (edited.particle_layout: one allocation with the edited actors' particles), named <level nick>-<group> (each level
+  its own: level_group_name).
 
 The level part file goal_src/jak1/levels/<level>/<level>-part.gc (write_level_part): the level's own particles, out of
 its -obs.gc (kept readable): this .blend's groups in no part file and the copies of the game's groups. Built by
@@ -44,6 +45,8 @@ LT_DIR = "levels/level-tools"
 _TAG = "; og-level-tools"
 DEP = "process-drawable"
 BOUNDS_FRAMES = 600
+WRITTEN_KEY = "og_part_files_written"   # (scene) the part files the last export wrote: a .blend without a project name
+#                                         has no section listing them, its stale ones are removed by this list
 _PART_REF = re.compile(r"\(->\s+\*part-id-table\*\s+(\d+)\)")
 
 # commands the game's particles use whose code can't be copied (compile-tested with the vanilla groups using them;
@@ -54,6 +57,31 @@ BROKEN: dict = {}
 def stem(fname):
     """The written file's name (no .gc) of a part file."""
     return f"lt-part-{fname}"
+
+
+# part file names whose lt-part-<name> is one of the add-on's own files: lt-part-rotate.gc (level_tools, GAME.CGO), the
+# edited part-spawner lt-part-spawner-rot (export/edited.py)
+RESERVED_FILES = ("rotate", "spawner-rot")
+
+
+def reserved_file(fname):
+    """A part file name whose written file would be one of the add-on's own (never written / removed)."""
+    if not fname:
+        return False
+    if fname in RESERVED_FILES:
+        return True
+    s = stem(fname)
+    try:
+        from .level_tools import FILES
+        if s in FILES:
+            return True
+    except Exception:
+        pass
+    try:
+        from .edited import files
+        return any(f"lt-{r['stem']}" == s for r in files().values())
+    except Exception:
+        return False
 
 
 def group_expr(name):
@@ -274,7 +302,8 @@ def level_part_lines(lay):
             raise RuntimeError(f"Particles: {nu.label}: " + "; ".join(nu.errors[:4]))
         for t in nu.notes:
             log(f"[particles] {nu.label}: {t}")
-        out += ["", ";; --- this .blend's particle groups in no part file (OpenGOAL Particles tab) ---"] + body
+        out += ["", ";; --- this .blend's particle groups in no part file (OpenGOAL Particles tab; named <level nick>-"
+                    "<group>: each level its own) ---"] + body
         p += nu.need[0]
         g += nu.need[1]
     if gc is not None:
@@ -340,21 +369,113 @@ def _others(sc, fresh=False):
     return hit[1]
 
 
-def name_problems(sc, g, lib=None, others=None):
-    """[text] why a group's name can't be exported: a game group's, or another .blend's group's."""
+def name_problems(sc, g, lib=None, others=None, name=None):
+    """[text] why a group's name can't be exported: a game group's, or another .blend's group's, or only digits (a
+    number in GOAL). name: the name it is written under (a group in no part file: the level's, level_group_name)."""
+    n = name or g.name
     out = []
-    if lib is not None and g.name in lib.groups:
-        out.append(f"name '{g.name}' is a game group's: rename it (code finds groups by name)")
+    if n.isdigit():
+        out.append(f"name '{n}' is only digits: GOAL reads it as a number (rename it)")
+    if lib is not None and n in lib.groups:
+        out.append(f"name '{n}' is a game group's: rename it (code finds groups by name)")
     og = (others or _others(sc))[0]
-    if g.name in og:
-        out.append(f"name '{g.name}' is also a group of '{og[g.name]}' (another .blend of the project)")
+    if n in og:
+        out.append(f"name '{n}' is also a group of '{og[n]}' (another .blend of the project)")
     return out
 
 
 def file_problems(sc, f, others=None):
+    if reserved_file(f.name):
+        return [f"part file '{f.name}': its file {stem(f.name)}.gc would be one of the add-on's own files: rename it"]
     of = (others or _others(sc))[1]
     return [f"part file '{f.name}' is also one of '{of[f.name]}' (another .blend of the project): rename it"] \
         if f.name in of else []
+
+
+# ── groups in no part file: a name per level ──────────────────────────────────
+#
+# A group in no part file is written into the level part file of each level using it. Two of those levels loaded
+# together both defined it under one name: (lookup-part-group-by-name) found the first one, and once that level
+# unloaded its spawners / actors used freed memory. So each level writes it as <level nick>-<group> (the 3-letter vis
+# nickname, unique in the project) and its references follow (part-spawner art-name: actors._blend_names; custom
+# actor code in the level's -obs: actors_export._NONE; electric waters' own sparks lump: water_gc.el_part_name).
+# A group the code of a custom actor with shared code uses (Code: Own file / Always loaded, or its own code text) keeps
+# its plain name (that code is the same for every level): a warning, put it in a part file.
+
+def level_nick(col):
+    """A level's vis nickname (the prefix of its no-file groups' names)."""
+    if col is None:
+        return ""
+    try:
+        from ..collections import _resolve_vis_nick
+        return _resolve_vis_nick(col) or ""
+    except Exception:
+        return ""
+
+
+def pinned_groups(scene):
+    """{group: [custom actor names]}: this .blend's groups that custom actors' shared code names (Code: Own file /
+    Always loaded, or their own code text): written under their plain name."""
+    groups = getattr(scene, "og_part_groups", None)
+    out = {}
+    if not groups or not len(groups):
+        return out
+    try:
+        from .. import custom_actors as CA
+    except Exception:
+        return out
+    for a in getattr(scene, "og_custom_actors", ()):
+        if a.template not in CA.CODED or (a.code_place not in ("OWN", "ALWAYS") and a.code_text is None):
+            continue
+        for g in CA.part_groups(a):
+            if g in groups and CA.clean(a.name) not in out.get(g, ()):
+                out.setdefault(g, []).append(CA.clean(a.name))
+    return out
+
+
+def no_file_group(scene, g):
+    """g is a group of this .blend in no (existing) part file."""
+    groups = getattr(scene, "og_part_groups", None)
+    grp = groups.get(g) if groups is not None and g else None
+    return grp is not None and not (grp.file and grp.file in scene.og_part_files)
+
+
+def level_group_name(scene, g, col=None, pinned=None):
+    """The name group g is written / looked up under in a level (col: its collection, None: the active one): a
+    group in no part file: <nick>-<group> (unless pinned_groups keeps it plain); anything else: g."""
+    if not no_file_group(scene, g):
+        return g
+    if g in (pinned if pinned is not None else pinned_groups(scene)):
+        return g
+    if col is None:
+        from ..collections import _active_level_col
+        col = _active_level_col(scene)
+    nick = level_nick(col)
+    return f"{nick}-{g}" if nick else g
+
+
+def none_names(scene, col, groups, pinned=None):
+    """{group name: written name} of a level's groups in no part file."""
+    pinned = pinned_groups(scene) if pinned is None else pinned
+    return {g.name: level_group_name(scene, g.name, col, pinned) for g in groups}
+
+
+def level_none_map(scene, col=None):
+    """{group: written name} of every group of this .blend in no part file whose name a level changes (the
+    references follow it)."""
+    groups = getattr(scene, "og_part_groups", None)
+    if not groups or not len(groups):
+        return {}
+    pinned = pinned_groups(scene)
+    if col is None:
+        from ..collections import _active_level_col
+        col = _active_level_col(scene)
+    out = {}
+    for g in groups:
+        n = level_group_name(scene, g.name, col, pinned)
+        if n != g.name:
+            out[g.name] = n
+    return out
 
 
 # ── commands ───────────────────────────────────────────────────────────────────
@@ -368,9 +489,12 @@ def _always(lib, rel):
 
 def command_info(lib, name):
     """{"state": "always" / "copy" / "missing" / "broken", "text": its defun (copy), "ids": game particles it
-    launches, "why": why it can't be copied} (cached per library)."""
-    key = (id(lib), name)
-    hit = _CMD.get(key)
+    launches, "why": why it can't be copied} (cached on the library: a library read again starts empty)."""
+    try:
+        cache = lib.__dict__.setdefault("cmd_cache", {})
+    except AttributeError:
+        cache = _CMD.setdefault(id(lib), {})
+    hit = cache.get(name)
     if hit is not None:
         return hit
     f = lib.funcs.get(name) or {}
@@ -396,8 +520,14 @@ def command_info(lib, name):
                 if defs and not any(_always(lib, r) for r in defs):
                     hit.update(state="broken", why=f"its code uses {tok} ({defs[0]}), which isn't loaded with it")
                     break
-    _CMD[key] = hit
+    cache[name] = hit
     return hit
+
+
+def _names_group(lib, info):
+    """A copied command's code names a particle group (a group table / get-part-group, or a game group's name)."""
+    body = re.sub(r";[^\n]*", "", info.get("text") or "")
+    return bool(_GROUP_REF.search(body)) or any(t in lib.groups for t in re.findall(r"[^\s()'`,\"]+", body))
 
 
 def _symbols(p):
@@ -406,13 +536,53 @@ def _symbols(p):
 
 # ── auto bounds ────────────────────────────────────────────────────────────────
 
-def auto_bounds(sc, g, lib=None):
+def rotating_groups(sc):
+    """This .blend's groups launched turned by their actor's rotation: a part-spawner's / custom actor's Follow actor
+    rotation, or a particle of the group using the add-on's rotate birth-funcs (lt-birth-rotate-to-actor / -joint)."""
+    from ..particles import BLEND_GROUP_KEY, group_chain
+    groups = getattr(sc, "og_part_groups", None)
+    out = set()
+    if not groups or not len(groups):
+        return out
+    for o in sc.objects:
+        n = o.get(BLEND_GROUP_KEY) if o.name.startswith("ACTOR_") else None
+        if n and str(n) in groups and _blend_value(o, "og_part_follow_rot", False):
+            out.add(str(n))
+    try:
+        from .. import custom_actors as CA
+        for a in getattr(sc, "og_custom_actors", ()):
+            if getattr(a, "part_follow_rot", False):
+                g = getattr(a, CA.life_props(a)[0], "")
+                if g in groups:
+                    out.add(g)
+    except Exception:
+        pass
+    try:
+        from .level_tools import ADDON_COMMANDS
+    except Exception:
+        ADDON_COMMANDS = {}
+    for g in groups:
+        if g.name in out:
+            continue
+        for n in group_chain(sc, g):
+            p = sc.og_particles.get(n)
+            if p is not None and any(s in ADDON_COMMANDS for s in _symbols(p)):
+                out.add(g.name)
+                break
+    return out
+
+
+def auto_bounds(sc, g, lib=None, rotates=False):
     """(x, y, z, r) meters: a sphere around the group's particles (positions + sizes) over 600 frames of the
-    simulation (seed 1, at the origin); radius 0 (never culled) when it launches nothing. Cached on the group."""
+    simulation (seed 1, at the origin); radius 0 (never culled) when it launches nothing. rotates (the group turns
+    with its actor: rotating_groups): the sphere at the origin holding that one in any rotation (0, 0, 0, |c| + r).
+    Cached on the group."""
     from .. import particles_preview as PV
     import numpy as np
     rec = PV.record_from_scene(sc, g, lib)
-    key = hashlib.md5(repr((rec["items"], rec["parts"], rec["flags"])).encode()).hexdigest()
+    # (rotates: its own key; a group that doesn't keeps the key it had)
+    key = hashlib.md5(repr((rec["items"], rec["parts"], rec["flags"]) + (("rotates",) if rotates else ()))
+                      .encode()).hexdigest()
     old = g.get("og_auto_bounds", "")
     if isinstance(old, str) and old.startswith(key + " "):
         try:
@@ -437,7 +607,10 @@ def auto_bounds(sc, g, lib=None):
     else:
         c = (lo + hi) / 2.0
         r = float(np.linalg.norm(hi - lo) / 2.0)
-        out = tuple(round(float(v) / 4096.0, 3) for v in c) + (round(r / 4096.0 + 0.0005, 3),)
+        if rotates:
+            out = (0.0, 0.0, 0.0, round((float(np.linalg.norm(c)) + r) / 4096.0 + 0.0005, 3))
+        else:
+            out = tuple(round(float(v) / 4096.0, 3) for v in c) + (round(r / 4096.0 + 0.0005, 3),)
     g["og_auto_bounds"] = key + " " + " ".join(repr(v) for v in out)
     return out
 
@@ -447,10 +620,11 @@ def auto_bounds(sc, g, lib=None):
 class Unit:
     """Groups written together: their particles (each once, chain order), the commands to copy, the ids it needs."""
 
-    def __init__(self, sc, lib, groups, label, prefix):
+    def __init__(self, sc, lib, groups, label, prefix, names=None):
         from .. import particles as P
         self.sc, self.lib, self.label, self.prefix = sc, lib, label, prefix
         self.groups = list(groups)
+        self.names = dict(names or {})                # group -> the name it is written under (no-file: the level's)
         self.errors, self.notes = [], []
         names = []
         todo = []
@@ -471,6 +645,11 @@ class Unit:
                 if info["state"] in ("missing", "broken"):
                     self.errors.append(f"particle {n}: command {c}: {info['why']}")
                 elif info["state"] == "copy" and c not in self.cmds:
+                    if _names_group(lib, info):
+                        # (like GameCopies: its copy would launch a game group that isn't loaded with it / by id)
+                        self.errors.append(f"particle {n}: command {c} names a particle group in its code: it can't "
+                                           f"be copied (use another command)")
+                        continue
                     self.cmds[c] = info
                     for pid in info["ids"]:
                         if str(pid) in sc.og_particles:
@@ -506,9 +685,14 @@ class Unit:
             for c in self.cmds:
                 t = re.sub(r"'" + re.escape(c) + r"(?=[\s)])", "'" + self.cmd_name(c), t)
             out += [""] + t.split("\n")
+        rot = None
         for g in self.groups:
-            ab = auto_bounds(self.sc, g, self.lib) if g.bounds_mode == "AUTO" else None
-            out += [""] + P.group_to_goal(g, gids[g.name], ids, probs, ab).split("\n")
+            ab = None
+            if g.bounds_mode == "AUTO":
+                if rot is None:
+                    rot = rotating_groups(self.sc)
+                ab = auto_bounds(self.sc, g, self.lib, g.name in rot)
+            out += [""] + P.group_to_goal(g, gids[g.name], ids, probs, ab, name=self.names.get(g.name)).split("\n")
         for t in probs:
             m = re.search(r"written as the game's launcher (\d+)", t)
             if m and not self._game_loaded(int(m.group(1))):
@@ -581,15 +765,20 @@ def export_particles(scene):
     groups = getattr(sc, "og_part_groups", ())
     data = PF.load()
     me = PF.project_name(sc)
-    old_files = set((((data.get("blends") or {}).get(me) or {}).get("part_files") or {}))
+    if me:
+        old_files = set((((data.get("blends") or {}).get(me) or {}).get("part_files") or {}))
+    else:                                         # (no name: no section; the files this scene wrote last)
+        old_files = {str(n) for n in (sc.get(WRITTEN_KEY) or ()) if isinstance(n, str)}
+    old_files = {n for n in old_files if not reserved_file(n)}
     active = _active_level_col(sc)
     aname = level_name(active) if active is not None else ""
     errors = []
     # what each level uses
-    uses, level_none = {}, {}
+    uses, level_none, cols = {}, {}, {}
     used_files = set()
     for col in _all_level_collections(sc):
         ln = level_name(col)
+        cols[ln] = col
         objs = _level_objects(sc, col)
         names, probs = level_uses(sc, objs)
         if col == active:
@@ -597,6 +786,14 @@ def export_particles(scene):
         uses[ln] = level_files(sc, objs)
         used_files.update(uses[ln])
         level_none[ln] = [n for n in names if not (groups[n].file and groups[n].file in files)]
+    pinned = pinned_groups(sc)
+    for n in level_none.get(aname, []):
+        if n in pinned:
+            log(f"WARNING: [particles] group {n} has no part file and is used by {', '.join(pinned[n])}'s shared code "
+                f"(Code: Own file / Always loaded / its own code): written under its plain name in each level using it "
+                f"(two of them loaded together share it: freed when one unloads). Put it in a part file.")
+    # (the names the project records: the part files' groups, each level's no-file groups as it writes them)
+    none_written = {level_group_name(sc, n, cols.get(ln), pinned) for ln, v in level_none.items() for n in v}
     # (a shared "with its levels" file in two levels loaded together: a warning, not blocking)
     try:
         for _f, _a, _b, t in shared_file_warnings(sc, data, uses):
@@ -606,9 +803,13 @@ def export_particles(scene):
     write = [f for f in files if any(g.file == f.name for g in groups)
              and (f.loading == "ALWAYS" or f.name in used_files)]
     none_groups = [groups[n] for n in level_none.get(aname, [])]
-    _copies(sc, active, aname, groups)
+    nn = none_names(sc, active, none_groups, pinned)
+    gc = _copies(sc, active, aname, groups)
+    if errors and not write and not none_groups:
+        # (a level spawner's problem: stops the export even with nothing to write)
+        raise RuntimeError("Particles: " + "; ".join(errors[:4]) + (f" (+{len(errors) - 4})" if len(errors) > 4 else ""))
     if not write and not none_groups:
-        _finish(sc, PF, old_files, set(), {}, [], {"parts": [], "groups": []}, uses, aname, me)
+        _finish(sc, PF, old_files, set(), {}, sorted(none_written), {"parts": [], "groups": []}, uses, aname, me)
         return []
     from .. import particles_lib as L
     try:
@@ -617,9 +818,18 @@ def export_particles(scene):
         raise RuntimeError(f"Particles: the game's particles can't be read ({e})")
     others = _others(sc, fresh=True)
     # names
-    written_groups = [g for f in write for g in groups if g.file == f.name] + none_groups
-    for g in written_groups:
+    file_groups = [g for f in write for g in groups if g.file == f.name]
+    for g in file_groups:
         errors += [f"group {g.name}: {t}" for t in name_problems(sc, g, lib, others)]
+    for g in none_groups:
+        wn = nn[g.name]
+        errors += [f"group {g.name}: {t}" for t in name_problems(sc, g, lib, others, name=wn)]
+        if wn != g.name and wn in groups:
+            errors.append(f"group {g.name}: level {aname} writes it as '{wn}' (no part file: <level nick>-<group>), "
+                          f"the name of another group of this .blend: rename one")
+        if gc is not None and wn in gc.names.values():
+            errors.append(f"group {g.name}: level {aname} writes it as '{wn}', the name of its copy of a game group: "
+                          f"rename it")
     for f in write:
         errors += file_problems(sc, f, others)
     # ids set by hand
@@ -630,12 +840,12 @@ def export_particles(scene):
                 if r.id in fixed[kind]:
                     errors.append(f"{word} {r.name}: id {r.id} is also set on {fixed[kind][r.id]}")
                 fixed[kind][r.id] = f"{word} {r.name}"
-    errors += PF.fixed_id_clashes(sc, fixed, data)
+    errors += PF.fixed_id_clashes(sc, fixed, data, level=aname)
     fixed_lists = {k: sorted(v) for k, v in fixed.items()}
     # the units
     units = {f.name: Unit(sc, lib, [g for g in groups if g.file == f.name], f"part file {f.name}", stem(f.name))
              for f in write}
-    none_unit = Unit(sc, lib, none_groups, f"level {aname}", f"{aname}-part") if none_groups else None
+    none_unit = Unit(sc, lib, none_groups, f"level {aname}", f"{aname}-part", names=nn) if none_groups else None
     every = list(units.values()) + ([none_unit] if none_unit else [])
     for u in every:
         errors += [f"{u.label}: {t}" for t in u.errors]
@@ -680,7 +890,7 @@ def export_particles(scene):
         log(f"[particles] {stem(n)}: {len(u.groups)} group(s), {len(u.parts)} particle(s), ids {b['parts']} / "
             f"groups {b['groups']}" + (f", {len(u.cmds)} command(s) copied" if u.cmds else ""))
     rec = {n: {"loading": files[n].loading, **blocks[n]} for n in blocks}
-    names = sorted({g.name for g in written_groups} | {n for v in level_none.values() for n in v})
+    names = sorted({g.name for g in file_groups} | none_written)
     if none_unit is not None:
         PF.CURRENT["none"][aname] = none_unit
     _finish(sc, PF, old_files, {f.name for f in write}, rec, names, fixed_lists, uses, aname, me)
@@ -719,7 +929,8 @@ def _copies(sc, active, aname, groups):
 
 
 def _finish(sc, PF, old_files, written, rec, names, fixed_lists, uses, aname, me):
-    """Stale files gone, the levels' .gd follow, the project file records it."""
+    """Stale files gone, the levels' .gd follow, the project file records it (no name: the scene, WRITTEN_KEY)."""
+    old_files = {n for n in old_files if not reserved_file(n)}     # (the add-on's own files: never removed)
     for n in sorted(old_files - written):
         _unregister_file(stem(n))
         _strip_gds([f"{stem(n)}.o"])
@@ -740,6 +951,14 @@ def _finish(sc, PF, old_files, written, rec, names, fixed_lists, uses, aname, me
     PF.CURRENT["fixed"] = fixed_lists
     if level_obj.get(aname):
         PF.CURRENT["level_files"][aname] = [o[:-2] for o in level_obj[aname]]
+    try:
+        if sorted(written) != [str(x) for x in (sc.get(WRITTEN_KEY) or [])]:
+            if written:
+                sc[WRITTEN_KEY] = sorted(written)
+            elif WRITTEN_KEY in sc:
+                del sc[WRITTEN_KEY]
+    except (TypeError, AttributeError, RuntimeError, KeyError):
+        pass
     PF.record_particles(sc, rec, names, fixed_lists)
 
 
@@ -970,7 +1189,8 @@ def none_unit(scene, objs, pfx=""):
     """The active level's groups in no part file (this export's, else made here; None when it has none)."""
     from .. import project_file as PF
     from ..collections import _active_level_col, level_name
-    aname = level_name(_active_level_col(scene))
+    col = _active_level_col(scene)
+    aname = level_name(col)
     hit = (PF.CURRENT.get("none") or {}).get(aname)
     if hit is not None:
         return hit
@@ -982,7 +1202,7 @@ def none_unit(scene, objs, pfx=""):
     if not gs:
         return None
     from .. import particles_lib as L
-    u = Unit(scene, L.library(), gs, f"level {aname}", f"{aname}-part")
+    u = Unit(scene, L.library(), gs, f"level {aname}", f"{aname}-part", names=none_names(scene, col, gs))
     if u.errors:
         raise RuntimeError(f"Particles: {u.label}: " + "; ".join(u.errors[:4]))
     return u

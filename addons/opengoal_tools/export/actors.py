@@ -205,6 +205,24 @@ def _game_copies(scene, level_objs, out):
         log(f"  [particles] {a['lump'].get('name', '?')}  art-name {gc.names[g]} (the level's copy of {g})")
 
 
+def _blend_names(scene, level_objs, out):
+    """Part-spawners on This .blend's particles naming a group in no part file: art-name the level's name of it
+    (<level nick>-<group>: each level writes its own copy, particles_export.level_group_name)."""
+    from .particles_export import level_none_map
+    m = level_none_map(scene)
+    if not m:
+        return
+    for a in out:
+        if a.get("_db_etype") != "part-spawner":
+            continue
+        an = (a.get("lump") or {}).get("art-name")
+        g = an[-1] if isinstance(an, list) and an else an
+        if not isinstance(g, str) or g not in m:
+            continue
+        a["lump"]["art-name"] = ["string", m[g]]
+        log(f"  [particles] {a['lump'].get('name', '?')}  art-name {m[g]} (the level's {g}: no part file)")
+
+
 def collect_actors(scene, depsgraph=None):
     """Build actor list from ACTOR_ empties.
 
@@ -650,6 +668,7 @@ def collect_actors(scene, depsgraph=None):
 
     out += _extra_actors
     _game_copies(scene, level_objs, out)
+    _blend_names(scene, level_objs, out)
 
     # ── Checkpoint trigger actors ─────────────────────────────────────────────
     # CHECKPOINT_ empties with Trigger on (or a linked volume) export as two things:

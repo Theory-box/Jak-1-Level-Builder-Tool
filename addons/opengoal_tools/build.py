@@ -824,11 +824,19 @@ def write_level_files(name, scene, depsgraph=None, state=None, navmesh=True):
     _apply_engine_patches()
     from .project_settings import apply as _apply_project
     _apply_project(scene)
+    # file names the level's own files would share with another level / custom actor / part file (export.paths)
+    from .export import paths as _paths
+    from .collections import _active_level_col as _alc0
+    _stem = getattr(_paths, "stem_clashes", None)
+    _stems = _stem(name, _alc0(scene)) if _stem is not None else []
+    if _stems:
+        raise RuntimeError("File name clash: " + "; ".join(_stems[:3]))
     from . import project_file as _pf0
     _pf0.adopt_renamed(scene)          # (this .blend's sections under a former name: their files go first)             # Level > Project Settings (game-info / save / pckernel lines)
     _clean_orphaned_vol_links(scene)
     _export_particles(scene)
     actors    = collect_actors(scene, depsgraph)
+    state["aid_count"] = len(actors)   # (Export all levels: each level's actor id range for entity.gc)
     ambients  = collect_ambients(scene)
     spawns    = collect_spawns(scene)
     ags       = needed_ags(actors)
@@ -949,7 +957,6 @@ def _bg_compile(times, boot_cp=None):
 
 
 _PLAY_STATE = {"done":False, "error":None, "status":""}
-_QUICK_EXPORT_STATE = {"done": False, "status": "", "error": None, "ok": False}
 _BUILD_PLAY_STATE  = {"done": False, "status": "", "error": None, "ok": False}
 
 
@@ -1052,82 +1059,6 @@ def _bg_play(name, cp_name, boot_wait=4.0, listener_wait=1.0, booted_cp=None):
 
 
 # ── Waypoint operators ────────────────────────────────────────────────────────
-
-
-
-def write_quick_files(name, scene, depsgraph=None, state=None):
-    """Quick Level Export's files: this level's own (.jsonc, .gd, level code; the GLB is exported
-    first). Shared files are not touched: level-info.gc (checkpoints / load boundaries), entity.gc
-    (nav-mesh entries; only the custom-nav system's fixed hook is ensured), game.gp (except the level's
-    custom-nav line). (Main thread.)"""
-    state = state if state is not None else {}
-    state["status"] = "Collecting scene..."
-    _clean_orphaned_vol_links(scene)
-    _export_particles(scene)         # (part files: game.gp / GAME.CGO lines too; an always-loaded change needs a reboot)
-    actors   = collect_actors(scene, depsgraph)
-    ambients = collect_ambients(scene)
-    spawns   = collect_spawns(scene)
-    ags      = needed_ags(actors)
-    extras   = needed_extras_ags(actors)
-    from .export.actors_export import level_ags as _ca_ags
-    extras   = extras + [g for g in _ca_ags(scene, _level_objects(scene)) if g not in extras]
-    tpages   = needed_tpages(actors)
-    code_deps = needed_code(actors)  # still needed for DGO .o injection
-    cam_actors, trigger_actors = collect_cameras(scene)
-
-    state["status"] = "Writing level files..."
-    base_id = int(_get_level_prop(scene, "og_base_id", 10000))
-    aggro_actors  = collect_aggro_triggers(scene)
-    custom_actors = collect_custom_triggers(scene)
-    write_jsonc(name, actors, ambients, cam_actors + trigger_actors + aggro_actors + custom_actors + collect_task_triggers(scene), base_id, scene=scene)
-    write_nav_gc(name, scene)
-    from .export.particles_export import write_level_part, level_part_written as _lpw
-    from .export.paths import part_stem as _part_stem
-    write_level_part(name, scene)
-    write_gd(name, ags, code_deps, tpages, scene=scene, extras_ags=extras)
-    # (the .gd lists <level>-nav.o / <level>-part.o when the -nav.gc / -part.gc exists: game.gp's goal-src line for
-    # it must follow, else (mi) can't build the DGO; only this level's game.gp block is rewritten, only then)
-    from .export.navmesh import nav_gc_path as _ngp
-    try:
-        _gp = _game_gp().read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        _gp = None
-    if _gp is not None and (_ngp(name).exists() != (f'(goal-src "levels/{name}/{name}-nav.gc"' in _gp)
-                            or _lpw(name) != (f'(goal-src "levels/{name}/{_part_stem(name)}.gc"' in _gp)):
-        patch_game_gp(name, code_deps, scene=scene)
-    _lv_objs = _level_objects(scene)
-    from .export.level_tools import ensure_level_tools
-    ensure_level_tools()          # shared code: only written when missing / changed
-    if nav_system(scene) == "CUSTOM":
-        # custom-nav: entity.gc's fixed hook (after a switch from the entity.gc system too; only
-        # written when missing)
-        patch_entity_gc([], scene, {})
-    from .export.edited import ensure_shared
-    ensure_shared(scene, _lv_objs)
-    from .export.shared_code import sync as _sync_shared
-    _sync_shared()
-    write_gc(name, has_triggers=bool(trigger_actors), has_aggro_triggers=bool(aggro_actors), has_custom_triggers=bool(custom_actors), scene=scene)
-    from . import pov as _pov
-    _pov.write_global(scene, _pov.project_groups(scene))   # (camera animations: GAME.CGO, only when changed)
-
-
-def _bg_quick_export(name, boot_cp=None):
-    """Quick Level Export's compile: (mi) re-extracts the GLB, repacks the DGO, skips unchanged .gc files
-    (its files are written on the main thread: write_quick_files)."""
-    state = _QUICK_EXPORT_STATE
-    try:
-        _write_boot_cp(state, boot_cp)
-        _restart_goalc_if_types_changed(state)
-        if not _compile(state, "level only"):
-            return
-
-        state["ok"] = True
-        state["status"] = f"Done! Reload your level in-game. ({LAST_COMPILE['summary']})"
-    except Exception as e:
-        state["error"] = str(e)
-    finally:
-        state["done"] = True
-
 
 
 

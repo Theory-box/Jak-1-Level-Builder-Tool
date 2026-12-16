@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from .fileio import atomic_write, write_text_keep
+from .fileio import atomic_write, write_text_keep, read_text as _read_text
 
 import bpy, os, re, json, math, mathutils
 from .. import boundary_viz as _bviz
@@ -437,7 +437,7 @@ def write_gc(name, has_triggers=False, has_aggro_triggers=False, has_custom_trig
     # init/go references, since those contain the base name as a prefix.
     for _base in (*_TRIGGER_ETYPES, "point-in-planes?"):
         new_text = new_text.replace(_base, f"{_pfx}-{_base}")
-    old_text = p.read_text(encoding="utf-8") if p.exists() else ""
+    old_text = _read_text(p) if p.exists() else ""
     from .paths import OBS_MARK
     if old_text and OBS_MARK not in old_text[:1024]:
         log(f"  [write_gc] WARNING: {p.name} wasn't written by the addon; overwritten "
@@ -959,7 +959,7 @@ def patch_level_info(name, spawns, scene=None):
              f"       :run-packages '()\n"
              f"       :wait-for-load {_wait_load}))\n"
              f"\n(cons! *level-load-list* '{name})\n")
-    txt = p.read_text(encoding="utf-8")
+    txt = _read_text(p)
     from ..export_filter import allowed as _allowed
     _keep_settings, _keep_cps = _allowed("level_settings", scene), _allowed("checkpoints", scene)
     if not (_keep_settings or _keep_cps):
@@ -1075,6 +1075,17 @@ def _make_static_boundary(b, level):
 _LB_BEGIN = ";; ===== OG CUSTOM BOUNDARIES: {n} ====="
 _LB_END   = ";; ===== END OG CUSTOM BOUNDARIES: {n} ====="
 
+
+def strip_lb_block(txt, name):
+    """load-boundary-data.gc text without level `name`'s block (its blank lines before it too: the block
+    appended again brings its own). Then self-heals blank lines piled up before any block by older
+    versions (each export of a block that wasn't the last one added one) down to one."""
+    begin = re.escape(_LB_BEGIN.format(n=name))
+    end = re.escape(_LB_END.format(n=name))
+    txt = re.sub(rf"\n*{begin}.*?{end}[ \t]*(?:\n|$)", "\n", txt, flags=re.DOTALL)
+    return re.sub(r"\n{3,}(?=;; ===== OG CUSTOM BOUNDARIES: )", "\n\n", txt)
+
+
 def patch_load_boundaries(name, boundaries, scene=None):
     """Insert/replace this level's load boundaries in load-boundary-data.gc.
 
@@ -1088,12 +1099,12 @@ def patch_load_boundaries(name, boundaries, scene=None):
     if not p.exists():
         log(f"WARNING: {p} not found — skipping load boundaries")
         return
-    txt = p.read_text(encoding="utf-8")
+    txt = _read_text(p)
 
     begin = _LB_BEGIN.format(n=name)
     end   = _LB_END.format(n=name)
-    # Strip any existing block for this level.
-    txt = re.sub(rf"\n{re.escape(begin)}.*?{re.escape(end)}\n", "\n", txt, flags=re.DOTALL)
+    # Strip any existing block for this level (+ blank lines older versions piled up).
+    txt = strip_lb_block(txt, name)
 
     if boundaries:
         entries = "\n        ".join(_make_static_boundary(b, name) for b in boundaries)

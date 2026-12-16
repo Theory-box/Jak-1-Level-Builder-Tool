@@ -1273,7 +1273,25 @@ def ring(n=64):
     return img
 
 
+_PNG: dict = {}
+
+
 def read_png(path):
+    """read_png_file, cached by (path, mtime): the decode runs per byte for filtered rows (a draw asks again)."""
+    import os
+    try:
+        key = (str(path), os.stat(path).st_mtime_ns)
+    except OSError:
+        return None
+    if key in _PNG:
+        return _PNG[key]
+    if len(_PNG) > 64:
+        _PNG.clear()
+    img = _PNG[key] = read_png_file(path)
+    return img
+
+
+def read_png_file(path):
     """An 8-bit RGB / RGBA / grey(+alpha) / palette PNG (not interlaced) -> RGBA float32 (rows top first); None if
     it can't be read. (No bpy: safe from a draw callback.)"""
     import zlib

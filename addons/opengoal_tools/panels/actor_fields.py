@@ -87,11 +87,17 @@ def _refresh_variant_preview(context, obj, key):
     """A new variant can have its own model / offset: rebuild the preview
     (when preview models are on)."""
     from .. import model_preview as _mp
-    if not obj.name.startswith("ACTOR_") or not _mp.previews_on():
+    if not obj.name.startswith("ACTOR_"):
         return
     etype = obj.name.split("_", 2)[1]
     vf = _db.variant_field(etype)
     if not vf or vf.get("key") != key:
+        return
+    from .. import custom_actors as _ca
+    a = _ca.actor_by_name(context.scene, etype)
+    if a is not None and abs(obj.empty_display_size - float(obj.get(_ca.AUTO_SIZE_KEY, _ca.OLD_AUTO_SIZE))) <= 1e-4:
+        _ca.size_placed_empty(a, obj)           # (at its automatic size: the new variant's; set by hand: kept)
+    if not _mp.previews_on():
         return
     if "_og_preview_offset_ovr" in obj:
         del obj["_og_preview_offset_ovr"]

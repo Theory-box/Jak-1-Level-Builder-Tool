@@ -197,7 +197,8 @@ def blend_section(scene, sec=None):
     sec["file"] = bpy.data.filepath.replace("\\", "/")
     sec["updated"] = time.strftime("%Y-%m-%d %H:%M")
     from .collections import _all_level_collections, level_name
-    mine = {level_name(c) for c in _all_level_collections(scene)}
+    # (the levels of every scene under this name: a scene's export keeps the other scenes' level records)
+    mine = {level_name(c) for s in blend_scenes(scene) for c in _all_level_collections(s)}
     sec["levels"] = {k: v for k, v in (sec.get("levels") or {}).items() if k in mine}
     ca = {}
     # (the .blend's other scenes under the same name too: their actors' build lines are this section's)
@@ -255,9 +256,17 @@ def level_record(scene, name, actors=(), spawns=(), boundaries=(), navmesh=(), c
             "folders": [f"custom_assets/jak1/levels/{name}", f"goal_src/jak1/levels/{name}"]}
 
 
-def _remove_group_files(group):
+def _own_task_group(scene):
+    try:
+        from . import tasks as T
+        return T.group_name(scene)
+    except Exception:
+        return None
+
+
+def _remove_group_files(group, scene=None):
     """A former name's files: lt-moods- / lt-mood-funcs- / lt-oceans-<group>.gc (and their game.gp / GAME.CGO
-    lines), its task group."""
+    lines), its task group (not when it is this scene's own task group: its Tasks group name set to it)."""
     from .export.moods_export import LT_DIR, _DGO_GAME
     from .export.paths import _goal_src, _game_gp
     from .export.fileio import rewrite
@@ -269,6 +278,8 @@ def _remove_group_files(group):
     for p in (_game_gp(), _goal_src().joinpath(*_DGO_GAME)):
         if p.exists():
             rewrite(p, lambda t: "".join(l for l in t.splitlines(True) if not any(f"{n}." in l for n in names)))
+    if scene is not None and _own_task_group(scene) == group:
+        return
     try:
         from .export.tasks_export import remove_group
         remove_group(group)
@@ -277,11 +288,14 @@ def _remove_group_files(group):
 
 
 def _remove_part_files(names):
-    """A former name's part files (lt-part-<file>.gc, their game.gp / GAME.CGO lines and .gd entries)."""
+    """A former name's part files (lt-part-<file>.gc, their game.gp / GAME.CGO lines and .gd entries); never the
+    add-on's own lt-part- files (particles_export.reserved_file)."""
     if not names:
         return
     from .export import particles_export as PE
     for n in names:
+        if PE.reserved_file(n):
+            continue
         try:
             PE._unregister_file(PE.stem(n))
             PE._strip_gds([f"{PE.stem(n)}.o"])
@@ -289,24 +303,51 @@ def _remove_part_files(names):
             _log(f"[project] part file {n}: {e}")
 
 
+def _same_file(a, b):
+    try:
+        return os.path.normcase(os.path.normpath(str(a))) == os.path.normcase(os.path.normpath(str(b)))
+    except (TypeError, ValueError):
+        return False
+
+
+def _adoptable(scene, data=None):
+    """Names of the sections that are this .blend's former ones: written by this very file (Name in project
+    changed), or by a .blend that is gone whose levels are all this .blend's (Save As / moved, the old file
+    deleted). Never a section of another scene of this .blend (its own name), never another .blend's: a .blend still
+    on disk keeps its section (Save As with the old one kept: the shared levels stop the export instead)."""
+    me = project_name(scene)
+    if not me or not bpy.data.filepath:
+        return []
+    data = data or load()
+    mine = bpy.data.filepath.replace("\\", "/")
+    from .collections import _all_level_collections, level_name
+    my_levels = {level_name(c) for s in bpy.data.scenes for c in _all_level_collections(s)}
+    scene_names = {project_name(s) for s in bpy.data.scenes} - {""}
+    out = []
+    for k, v in (data.get("blends") or {}).items():
+        if k == me or k in scene_names or not isinstance(v, dict):
+            continue
+        f = str(v.get("file") or "")
+        if not f:
+            continue
+        if _same_file(f, mine):
+            out.append(k)
+        elif not os.path.exists(f) and v.get("levels") and set(v["levels"]) <= my_levels:
+            out.append(k)
+    return out
+
+
 def adopt_renamed(scene):
-    """This .blend under a new name (Name in project changed / the file renamed with its name): the
-    sections of the same .blend file under other names are its old ones: their files (named after the old
-    name) are removed and the sections dropped, so the old and new names don't define the same things."""
+    """This .blend under a new name (Name in project changed / the file renamed with its name): its former
+    sections (_adoptable) are its old ones: their files (named after the old name) are removed and the sections
+    dropped, so the old and new names don't define the same things."""
     me = project_name(scene)
     p = path()
     if not me or p is None or not p.exists() or not bpy.data.filepath:
         return []
-    mine = bpy.data.filepath.replace("\\", "/")
-    from .collections import _all_level_collections, level_name
-    my_levels = {level_name(c) for c in _all_level_collections(scene)}
-    # its old name, or a copy of it (Save As: every level of that section is one of this .blend's): the
-    # project can only hold one of them, the one exported last
-    old = [k for k, v in (load().get("blends") or {}).items()
-           if k != me and isinstance(v, dict)
-           and (v.get("file") == mine or (v.get("levels") and set(v["levels"]) <= my_levels))]
+    old = _adoptable(scene)
     for k in old:
-        _remove_group_files(k)
+        _remove_group_files(k, scene)
         _remove_part_files(((load().get("blends") or {}).get(k) or {}).get("part_files") or {})
         # (its custom actors this .blend no longer has: their build lines would stay, claimed by no section)
         _drop_stale_actors(scene, ((load().get("blends") or {}).get(k) or {}).get("custom_actors") or {}, old)
@@ -324,6 +365,103 @@ def _drop_stale_actors(scene, before=None, skip=()):
     except Exception as e:
         _log(f"[project] former custom actors' build lines not checked: {e}")
         return []
+
+
+def foreign_files(scene, levels=None):
+    """[(owner, text)]: what an export of these levels (names; None: every level of the scene) would overwrite or
+    remove that the project file gives to another section: the files of this .blend's former names (_adoptable:
+    removed), levels of another .blend / the user section (their folders), custom actors placed in them whose name /
+    art group is another .blend's (its build line and model). The export asks first (group A's popup)."""
+    out = []
+    try:
+        data = load()
+        from .export.paths import _goal_src
+        from .export.moods_export import LT_DIR
+        gs = _goal_src()
+    except Exception:
+        return out
+
+    def add(owner, text):
+        if (owner, text) not in out:
+            out.append((owner, text))
+    task_group = _own_task_group(scene)
+    adopt = _adoptable(scene, data)
+    for k in adopt:
+        sec = (data.get("blends") or {}).get(k) or {}
+        stems = [f"lt-moods-{k}", f"lt-mood-funcs-{k}", f"lt-oceans-{k}"]
+        if k != task_group:
+            stems.append(f"lt-tasks-{k}")
+        try:
+            from .export.particles_export import stem as _pstem, reserved_file
+            stems += [_pstem(f) for f in (sec.get("part_files") or {}) if not reserved_file(f)]
+        except Exception:
+            pass
+        for s in stems:
+            f = gs / LT_DIR / f"{s}.gc"
+            if f.exists():
+                add(k, f"{f.name}: a file of '{k}', a former name of this .blend: removed")
+    from .collections import _all_level_collections, level_name, _level_objects
+    cols = {level_name(c): c for c in _all_level_collections(scene)}
+    names = list(cols) if levels is None else [n for n in levels if n]
+    u = used_by_others(scene, data)
+    # (every other section with the level, not only the last one used_by_others keeps; never a former name's)
+    lvl_owners = {}
+    for owner, sec in others(scene, data).items():
+        if owner in adopt:
+            continue
+        for ln in (sec.get("levels") or {}):
+            lvl_owners.setdefault(ln, []).append(owner)
+    for ln in names:
+        if ln not in lvl_owners:
+            continue
+        for owner in lvl_owners[ln]:
+            add(owner, f"level {ln}: a level of '{owner}': its folders (custom_assets/jak1/levels/{ln}, "
+                       f"goal_src/jak1/levels/{ln}) would be overwritten")
+        col = cols.get(ln)
+        if col is None:
+            continue
+        try:
+            from .export.actors_export import level_models
+            from . import custom_actors as CA
+            for n in level_models(scene, _level_objects(scene, col)):
+                a = CA.actor_by_name(scene, n)
+                for x in dict.fromkeys([n] + (CA.art_names(a) if a is not None else [])):
+                    if x in u["custom_actors"]:
+                        o2 = u["custom_actors"][x]
+                        add(o2, f"custom actor {x}: one of '{o2}': its build line / model ({x}.glb) would be "
+                                f"overwritten")
+        except Exception as e:
+            _log(f"[project] custom actors of level {ln} not checked: {e}")
+    return out
+
+
+_FOREIGN: dict = {}
+
+
+def foreign_files_cached(scene):
+    """foreign_files of the active level for panel draws: kept while this .blend's name, the project file (its
+    mtime) and the active level stay the same, looked at again after 2 s at most (files on disk)."""
+    try:
+        p = path()
+        pm = p.stat().st_mtime_ns if p is not None and p.exists() else None
+    except OSError:
+        p, pm = None, None
+    try:
+        from .collections import _active_level_col, level_name
+        ln = level_name(_active_level_col(scene))
+    except Exception:
+        ln = ""
+    key = (getattr(scene, "name", ""), project_name(scene), str(p), pm, ln, bpy.data.filepath)
+    now = time.monotonic()
+    if _FOREIGN.get("key") == key and now - _FOREIGN.get("t", -10.0) < 2.0:
+        return _FOREIGN["v"]
+    try:
+        v = foreign_files(scene, [ln] if ln else []) if p is not None else []
+    except Exception as e:
+        _log(f"[project] files of other .blends not checked: {e}")
+        v = []
+    _FOREIGN.update(key=key, t=now, v=v)
+    return v
 
 
 def _pov_groups(scene):
@@ -359,6 +497,8 @@ def levels_placing(scene, actor):
 
 PART_FLOOR, PART_MAX = 2969, 3584       # the game's particle ids end at 2968; *part-id-table* holds 3584
 GROUP_FLOOR, GROUP_MAX = 709, 1024      # groups end at 708; *part-group-id-table* holds 1024
+# (part-group-pointer? in the same file tests a pointer against the table's first 1024 entries, written as a number)
+GROUP_POINTER_HINT = "and part-group-pointer?'s (&-> v1-0 1024) there: the table's size too"
 # (PART_MAX / GROUP_MAX: the game's table sizes, the defaults; an engine with bigger tables: the project's
 # "user" section "part_table_size" / "group_table_size" (Level > Project Settings), read by table_sizes())
 
@@ -582,18 +722,23 @@ def file_blocks(scene, needs, data=None, fixed=None, mine=True):
     return out
 
 
-def fixed_id_clashes(scene, fixed, data=None):
+def fixed_id_clashes(scene, fixed, data=None, level=None):
     """Ids set by hand on this .blend's groups / particles (fixed: {"parts": {id: what}, "groups": {id: what}})
     that the game uses, are past the table, or fall in another .blend's levels / part files / set ids (or the user
-    section's levels). [text]"""
+    section's levels), or in this .blend's other levels' ranges (not `level`'s: the exported one, its range is given
+    again avoiding them; the others keep theirs until exported again). [text]"""
     data = data or load()
     me = project_name(scene)
     tops = table_sizes(data)
     out = []
+    own = ((data.get("blends") or {}).get(me) or {}) if me else {}
     for kind, floor, top in (("parts", PART_FLOOR, tops[0]), ("groups", GROUP_FLOOR, tops[1])):
         other = {k: v for k, v in data.items() if k != "blends"}
         other["blends"] = {k: v for k, v in (data.get("blends") or {}).items() if k != me}
-        used = _ranges(scene, None, kind, data=other)
+        if isinstance(own, dict) and own.get("levels"):
+            # (only the levels: this .blend's part file blocks / set ids are the ones being given now)
+            other["blends"][me] = {"levels": {k: v for k, v in own["levels"].items() if k != level}}
+        used = _ranges(scene, level, kind, data=other)
         word = "particle" if kind == "parts" else "group"
         for i, what in sorted((fixed.get(kind) or {}).items()):
             if i < floor:
@@ -643,6 +788,8 @@ def record_level(scene, name, record):
     """After a level's export: its record and the .blend's blend-wide part, in its section."""
     me = project_name(scene)
     if not me:
+        CURRENT.pop("copies", None)
+        CURRENT.pop("none", None)
         return None
     adopt_renamed(scene)
     _drop_stale_actors(scene)             # (before blend_section rewrites its custom actors)
@@ -651,7 +798,12 @@ def record_level(scene, name, record):
         sec = blend_section(scene, sec)
         sec["levels"][name] = record
         return sec
-    return update_section(me, fn)
+    try:
+        return update_section(me, fn)
+    finally:
+        # (the export's game group copies / no-file groups: not kept past it, the audit / panels make their own)
+        CURRENT.pop("copies", None)
+        CURRENT.pop("none", None)
 
 
 def record_blend(scene):
@@ -678,10 +830,19 @@ def others(scene=None, data=None):
 def used_by_others(scene=None, data=None):
     """{"levels": {name: (owner, record)}, "indexes": {index: name}, "nicks": {nick: name},
     "aids": [(base, count, name)], "custom_actors": {name: owner}, "moods" / "mood_functions" / "oceans":
-    {name: owner}, "tasks": {id: owner}} of the other .blends and the user section."""
+    {name: owner}, "tasks": {id: owner}} of the other .blends and the user section. This .blend's former names
+    (_adoptable: adopted by its next export) aren't others: a Name in project change didn't make its own levels
+    another .blend's (the export's hard stop)."""
     out = {"levels": {}, "indexes": {}, "nicks": {}, "aids": [], "custom_actors": {}, "moods": {},
            "mood_functions": {}, "oceans": {}, "tasks": {}}
+    data = data or load()
+    try:
+        skip = set(_adoptable(scene, data))       # (scene None: the context scene, like others())
+    except Exception:
+        skip = set()
     for owner, sec in others(scene, data).items():
+        if owner in skip:
+            continue
         for ln, r in (sec.get("levels") or {}).items():
             r = r if isinstance(r, dict) else {}
             out["levels"][ln] = (owner, r)
@@ -711,7 +872,9 @@ def _others_safe(scene):
     same: panels ask for it on every redraw. Read only (shared between callers)."""
     try:
         p = path()
-        key = (project_name(scene), str(p), p.stat().st_mtime_ns if p is not None and p.exists() else None)
+        # (bpy.data.filepath: which sections are this .blend's former names, _adoptable)
+        key = (project_name(scene), str(p), p.stat().st_mtime_ns if p is not None and p.exists() else None,
+               bpy.data.filepath)
     except Exception:
         key = None
     if key is not None and _OTHERS.get("key") == key:
@@ -862,6 +1025,8 @@ class OG_OT_ProjectPartTables(bpy.types.Operator):
         g.label(text="Bigger only if your engine's tables are bigger:", icon="INFO")
         g.label(text="change *part-id-table* / *part-group-id-table* in", icon="BLANK1")
         g.label(text="engine/gfx/sprite/sparticle/sparticle-launcher.gc to match", icon="BLANK1")
+        if self.groups > GROUP_MAX:
+            g.label(text=GROUP_POINTER_HINT, icon="BLANK1")
 
     def execute(self, ctx):
         if set_table_sizes(self.parts, self.groups) is None:
@@ -906,6 +1071,8 @@ def draw(layout, scene):
     if (tp, tg) != (PART_MAX, GROUP_MAX):
         g = layout.column(); g.enabled = False; g.scale_y = 0.7
         g.label(text="Change *part-id-table* / *part-group-id-table* in sparticle-launcher.gc to match", icon="INFO")
+        if tg > GROUP_MAX:
+            g.label(text=GROUP_POINTER_HINT, icon="BLANK1")
     # Database additions (the user section's "db_additions": every .blend of the project)
     r = layout.row(align=True)
     r.prop(ps, "db_additions")

@@ -16,7 +16,7 @@ Every file is only written when its content changed.
 """
 from __future__ import annotations
 
-from .fileio import atomic_write, write_text_keep
+from .fileio import atomic_write, write_text_keep, read_text as _read_text
 
 from ..collections import is_actor
 import json
@@ -356,7 +356,7 @@ def _write_texts(scene, group):
                       json.dumps({f"{k:x}": v for k, v in sorted(strings.items())}, indent=2, ensure_ascii=False) + "\n")
     gp = _data() / "game" / "assets" / "jak1" / "game_text.gp"
     if gp.exists():
-        txt = gp.read_text(encoding="utf-8")
+        txt = _read_text(gp)
         entry = f'"game/assets/jak1/text/{_text_json_name(group)}"'
         if entry not in txt:
             new = txt.replace('"game/assets/jak1/text/game_custom_text_en-US.json"',

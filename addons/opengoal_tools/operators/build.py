@@ -14,8 +14,8 @@ from bpy.props import (StringProperty, BoolProperty, IntProperty,
 from bpy.types import Operator
 from ..export import _lname, log, export_glb
 from ..build import (
-    _BUILD_STATE, _PLAY_STATE, _QUICK_EXPORT_STATE, _BUILD_PLAY_STATE, kill_gk, launch_gk, _bg_compile, write_quick_files,
-    _bg_play, _bg_quick_export, _bg_build_and_play, write_level_files, patch_entity_gc, _bg_compile,
+    _BUILD_STATE, _PLAY_STATE, _BUILD_PLAY_STATE, kill_gk, launch_gk, _bg_compile,
+    _bg_play, _bg_build_and_play, write_level_files, patch_entity_gc,
     _file_times, LAUNCH,
 )
 from .. import model_preview as _mp
@@ -37,9 +37,8 @@ def _booted_cp(ctx):
 
 
 def compile_running() -> bool:
-    """An Export & Compile / Quick Level Export / Export, Build & Play compile is under way."""
-    return any(st.get("status") and not st.get("done") for st in (_BUILD_STATE, _QUICK_EXPORT_STATE,
-                                                                   _BUILD_PLAY_STATE))
+    """An Export & Compile (all levels too) / Export, Build & Play compile is under way."""
+    return any(st.get("status") and not st.get("done") for st in (_BUILD_STATE, _BUILD_PLAY_STATE))
 
 
 def _busy(op):
@@ -111,33 +110,9 @@ class _BuildWatch:
         return {"PASS_THROUGH"}
 
     def cancel(self, ctx):
-        ctx.window_manager.event_timer_remove(self._timer)
+        if self._timer is not None:       # (None: the Files of other .blends dialog was cancelled)
+            ctx.window_manager.event_timer_remove(self._timer)
         ctx.workspace.status_text_set(None)
-
-
-class OG_OT_ExportBuild(_BuildWatch, Operator):
-    bl_idname = "og.export_build"
-    bl_label  = "Export & Build"
-    bl_description = "Export GLB, write all level files, compile with GOALC"
-
-    def execute(self, ctx):
-        name = _lname(ctx)
-        if not name:
-            self.report({"ERROR"}, "Enter a level name first"); return {"CANCELLED"}
-        if len(name) > 10:
-            self.report({"ERROR"}, f"Level name '{name}' is {len(name)} chars — max 10"); return {"CANCELLED"}
-        if _busy(self):
-            return {"CANCELLED"}
-        times = _file_times()
-        if not _write_main(self, ctx, name, write_level_files, {}):
-            return {"CANCELLED"}
-        _BUILD_STATE.clear()
-        _BUILD_STATE.update({"done":False,"status":"Starting...","error":None,"ok":False})
-        threading.Thread(target=_bg_compile, args=(times, _boot_cp(ctx)), daemon=True).start()
-        wm = ctx.window_manager
-        self._timer = wm.event_timer_add(0.5, window=ctx.window)
-        wm.modal_handler_add(self)
-        return {"RUNNING_MODAL"}
 
 
 def _check_name(op, name):
@@ -148,14 +123,164 @@ def _check_name(op, name):
     return True
 
 
-class OG_OT_ExportOnly(Operator):
-    bl_idname = "og.export_only"
-    bl_label  = "Only Export"
-    bl_description = "Export the GLB and write all of this level's files, without compiling"
+def _all_levels(ctx):
+    """Build & Play > All levels: Export & Compile / Only Export act on every level of the .blend."""
+    return bool(getattr(ctx.scene.og_props, "og_all_levels", False))
+
+
+def _export_names(ctx, all_levels):
+    """The level names an export writes: every level's (All levels) or the active one's."""
+    if not all_levels:
+        name = _lname(ctx)
+        return [name] if name else []
+    from ..collections import _all_level_collections, level_name
+    return [n for n in (level_name(c) for c in _all_level_collections(ctx.scene)) if n]
+
+
+def _others_level(op, ctx, names):
+    """Hard stop: a level of another .blend of the project (og-project.jsonc) is never exported from this
+    one (its folders / shared entries would be overwritten). True after reporting it."""
+    from .. import project_file as _pf
+    try:
+        theirs = _pf._others_safe(ctx.scene)["levels"]
+    except Exception:
+        return False
+    hit = [n for n in names if n in theirs]
+    if hit:
+        op.report({"ERROR"}, f"Level '{hit[0]}' is a level of '{theirs[hit[0]][0]}' (another .blend of the project): "
+                             "not exported. (This .blend a copy of it? Level > Project Settings > Name in project)")
+        return True
+    return False
+
+
+def _start_compile(op, ctx, times):
+    """The build thread (mi) + the operator's modal watch (_BuildWatch)."""
+    _BUILD_STATE.clear()
+    _BUILD_STATE.update({"done": False, "status": "Starting...", "error": None, "ok": False})
+    threading.Thread(target=_bg_compile, args=(times, _boot_cp(ctx)), daemon=True).start()
+    wm = ctx.window_manager
+    op._timer = wm.event_timer_add(0.5, window=ctx.window)
+    wm.modal_handler_add(op)
+    return {"RUNNING_MODAL"}
+
+
+def _export_all(op, ctx, compile_after):
+    """Export every level of this .blend (each one active in turn: the collectors read the active level), entity.gc
+    once with every level's nav-meshes, then compile once (compile_after) or not (Only Export)."""
+    from ..collections import _all_level_collections
+    props = ctx.scene.og_props
+    levels = _all_level_collections(ctx.scene)
+    if not levels:
+        op.report({"ERROR"}, "No level in this file"); return {"CANCELLED"}
+    if compile_after and _busy(op):
+        return {"CANCELLED"}
+    if _others_level(op, ctx, _export_names(ctx, True)):
+        return {"CANCELLED"}
+    prev = props.active_level
+    times = _file_times()
+    navmesh, done, ranges = [], [], {}
+    col = levels[0]
+    try:
+        for col in levels:
+            props.active_level = col.name
+            name = _lname(ctx)
+            if not _check_name(op, name):
+                return {"CANCELLED"}
+            _export_glb(op, ctx, name)
+            st = {}
+            navmesh += write_level_files(name, ctx.scene, ctx.evaluated_depsgraph_get(), st, navmesh=False)
+            done.append(name)
+            # (the level's real actor count: its id range for entity.gc's nav-mesh cases)
+            ranges[name] = (int(col.get("og_base_id", 10000)), st.get("aid_count", 4096))
+        patch_entity_gc(navmesh, ctx.scene, ranges)  # every level's nav-meshes, not only the last one's
+    except Exception as e:
+        op.report({"ERROR"}, f"Export of {col.name} failed: {e}"); return {"CANCELLED"}
+    finally:
+        if prev in {c.name for c in levels}:
+            props.active_level = prev
+    log(f"[build] exported {len(done)} level(s): {', '.join(done)}")
+    if not compile_after:
+        op.report({"INFO"}, f"Exported {len(done)} levels (not compiled)")
+        return {"FINISHED"}
+    return _start_compile(op, ctx, times)
+
+
+class _ForeignCheck:
+    """invoke of the export operators: files of other .blends of the project (project_file.foreign_files) this
+    export would overwrite / remove are listed in a dialog first ("Export anyway"); none: runs at once. (A plain
+    mixin, like _BuildWatch.) Each operator declares its own hidden `foreign` (owner \t text, one per line): the
+    mixin's (postponed, string) annotation wasn't registered on the operators."""
+
+    def _names(self, ctx):
+        """The levels this click exports."""
+        return _export_names(ctx, _all_levels(ctx))
+
+    def invoke(self, ctx, event):
+        names = self._names(ctx)
+        if _others_level(self, ctx, names):
+            return {"CANCELLED"}
+        from .. import project_file as _pf
+        fn = getattr(_pf, "foreign_files", None)
+        try:
+            items = list(fn(ctx.scene, names)) if fn is not None else []
+        except Exception as e:
+            log(f"[project] other .blends' files not checked: {e}")
+            items = []
+        if not items:
+            return self.execute(ctx)
+        self.foreign = "\n".join(f"{o}\t{t}".replace("\n", " ") for o, t in items)
+        return ctx.window_manager.invoke_props_dialog(self, width=520, title="Files of other .blends",
+                                                      confirm_text="Export anyway")
+
+    def draw(self, ctx):
+        col = self.layout.column(align=True)
+        col.alert = True
+        for line in self.foreign.split("\n")[:12]:
+            owner, _t, text = line.partition("\t")
+            col.label(text=f"{owner}: {text}" if owner else text, icon="ERROR")
+        n = len(self.foreign.split("\n"))
+        if n > 12:
+            col.label(text=f"... and {n - 12} more")
+        sub = self.layout.row()
+        sub.label(text="These are overwritten / removed by this export", icon="INFO")
+
+
+class OG_OT_ExportBuild(_ForeignCheck, _BuildWatch, Operator):
+    bl_idname = "og.export_build"
+    bl_label  = "Export & Build"
+    bl_description = "Export GLB, write all level files, compile with GOALC (All levels on: every level of the .blend)"
+    foreign: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
 
     def execute(self, ctx):
+        if _all_levels(ctx):
+            return _export_all(self, ctx, True)
         name = _lname(ctx)
         if not _check_name(self, name):
+            return {"CANCELLED"}
+        if _busy(self):
+            return {"CANCELLED"}
+        if _others_level(self, ctx, [name]):
+            return {"CANCELLED"}
+        times = _file_times()
+        if not _write_main(self, ctx, name, write_level_files, {}):
+            return {"CANCELLED"}
+        return _start_compile(self, ctx, times)
+
+
+class OG_OT_ExportOnly(_ForeignCheck, Operator):
+    bl_idname = "og.export_only"
+    bl_label  = "Only Export"
+    bl_description = ("Export the GLB and write all of this level's files, without compiling (All levels on: every "
+                      "level of the .blend)")
+    foreign: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+
+    def execute(self, ctx):
+        if _all_levels(ctx):
+            return _export_all(self, ctx, False)
+        name = _lname(ctx)
+        if not _check_name(self, name):
+            return {"CANCELLED"}
+        if _others_level(self, ctx, [name]):
             return {"CANCELLED"}
         try:
             _export_glb(self, ctx, name)
@@ -166,47 +291,18 @@ class OG_OT_ExportOnly(Operator):
         return {"FINISHED"}
 
 
-class OG_OT_ExportBuildAll(_BuildWatch, Operator):
+class OG_OT_ExportBuildAll(_ForeignCheck, _BuildWatch, Operator):
     bl_idname = "og.export_build_all"
     bl_label  = "Export & Compile All Levels"
     bl_description = "Export every level in this .blend, then compile once with GOALC"
+    foreign: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
+
+    # (kept for the search / scripts: the panel's Export & Compile with All levels on does the same)
+    def _names(self, ctx):
+        return _export_names(ctx, True)
 
     def execute(self, ctx):
-        from ..collections import _all_level_collections
-        props = ctx.scene.og_props
-        levels = _all_level_collections(ctx.scene)
-        if not levels:
-            self.report({"ERROR"}, "No level in this file"); return {"CANCELLED"}
-        if _busy(self):
-            return {"CANCELLED"}
-        prev = props.active_level
-        times = _file_times()
-        navmesh, done, ranges = [], [], {}
-        try:
-            # the collectors read the active level: make each one active in turn
-            for col in levels:
-                props.active_level = col.name
-                name = _lname(ctx)
-                if not _check_name(self, name):
-                    return {"CANCELLED"}
-                _export_glb(self, ctx, name)
-                navmesh += write_level_files(name, ctx.scene, ctx.evaluated_depsgraph_get(), navmesh=False)
-                done.append(name)
-                ranges[name] = (int(col.get("og_base_id", 10000)), 4096)
-            patch_entity_gc(navmesh, ctx.scene, ranges)  # every level's nav-meshes, not only the last one's
-        except Exception as e:
-            self.report({"ERROR"}, f"Export of {col.name} failed: {e}"); return {"CANCELLED"}
-        finally:
-            if prev in {c.name for c in levels}:
-                props.active_level = prev
-        log(f"[build] exported {len(done)} level(s): {', '.join(done)}")
-        _BUILD_STATE.clear()
-        _BUILD_STATE.update({"done": False, "status": "Starting...", "error": None, "ok": False})
-        threading.Thread(target=_bg_compile, args=(times, _boot_cp(ctx)), daemon=True).start()
-        wm = ctx.window_manager
-        self._timer = wm.event_timer_add(0.5, window=ctx.window)
-        wm.modal_handler_add(self)
-        return {"RUNNING_MODAL"}
+        return _export_all(self, ctx, True)
 
 
 class OG_OT_Play(Operator):
@@ -350,70 +446,23 @@ class OG_OT_OpenFile(Operator):
             return {"CANCELLED"}
         return {"FINISHED"}
 
-class OG_OT_QuickExport(Operator):
-    """Export only this level's own files (GLB, .jsonc actors / cameras /
-    settings, .gd, level code) and rebuild. Checkpoints, load boundaries,
-    nav-mesh entries and game.gp (shared files) are left as they are"""
-    bl_idname      = "og.quick_export"
-    bl_label       = "Quick Level Export"
-    bl_description = (
-        "Export this level's GLB, .jsonc (actors, cameras, settings), .gd and level code, then rebuild. "
-        "Doesn't touch checkpoints, load boundaries, nav-mesh entries or game.gp: "
-        "use Export & Compile after changing those or adding a new actor type"
-    )
-    _timer = None
-
-    def execute(self, ctx):
-        name = _lname(ctx)
-        if not name:
-            self.report({"ERROR"}, "Enter a level name first"); return {"CANCELLED"}
-        if len(name) > 10:
-            self.report({"ERROR"}, f"Level name '{name}' is {len(name)} chars — max 10"); return {"CANCELLED"}
-        if _busy(self):
-            return {"CANCELLED"}
-        if not _write_main(self, ctx, name, write_quick_files, {}):
-            return {"CANCELLED"}
-        _QUICK_EXPORT_STATE.clear()
-        _QUICK_EXPORT_STATE.update({"done": False, "status": "Starting...", "error": None, "ok": False})
-        threading.Thread(target=_bg_quick_export, args=(name, _boot_cp(ctx)), daemon=True).start()
-        wm = ctx.window_manager
-        self._timer = wm.event_timer_add(0.5, window=ctx.window)
-        wm.modal_handler_add(self)
-        return {"RUNNING_MODAL"}
-
-    def modal(self, ctx, event):
-        if event.type == "ESC" and event.value == "PRESS" and compile_running():   # stop waiting for the compile
-            from ..build import BUILD_CANCEL
-            BUILD_CANCEL["flag"] = True
-            return {"RUNNING_MODAL"}
-        if event.type == "TIMER":
-            ctx.workspace.status_text_set("OpenGOAL Quick Export: " + _QUICK_EXPORT_STATE.get("status", "Working..."))
-            if _QUICK_EXPORT_STATE.get("done"):
-                ctx.window_manager.event_timer_remove(self._timer)
-                ctx.workspace.status_text_set(None)
-                if _QUICK_EXPORT_STATE.get("error"):
-                    _after_compile(ctx, False)
-                    self.report({"ERROR"}, _QUICK_EXPORT_STATE["error"]); return {"CANCELLED"}
-                self.report({"INFO"}, _QUICK_EXPORT_STATE.get("status") or "Quick export done — load your level in-game")
-                _after_compile(ctx, True)
-                return {"FINISHED"}
-        return {"PASS_THROUGH"}
-
-    def cancel(self, ctx):
-        ctx.window_manager.event_timer_remove(self._timer)
-        ctx.workspace.status_text_set(None)
-
-class OG_OT_ExportBuildPlay(Operator):
+class OG_OT_ExportBuildPlay(_ForeignCheck, Operator):
     bl_idname      = "og.export_build_play"
     bl_label       = "Export, Build & Play"
     bl_description = "Export GLB, write level files, compile with GOALC, then launch the game"
+    foreign: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
     _timer = None
+
+    def _names(self, ctx):
+        return _export_names(ctx, False)       # (the active level only)
 
     def execute(self, ctx):
         name = _lname(ctx)
         if not _check_name(self, name):
             return {"CANCELLED"}
         if _busy(self):
+            return {"CANCELLED"}
+        if _others_level(self, ctx, [name]):
             return {"CANCELLED"}
         times = _file_times()
         if not _write_main(self, ctx, name, write_level_files, {}):
@@ -453,7 +502,8 @@ class OG_OT_ExportBuildPlay(Operator):
         return {"PASS_THROUGH"}
 
     def cancel(self, ctx):
-        ctx.window_manager.event_timer_remove(self._timer)
+        if self._timer is not None:
+            ctx.window_manager.event_timer_remove(self._timer)
         ctx.workspace.status_text_set(None)
 
 def _bakeable_meshes(objects):
@@ -585,7 +635,6 @@ CLASSES = (
     OG_OT_Play,
     OG_OT_OpenFolder,
     OG_OT_OpenFile,
-    OG_OT_QuickExport,
     OG_OT_ExportBuildPlay,
     OG_OT_BakeLighting,
 )

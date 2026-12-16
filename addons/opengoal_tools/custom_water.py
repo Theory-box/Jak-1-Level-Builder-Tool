@@ -133,18 +133,54 @@ def transparent(liquid):
     return liquid in TRANSPARENT_LIQUIDS
 
 
+def _from_node(s):
+    """The node feeding input socket s (through reroutes), or None."""
+    seen = 0
+    while s is not None and s.is_linked and seen < 32:
+        lk = s.links[0] if len(s.links) else None
+        n = lk.from_node if lk is not None else None
+        if n is None:
+            return None
+        if n.type != "REROUTE":
+            return n
+        s = n.inputs[0] if len(n.inputs) else None
+        seen += 1
+    return None
+
+
+def _alpha_clip(s):
+    """The glTF exporter's detect_alpha_clip: an Alpha fed by a Math Round / Greater Than / Less Than, or by
+    1 - (x < cutoff) (Subtract fed by a Less Than): exported MASK (alpha clipped), not BLEND."""
+    n = _from_node(s)
+    if n is None or n.type != "MATH":
+        return False
+    if n.operation in ("ROUND", "GREATER_THAN", "LESS_THAN"):
+        return True
+    if n.operation == "SUBTRACT":
+        m = _from_node(n.inputs[1])
+        return m is not None and m.type == "MATH" and m.operation == "LESS_THAN"
+    return False
+
+
 def material_blended(m):
     """Is the material exported alpha blended (glTF BLEND: build-actor blends it)? The glTF exporter (Blender 4.2+)
-    decides by the shader: a Principled BSDF's Alpha linked or below 1."""
+    decides by the shader: a Principled BSDF's Alpha linked (not an alpha clip setup: MASK) or below 1 (0 unlinked:
+    not blended)."""
     if m is None:
         return False
-    nt = m.node_tree if getattr(m, "use_nodes", False) else None
+    # (Blender 5: use_nodes deprecated, always on)
+    nt = m.node_tree if m.node_tree is not None and getattr(m, "use_nodes", True) else None
     if nt is None:
         return m.diffuse_color[3] < 1.0
     for n in nt.nodes:
         if n.type == "BSDF_PRINCIPLED":
             s = n.inputs.get("Alpha")
-            if s is not None and (s.is_linked or s.default_value < 1.0):
+            if s is None:
+                continue
+            if s.is_linked:
+                if not _alpha_clip(s):
+                    return True
+            elif 0.0 < s.default_value < 1.0:
                 return True
     return False
 
@@ -178,17 +214,76 @@ def _owner(w):
 def _liquid_changed(self, ctx):
     apply_preset(self, self.liquid)
     self["reflection"] = REFLECTION.get(self.liquid, REFLECTION["WATER"])
-    _material_again(self)
+    _material_now(self)
+    _bump()
 
 
-def _material_again(w, ctx=None):
-    """The plane's default material for its liquid / Reflection (a material of its own stays)."""
+def _material_now(w):
+    """The plane's default material for its liquid / Reflection (a material of its own stays), then the default
+    materials / textures no longer used purged."""
     a = _owner(w)
     if a is not None:
         me = water_mesh(a)
         if me is not None:
             set_default_material(me, w.liquid, replace_user=False, refl=w.reflection)
+    purge_unused()
+
+
+_MAT_DUE: set = set()       # (scene name, actor name) of the waters whose Reflection changed (applied by the timer)
+MAT_DELAY = 0.25            # s: dragging the Reflection slider makes one material at the end, not one per step
+DEBOUNCE_BACKGROUND = [False]   # (background: no event loop runs the timer, so applied at once; tests set it)
+
+
+def _materials_flush():
+    """Timer: the Reflection changes of the last MAT_DELAY s applied."""
+    due = list(_MAT_DUE)
+    _MAT_DUE.clear()
+    for sn, an in due:
+        sc = bpy.data.scenes.get(sn)
+        a = next((x for x in getattr(sc, "og_custom_actors", ()) if x.name == an), None) if sc is not None else None
+        if a is None or a.template != "water":
+            continue
+        me = water_mesh(a)
+        if me is not None:
+            try:
+                set_default_material(me, a.water.liquid, replace_user=False, refl=a.water.reflection)
+            except Exception:
+                pass
+    purge_unused()
     _bump()
+    return None
+
+
+def _material_again(w, ctx=None):
+    """Reflection changed: the plane's default material again after MAT_DELAY s without another change (each
+    Reflection makes its own material / metallic texture: a drag made dozens)."""
+    a = _owner(w)
+    if a is not None:
+        _MAT_DUE.add((w.id_data.name, a.name))
+        if bpy.app.background and not DEBOUNCE_BACKGROUND[0]:
+            _materials_flush()
+            return
+        try:
+            if bpy.app.timers.is_registered(_materials_flush):
+                bpy.app.timers.unregister(_materials_flush)
+            bpy.app.timers.register(_materials_flush, first_interval=MAT_DELAY)
+        except Exception:
+            _materials_flush()
+            return
+    _bump()
+
+
+def purge_unused():
+    """The water default materials of a Reflection (OG Water - <liquid> N%, tagged MAT_KEY) and their metallic
+    textures (og-water-<liquid>-metal-N...) nothing uses any more removed: each Reflection value makes its own, a
+    slider drag left dozens behind. (The liquids' plain default materials / shared textures stay: few, and made
+    again on every liquid switch otherwise.)"""
+    for m in [m for m in bpy.data.materials if m.name.startswith("OG Water") and m.get(MAT_KEY) is not None
+              and str(m.get(MAT_KEY + "_name") or m.name).endswith("%") and m.users == 0 and m.library is None]:
+        bpy.data.materials.remove(m)
+    for im in [im for im in bpy.data.images if im.name.startswith("og-water-") and "-metal-" in im.name
+               and im.users == 0 and im.library is None]:
+        bpy.data.images.remove(im)
 
 
 def _bump(self=None, ctx=None):
@@ -803,12 +898,21 @@ def default_material(liquid, refl=None):
         name += f" {pct}%"
     srcs = texture_sources(liquid)
     sig = _sig(srcs) + (f"|refl={pct}" if env else "")
-    m = bpy.data.materials.get(name)
-    if m is not None and m.get(MAT_KEY) == liquid and m.get(MAT_KEY + "_src") == sig:
+    # found by its tags (liquid + the name it was made as), not its name: a user's material of that name isn't
+    # taken over, a renamed default one is still found (older ones without the name tag: by name)
+    m = next((x for x in bpy.data.materials if x.library is None and x.get(MAT_KEY) == liquid
+              and x.get(MAT_KEY + "_name") == name), None)
+    if m is None:
+        x = bpy.data.materials.get((name, None))
+        m = x if x is not None and x.get(MAT_KEY) == liquid and x.get(MAT_KEY + "_name") is None else None
+    if m is not None and m.get(MAT_KEY + "_src") == sig:
+        if m.get(MAT_KEY + "_name") is None:
+            m[MAT_KEY + "_name"] = name
         return m
-    if m is None or m.get(MAT_KEY) != liquid:
+    if m is None:
         m = bpy.data.materials.new(name)
     m[MAT_KEY] = liquid
+    m[MAT_KEY + "_name"] = name
     m[MAT_KEY + "_src"] = sig
     m.use_nodes = True
     nt = m.node_tree
@@ -869,10 +973,19 @@ def set_default_material(o, liquid, replace_user=False, refl=None):
     return True
 
 
+def _face_verts(me):
+    """The mesh's vertices used by a face (loose vertices / edges aren't exported: no bounds of theirs); all of them
+    when it has no face."""
+    if not len(me.polygons):
+        return list(me.vertices)
+    used = {i for p in me.polygons for i in p.vertices}
+    return [me.vertices[i] for i in sorted(used)]
+
+
 def _rest_bounds(o, arm):
-    """(x0, x1, y0, y1) of a mesh's vertices in the armature's space (Blender axes)."""
+    """(x0, x1, y0, y1) of a mesh's (face) vertices in the armature's space (Blender axes)."""
     mw = arm.matrix_world.inverted() @ o.matrix_world if arm is not None else o.matrix_world
-    pts = [mw @ v.co for v in o.data.vertices]
+    pts = [mw @ v.co for v in _face_verts(o.data)]
     if not pts:
         return -1.0, 1.0, -1.0, 1.0
     return min(p.x for p in pts), max(p.x for p in pts), min(p.y for p in pts), max(p.y for p in pts)
@@ -884,13 +997,13 @@ def rig_bones(arm):
 
 
 def plane_bounds(a):
-    """(x0, x1, y0, y1): the plane's bounds relative to its export origin (Blender axes, m)."""
+    """(x0, x1, y0, y1): the plane's bounds (its face vertices) relative to its export origin (Blender axes, m)."""
     from .custom_actors import origin_point
     o = water_mesh(a)
     if o is None:
         return -1.0, 1.0, -1.0, 1.0
     p = origin_point(a)
-    pts = [o.matrix_world @ v.co - p for v in o.data.vertices]
+    pts = [o.matrix_world @ v.co - p for v in _face_verts(o.data)]
     if not pts:
         return -1.0, 1.0, -1.0, 1.0
     return min(q.x for q in pts), max(q.x for q in pts), min(q.y for q in pts), max(q.y for q in pts)
@@ -1051,10 +1164,21 @@ PLACED_VALUES = PLACED_DEPTHS + (PLACED_FLOOR,) + PLACED_EL + PLACED_EL_LOOK + E
 _STR_ATTRS = ("el_part", "el_snd_on", "el_snd_loop", "el_snd_off")
 
 
+EL_ON_MIN = 0.05           # On time's minimum (s): the template's, a placed one's own too
+
+
+def _num(v, default=0.0):
+    try:
+        return float(v)
+    except (TypeError, ValueError):
+        return default
+
+
 def _placed(o, w, key, attr):
+    lo = EL_ON_MIN if attr == "el_on" else 0.0
     v = o.get(key) if o is not None else None
     try:
-        return max(0.0, float(v)) if v is not None else float(getattr(w, attr))
+        return max(lo, float(v)) if v is not None else float(getattr(w, attr))
     except (TypeError, ValueError):
         return float(getattr(w, attr))
 
@@ -1085,7 +1209,7 @@ def el_value(o, w, key, attr):
             return str(v).strip()
         if attr == "el_drive":
             return max(0, min(8, int(v)))
-        return max(0.0, float(v))
+        return max(EL_ON_MIN if attr == "el_on" else 0.0, float(v))
     except (TypeError, ValueError):
         return t
 
@@ -1193,11 +1317,26 @@ def palette_drivers(scene, col=None, cached=False):
         col = _active_level_col(scene)
     if cached:
         from .custom_actors import _SGEN
-        key = (scene.name, col.name if col is not None else None, _SGEN[0])
-        if _DRIVERS.get("key") != key:
-            _DRIVERS.update(key=key, v=_palette_drivers(scene, col))
-        return _DRIVERS["v"]
+        if _DRIVERS.get("gen") != _SGEN[0]:
+            _DRIVERS.clear()
+            _DRIVERS["gen"] = _SGEN[0]
+        key = (scene.name, col.name if col is not None else None)    # (per level: placed waters of several levels)
+        if key not in _DRIVERS:
+            _DRIVERS[key] = _palette_drivers(scene, col)
+        return _DRIVERS[key]
     return _palette_drivers(scene, col)
+
+
+def object_level(scene, o):
+    """The level collection holding placed object o (the active level first), else the active level."""
+    from .collections import _all_level_collections, _active_level_col
+    act = _active_level_col(scene)
+    if o is None:
+        return act
+    for c in ([act] if act is not None else []) + [c for c in _all_level_collections(scene) if c is not act]:
+        if c.all_objects.get(o.name) is o:
+            return c
+    return act
 
 
 def _palette_drivers(scene, col):
@@ -1247,7 +1386,8 @@ def drive_clash(scene, o, w, cached=False):
     if not d:
         return ""
     me = drive_signature(o, w)
-    others = [f"{lab} '{n}'" for n, lab, sig, _et in palette_drivers(scene, None, cached).get(d - 1, ())
+    col = object_level(scene, o)          # (its own level's actors, not the active level's)
+    others = [f"{lab} '{n}'" for n, lab, sig, _et in palette_drivers(scene, col, cached).get(d - 1, ())
               if n != o.name and sig != me]
     if not others:
         return ""
@@ -1266,8 +1406,7 @@ def drive_warnings(scene, o, w, cached=False):
     out = [clash] if clash else []
     try:
         from .moods import level_func, effect_slots
-        from .collections import _active_level_col
-        f = level_func(scene, _active_level_col(scene))
+        f = level_func(scene, object_level(scene, o))
         if not any(e.enabled and e.kind == "actor" and s in effect_slots(e) for e in (f.effects if f else ())):
             out.append(f"light slot {s}: the level's mood function has no Triggered slot effect on it (Moods tab): "
                        "nothing lights up")
@@ -1329,11 +1468,12 @@ class OG_OT_CaWaterDepth(bpy.types.Operator):
             elif attr == "el_drive":
                 o[self.key] = int(v)
             else:
-                o[self.key] = round(float(v), 4)
+                lo = EL_ON_MIN if attr == "el_on" else 0.0      # (On time: the code's shortest, as the template's)
+                o[self.key] = max(lo, round(float(v), 4))
                 rna = a.water.bl_rna.properties.get(attr) if attr else None
                 hi = (10.0 if attr in ("wade", "swim") else min(float(rna.soft_max), 100.0) if rna is not None
                       else 2.0)
-                o.id_properties_ui(self.key).update(min=0.0, soft_min=0.0, soft_max=hi, step=10,
+                o.id_properties_ui(self.key).update(min=lo, soft_min=lo, soft_max=hi, step=10,
                                                     precision=3 if attr in ("el_switch",) else 2)
         o.update_tag()
         return {"FINISHED"}
@@ -1408,6 +1548,8 @@ def _own_row(c, o, w, key, attr, lab):
             op.prop_key, op.drive = key, True
         else:
             r.prop(o, f'["{key}"]', text=lab)
+            if attr == "el_on" and _num(o.get(key), EL_ON_MIN) < EL_ON_MIN:
+                r.label(text=f"({EL_ON_MIN:g} used)")       # (an own On time set below the minimum before)
         op = r.operator("og.ca_water_depth", text="", icon="LOOP_BACK")
         op.key, op.clear = key, True
     else:
@@ -1486,6 +1628,13 @@ def draw_placed_electric(l, o, w):
 
 # ── checks ─────────────────────────────────────────────────────────────────
 
+def _identity_3x3(o):
+    """No rotation / scale in the object's world matrix (the wave bones' grid and the code's wave positions assume
+    none: only a translation)."""
+    m = o.matrix_world.to_3x3()
+    return all(abs(m[i][j] - (1.0 if i == j else 0.0)) < 1e-4 for i in range(3) for j in range(3))
+
+
 def checks(scene, a):
     """[(text, red)] of a Water actor."""
     w = a.water
@@ -1508,6 +1657,8 @@ def checks(scene, a):
                     "Generate Water Plane again", True))
     if a.origin != "ARMATURE":
         out.append(("Export origin should be the armature's position (the bones' grid is relative to it)", False))
+    if not (_identity_3x3(arm) and _identity_3x3(o)):
+        out.append(("Apply rotation / scale (Ctrl+A) to the water plane and rig: the waves are placed wrong", False))
     if not used_waves(w):
         out.append(("no wave (Waves 0, or no X / Z div): a flat surface", False))
     sx, sy = bone_spacing(a)
@@ -1543,6 +1694,14 @@ def _active_water(ctx):
     return a if a is not None and a.template == "water" and a.collection is not None else None
 
 
+def _in_view_layer(lc, coll):
+    """coll is under layer collection lc with nothing on the way excluded (objects linked into it are in the view
+    layer)."""
+    if lc.collection == coll:
+        return not lc.exclude
+    return any(not ch.exclude and _in_view_layer(ch, coll) for ch in lc.children)
+
+
 class OG_OT_CaWaterPlane(bpy.types.Operator):
     """Generate the water plane (a grid of Size / Mesh resolution), its wave rig (a root and a regular grid of bones
     over the plane, Wave resolution) and the weights (each vertex: the 3 bones around it). Your material stays; an
@@ -1568,11 +1727,43 @@ class OG_OT_CaWaterPlane(bpy.types.Operator):
         self.layout.label(text="Its mesh changed since it was generated:", icon="QUESTION")
         self.layout.prop(self, "mesh_mode", expand=True)
 
+    def _problem(self, ctx, a):
+        """Why the plane / rig can't be made ('' none): checked before anything changes."""
+        from .custom_actors import sub
+        o = water_mesh(a)
+        arm = a.armature if a.armature is not None and a.armature.type == "ARMATURE" else None
+        vl = ctx.view_layer
+        for x in (o, arm, arm.data if arm is not None else None, o.data if o is not None else None):
+            if x is not None and x.library is not None:
+                return f"'{x.name}' is linked from another .blend: make it local"
+        if arm is not None:
+            if vl.objects.get(arm.name) is None:
+                return f"'{arm.name}' isn't in this view layer (its collection is excluded): include it"
+        else:
+            # (the new rig goes into the actor's Model collection, or the actor's collection when it has none)
+            home = sub(a, "Model") or a.collection
+            if home is None or not _in_view_layer(vl.layer_collection, home):
+                return (f"'{home.name if home is not None else a.name}' isn't in this view layer (excluded): include "
+                        "it")
+        return ""
+
     def execute(self, ctx):
-        from .custom_actors import sub, clean
         a = _active_water(ctx)
         if a is None:
             return {"CANCELLED"}
+        why = self._problem(ctx, a)
+        if why:
+            self.report({"ERROR"}, why)
+            return {"CANCELLED"}
+        try:
+            return self._generate(ctx, a)
+        except Exception as e:
+            # (FINISHED: the undo step is kept, Ctrl+Z goes back to before the partial change)
+            self.report({"ERROR"}, f"Generate Water Plane failed: {e} (Ctrl+Z undoes what it changed)")
+            return {"FINISHED"}
+
+    def _generate(self, ctx, a):
+        from .custom_actors import sub, clean
         if ctx.mode != "OBJECT":
             bpy.ops.object.mode_set(mode="OBJECT")
         w = a.water
@@ -1591,8 +1782,7 @@ class OG_OT_CaWaterPlane(bpy.types.Operator):
         arm.show_in_front = True
         vl.update()
         if vl.objects.get(arm.name) is None:
-            self.report({"ERROR"}, f"'{arm.name}' isn't in this view layer (its collection is excluded): include it")
-            return {"CANCELLED"}
+            raise RuntimeError(f"'{arm.name}' isn't in this view layer (its collection is excluded): include it")
         # the plane
         if keep:
             x0, x1, y0, y1 = _rest_bounds(o, arm)
@@ -1637,8 +1827,7 @@ class OG_OT_CaWaterPlane(bpy.types.Operator):
                     b.parent = r
             bpy.ops.object.mode_set(mode="OBJECT")
         except RuntimeError as e:
-            self.report({"ERROR"}, f"couldn't edit '{arm.name}'s bones: {e}")
-            return {"CANCELLED"}
+            raise RuntimeError(f"couldn't edit '{arm.name}'s bones: {e}")
         finally:
             if arm.mode != "OBJECT":
                 try:

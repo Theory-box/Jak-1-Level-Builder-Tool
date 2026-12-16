@@ -43,7 +43,7 @@ def _root():
 def _reset(root):
     _IX.clear()
     _IX.update(root=str(root), files={}, defs={}, by_name={}, listing=None, by_stem={}, full=False, gp=None,
-               gp_map={})
+               gp_map={}, listed=None)
     _FILE.clear()
     _RES.clear()
 
@@ -104,11 +104,13 @@ def _walk(root):
 def _list(root):
     """Walk goal_src (names + mtimes, nothing read); the index (when built) follows: new / changed files read
     again, gone ones dropped."""
+    import time
     now = _walk(root)
     st = {}
     for rel in now:
         st.setdefault(Path(rel).stem, []).append(rel)
     _IX["listing"], _IX["by_stem"] = now, st
+    _IX["listed"] = time.monotonic()
     if _IX["full"]:
         _sync(root)
 
@@ -276,6 +278,12 @@ def check(scene, col, code=None):
         d = sorted(_IX["by_name"].get(c, ()))
         _refresh(root, d)                          # (a defining file changed: read again)
         defined[c] = sorted(_IX["by_name"].get(c, ()))
+    import time
+    if any(not d for d in defined.values()) and time.monotonic() - (_IX.get("listed") or -1e9) > 5.0:
+        # (defined nowhere: a file added since the last listing may define it; walked again at most every 5 s)
+        _list(root)
+        for c in todo:
+            defined[c] = sorted(_IX["by_name"].get(c, ()))
     key += (tuple((c, tuple(d), tuple(_IX["files"].get(r) for r in d)) for c, d in sorted(defined.items())),)
     hit = _RES.get(ln)
     if hit is not None and hit[0] == key:

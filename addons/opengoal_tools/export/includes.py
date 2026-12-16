@@ -167,9 +167,23 @@ def parse(text: str) -> tuple[dict, list[str]]:
         elif k not in KEYS:
             errors.append(f"Unknown key '{k}' (ignored)")
 
+    def _items(key):
+        """The key's list; a single value (a string written without [ ]): a list of it, with a note (iterated as it
+        was, a string gave one entry per character)."""
+        v = raw.get(key)
+        if v is None:
+            return []
+        if isinstance(v, list):
+            return v
+        if isinstance(v, (str, dict)):
+            errors.append(f"'{key}': a list is expected ([...]): {v!r} read as [{v!r}]")
+            return [v]
+        errors.append(f"'{key}': {v!r} is not a list (ignored)")
+        return []
+
     def _strs(key):
         out = []
-        for v in raw.get(key) or []:
+        for v in _items(key):
             if isinstance(v, str) and v.strip():
                 out.append(v.strip())
             else:
@@ -178,28 +192,28 @@ def parse(text: str) -> tuple[dict, list[str]]:
 
     data["gd"] = _strs("gd")
     data["json_ag"] = [s[:-3] if s.endswith(".go") else s for s in _strs("json_ag")]
-    for v in raw.get("json_texture") or []:
+    for v in _items("json_texture"):
         if isinstance(v, str) and v.strip():
             data["json_texture"].append([v.strip()])
         elif isinstance(v, list) and v and all(isinstance(x, str) for x in v):
             data["json_texture"].append(list(v))
         else:
             errors.append(f"'json_texture': {v!r} must be a name or [tpage, texture, ...]")
-    for v in raw.get("goal_src") or []:
+    for v in _items("goal_src"):
         if isinstance(v, str) and v.strip():
             data["goal_src"].append((v.strip(), "process-drawable"))
         elif isinstance(v, list) and len(v) == 2 and all(isinstance(x, str) for x in v):
             data["goal_src"].append((v[0].strip(), v[1].strip()))
         else:
             errors.append(f"'goal_src': {v!r} must be a path or [path, dependency]")
-    for v in raw.get("custom_models") or []:
+    for v in _items("custom_models"):
         nm = _model_name(v)
         if not nm:
             errors.append(f"'custom_models': {v!r} must be a model name")
         elif nm not in data["custom_models"]:
             data["custom_models"].append(nm)
     for key in ("actors", "ambients", "cameras"):
-        for i, v in enumerate(raw.get(key) or []):
+        for i, v in enumerate(_items(key)):
             if not isinstance(v, dict):
                 errors.append(f"'{key}' #{i}: must be an object {{...}}"); continue
             missing = [f for f in (("trans", "etype") if key == "actors" else ("trans",)) if f not in v]
@@ -211,14 +225,14 @@ def parse(text: str) -> tuple[dict, list[str]]:
     ig["gd"] = _strs("ignore_gd")
     ig["json_ag"] = [s[:-3] if s.endswith(".go") else s for s in _strs("ignore_json_ag")]
     ig["goal_src"] = _strs("ignore_goal_src")
-    for v in raw.get("ignore_json_texture") or []:
+    for v in _items("ignore_json_texture"):
         if isinstance(v, str) and v.strip():
             ig["json_texture"].append(v.strip())
         elif isinstance(v, list) and v and all(isinstance(x, str) for x in v):
             ig["json_texture"].append(list(v))
         else:
             errors.append(f"'ignore_json_texture': {v!r} must be a tpage name or [tpage, texture, ...]")
-    for v in raw.get("ignore_custom_models") or []:
+    for v in _items("ignore_custom_models"):
         nm = _model_name(v)
         if not nm:
             errors.append(f"'ignore_custom_models': {v!r} must be a model name")

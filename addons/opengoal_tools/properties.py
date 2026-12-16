@@ -553,11 +553,15 @@ class OGProperties(PropertyGroup):
     og_auto_launch: BoolProperty(
         name="Auto", default=False,
         description="Launch the game (as Launch Game does) as soon as a compile has finished")
+    og_all_levels: BoolProperty(
+        name="All levels", default=False,
+        description="Export & Compile and Only Export act on every level of this .blend")
+    # (named for the removed Quick Level Export: kept, .blends store it)
     og_quick_no_glb: BoolProperty(
         name="No GLB", default=False,
-        description="Every export (Export & Compile, All levels, Quick Level Export, Only Export, Export, Build "
-                    "& Play) writes the code / .jsonc only, not the levels' GLB (geometry): faster on big levels "
-                    "when only actors / settings / code changed. A level with no GLB yet still gets one (warning)")
+        description="Every export (Export & Compile, Only Export, all levels too, Export, Build & Play) writes "
+                    "the code / .jsonc only, not the levels' GLB (geometry): faster on big levels when only "
+                    "actors / settings / code changed. A level with no GLB yet still gets one (warning)")
     # Entity Links > Connect all (slot option "connect", connect_neighbours.py)
     og_connect_max_dist: FloatProperty(
         name="Max distance", default=15.0, min=0.0, subtype="DISTANCE",

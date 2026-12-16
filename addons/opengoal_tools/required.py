@@ -457,15 +457,25 @@ def level_summary(by_actor):
     return "\n".join(lines)
 
 
-def draw_level_count(layout, scene, row_scale=1.0):
+def draw_level_count(layout, scene, row_scale=1.0, inline=False):
     """Next to Export & Compile: the level's warnings ("N⚠", cached) in one
     column as wide as the text. One kind of warning takes the row's full
-    height; more kinds later split it (row_scale: unused, kept for callers)."""
+    height; more kinds later split it (row_scale: unused, kept for callers).
+    inline: the kinds side by side in one row, each at the row's full height."""
     by_actor = level_missing(scene)
     n = sum(len(v) for v in by_actor.values())
     ns = sum(len(v) for v in level_soft(scene).values())
     entries = ([(False, f"{n}⚠")] if n else []) + ([(True, f"{ns}⚠")] if ns else [])
     if not entries:
+        return
+    if inline:
+        row = layout.row(align=True)
+        for is_soft, text in entries:
+            r = row.row(align=True)
+            r.ui_units_x = 1.6 + 0.4 * (len(text) - 1)
+            r.alert = not is_soft                            # required red, soft a yellow triangle
+            op = r.operator("og.required_level_popup", text=text, emboss=False)
+            op.soft = is_soft
         return
     col = layout.column(align=True)
     col.ui_units_x = 1.6 + 0.4 * max(len(t) - 1 for _s, t in entries)

@@ -80,12 +80,21 @@ def files():
     if dkey is not None and dkey == _CACHE.get("dkey") and now - _CACHE.get("t", 0.0) < 2.0:
         return _CACHE["files"]
     _CACHE.update(dkey=dkey, t=now)
-    paths = [(s, p) for s, d in dirs for p in sorted(d.glob("*.gc"))]
-    key = tuple((s, str(p), p.stat().st_mtime) for s, p in paths)
+    paths = []
+    for s, d in dirs:
+        for p in sorted(d.glob("*.gc")):
+            try:                                  # (a file deleted / locked meanwhile: left out, not an error in a draw)
+                paths.append((s, p, p.stat().st_mtime))
+            except OSError:
+                pass
+    key = tuple((s, str(p), m) for s, p, m in paths)
     if key != _CACHE["key"]:
         out = {}
-        for s, p in paths:
-            r = _read(s, p)
+        for s, p, _m in paths:
+            try:
+                r = _read(s, p)
+            except OSError:
+                continue
             out[r["id"]] = r
         # a Custom code folder file named like an addon one: its types get "-custom" (both used in one
         # level / shared, they defined the same type names)
@@ -284,14 +293,17 @@ def ensure_shared(scene, objects):
         # Dependencies can change when the database or custom header changes.
         # Replace our previous registration by source path, not by whole line:
         # appending a second goal-src for one output makes GOALC reject game.gp.
-        text = gp.read_text(encoding="utf-8")
-        for line in lines:
-            source = line.split('"', 2)[1]
-            pattern = re.compile(r'^[ \t]*\(goal-src "' + re.escape(source)
-                                 + r'"[^\n]*\) ' + re.escape(_TAG) + r'[^\n]*$', re.M)
-            matches = list(pattern.finditer(text))
-            if matches:
-                first = matches[0].start()
-                text = pattern.sub(lambda m: line if m.start() == first else "", text)
-        write_if_changed(gp, text)
+        from .fileio import rewrite
+
+        def fn(text):
+            for line in lines:
+                source = line.split('"', 2)[1]
+                pattern = re.compile(r'^[ \t]*\(goal-src "' + re.escape(source)
+                                     + r'"[^\n]*\) ' + re.escape(_TAG) + r'[^\n]*$', re.M)
+                matches = list(pattern.finditer(text))
+                if matches:
+                    first = matches[0].start()
+                    text = pattern.sub(lambda m, line=line, first=first: line if m.start() == first else "", text)
+            return text
+        rewrite(gp, fn, f"Wrote {gp}")           # (under game.gp's lock; its own line ends / bytes kept)
         patch(gp, lines, '(group-list "all-code"', "shared edited actors")
