@@ -97,17 +97,17 @@ VOL_DEPTH = 10.0
 FADE = (100.0, 150.0)
 PRESETS = {
     "WATER": dict(waves=((40, 1, 0, 1.5), (40, -1, 1, 1.5), (20, 5, 3, 0.75)), scale=0.75, cell=2.0,
-                  fade=FADE, wade=0.5, swim=1.0, depth=VOL_DEPTH, pulse=False),
+                  fade=FADE, wade=0.5, swim=1.5, depth=VOL_DEPTH, pulse=False),
     "MUD": dict(waves=((40, 1, 0, 1.5), (40, -1, 1, 1.5), (20, 5, 3, 0.75)), scale=0.75, cell=2.0,
                 fade=FADE, wade=0.5, swim=0.0, depth=VOL_DEPTH, pulse=False),
     "TAR": dict(waves=((40, 1, 0, 0.5), (40, -1, 1, 0.5), (20, 5, 3, 0.25)), scale=0.25, cell=2.0,
                 fade=FADE, wade=0.5, swim=0.0, depth=VOL_DEPTH, pulse=False),
     "LAVA": dict(waves=((40, 2, 0, 3.0), (40, -2, 2, 1.8)), scale=0.5, cell=4.0,
-                 fade=FADE, wade=0.0, swim=1.0, depth=VOL_DEPTH, pulse=False),
+                 fade=FADE, wade=0.0, swim=1.5, depth=VOL_DEPTH, pulse=False),
     "DARK_ECO": dict(waves=((40, 2, 0, 0.5), (15, -2, 2, 2.0), (3, 5, 3, 2.0)), scale=1.5, cell=2.0,
-                     fade=FADE, wade=0.0, swim=1.0, depth=VOL_DEPTH, pulse=True),
+                     fade=FADE, wade=0.0, swim=1.5, depth=VOL_DEPTH, pulse=True),
     "ELECTRIC": dict(waves=((40, 1, 0, 1.5), (40, -1, 1, 1.5), (20, 5, 3, 0.75)), scale=0.75, cell=2.0,
-                     fade=FADE, wade=0.5, swim=1.0, depth=VOL_DEPTH, pulse=False),
+                     fade=FADE, wade=0.5, swim=1.5, depth=VOL_DEPTH, pulse=False),
 }
 # default materials: (base colour, highlight colour, alpha: < 1 = alpha blended; only water: the game's only
 # see-through liquid)
@@ -234,7 +234,7 @@ class OGCaWater(bpy.types.PropertyGroup):
                                         "limit")
     wade: FloatProperty(name="Wade depth (m)", default=0.5, min=0.0,
                         description="Jak wades this deep (0: no wading)")
-    swim: FloatProperty(name="Swim depth (m)", default=1.0, min=0.0,
+    swim: FloatProperty(name="Swim depth (m)", default=1.5, min=0.0,
                         description="Jak swims this deep under the surface (0: no swimming)")
     depth: FloatProperty(name="Volume depth (m)", default=VOL_DEPTH, min=0.1,
                          description="The water volume reaches this far below the surface (its top: the surface): "
