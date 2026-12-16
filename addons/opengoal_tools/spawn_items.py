@@ -329,7 +329,7 @@ def get_spawn_index() -> dict[str, SpawnItem]:
     extra = _custom_actor_items()
     if not extra:
         return SPAWN_INDEX
-    key = tuple(extra)
+    key = (tuple(extra), _CA_ITEMS.get("key"))     # (an item's variants changed: rebuilt too)
     if _WITH_CUSTOM.get("key") != key or _WITH_CUSTOM.get("base") is not SPAWN_INDEX:
         merged = dict(SPAWN_INDEX)
         merged.update(extra)
@@ -347,18 +347,21 @@ def _custom_actor_items() -> dict:
     acts = getattr(sc, "og_custom_actors", None)
     if not acts:
         return {}
-    from .custom_actors import clean, TEMPLATE_ICONS, TEMPLATES
-    key = tuple((clean(a.name), a.template) for a in acts if clean(a.name) and a.template != "camera")
+    from .custom_actors import clean, TEMPLATE_ICONS, TEMPLATES, variant_names
+    key = tuple((clean(a.name), a.template, tuple(variant_names(a))) for a in acts
+                if clean(a.name) and a.template != "camera")
     if _CA_ITEMS.get("key") != key:
         labels = {t[0]: t[1] for t in TEMPLATES}
         _CA_ITEMS["key"] = key
+        # (variants: Spawn Objects' Variant list before placing, from its Variant field: variant_etype)
         _CA_ITEMS["items"] = {
             f"custom_actor:{n}": SpawnItem(
                 spawn_id=f"custom_actor:{n}", label=n, category="Custom Types",
                 description=f"Custom actor ({labels.get(t, t)}) from the OpenGOAL Actors tab. Export it there "
-                            "before building the level.",
-                operator="og.ca_place", op_kwargs=(("name", n),), icon=TEMPLATE_ICONS.get(t, "OBJECT_DATA"))
-            for n, t in key}
+                            "before building the level." + (f" Variants: {', '.join(vs)}" if vs else ""),
+                operator="og.ca_place", op_kwargs=(("name", n),), icon=TEMPLATE_ICONS.get(t, "OBJECT_DATA"),
+                pre_spawn_fields=("variant",) if vs else (), variant_etype=n if vs else None)
+            for n, t, vs in key}
     return _CA_ITEMS["items"]
 
 

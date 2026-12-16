@@ -391,11 +391,16 @@ def _attach_custom_preview(ctx, etype: str, actor_empty: bpy.types.Object) -> bo
     origin at the actor's position (live: edits to the model show at once)."""
     from . import custom_actors as CA
     a = CA.actor_by_name(ctx.scene, etype) if getattr(ctx.scene, "og_custom_actors", None) else None
+    if a is not None and CA.variant_names(a):          # (variants: the placed one's: its Variant field)
+        vn = CA.placed_variant(a, actor_empty)
+        a, suffix = CA.view_of(a, vn), f".{vn}"
+    else:
+        suffix = ""
     model = CA.sub(a, "Model") if a is not None and a.template != "camera" else None
     if model is None:
         return False
     # its meshes only (not the armature): a collection outside the scene holding them, kept in step
-    name = f"{a.collection.name}.Preview"
+    name = f"{a.collection.name}.Preview{suffix}"
     shown = bpy.data.collections.get(name) or bpy.data.collections.new(name)
     shown["skip_export"] = True
     meshes = {o for o in model.all_objects if o.type == "MESH"}
@@ -405,11 +410,15 @@ def _attach_custom_preview(ctx, etype: str, actor_empty: bpy.types.Object) -> bo
     for o in meshes:
         if o.name not in shown.objects:
             shown.objects.link(o)
+    # the export origin: the collection's instance offset, the instance itself on the actor (an offset instance
+    # drew a relationship line from it to the actor)
+    off = CA.origin_point(a)
+    if tuple(shown.instance_offset) != tuple(off):
+        shown.instance_offset = off
     inst = bpy.data.objects.new(f"{actor_empty.name}_preview", None)
     inst.instance_type = "COLLECTION"
     inst.instance_collection = shown
     inst.empty_display_size = 0.01
-    inst.location = -CA.origin_point(a)
     inst.parent = actor_empty
     inst.matrix_parent_inverse = mathutils.Matrix()
     inst[_PREVIEW_PROP] = True

@@ -3,7 +3,7 @@
 export_actor: the actor's Model + Collision objects as custom_assets/jak1/models/custom_levels/
 <name>.glb (glTF: +Y up, metres, skin, one animation per included action in the list's order,
 custom properties for the collision settings, the active colour attribute), then a
-(build-actor "<name>" [:gen-mesh #t]) line in game.gp. Only written when it changed.
+(build-actor "<name>" [:gen-mesh #t] [:texture-bucket N: its render bucket, custom_actors.render_bucket]) line in game.gp. Only written when it changed.
 On OpenGOAL 0.3.6+ (custom_actors.bone_fix_on) the glb gets the bone shift counter-fix:
 an end joint under the skin's last joint (still channels in every animation) and +1 on
 every vertex's bone indices (checked in game: without the end joint the last bone breaks).
@@ -28,10 +28,26 @@ _TAG = "; og-level-tools custom-actor"
 
 # ── glb (binary glTF) editing ──────────────────────────────────────────────
 
+class GlbError(ValueError):
+    """A glb the exporter wrote that can't be used (not a glb / no binary chunk: no geometry)."""
+
+
+def _has_bin(data):
+    """The glb has its binary chunk (Blender's exporter leaves it out when it exported no mesh / animation)."""
+    if len(data) < 20 or data[:4] != b"glTF":
+        return False
+    boff = 20 + struct.unpack_from("<I", data, 12)[0]
+    return len(data) >= boff + 8 and struct.unpack_from("<I", data, boff + 4)[0] == 0x004E4942
+
+
 def _chunks(data):
+    if len(data) < 20 or data[:4] != b"glTF":
+        raise GlbError(f"not a glb file ({len(data)} bytes)")
     jlen = struct.unpack_from("<I", data, 12)[0]
     js = json.loads(data[20:20 + jlen])
     boff = 20 + jlen
+    if not _has_bin(data):
+        raise GlbError("the glb has no binary chunk (no geometry)")
     blen = struct.unpack_from("<I", data, boff)[0]
     return js, bytearray(data[boff + 8:boff + 8 + blen])
 
@@ -327,6 +343,22 @@ def apply_extras(js, extras):
             m["extras"] = mats[m["name"]]
 
 
+def _missing_geometry(data, expect):
+    """Why the exporter's glb lacks geometry ('' when it has every mesh of expect, the object names)."""
+    if data is None:
+        return "no file written"
+    if not _has_bin(data):
+        return ("its glb has no binary data (no mesh, skin or animation: the objects weren't exported"
+                + (f"; expected {', '.join(expect[:3])}" if expect else "") + ")")
+    try:
+        js = json.loads(data[20:20 + struct.unpack_from("<I", data, 12)[0]])
+    except ValueError as e:
+        return f"its glb is unreadable ({e})"
+    got = {n.get("name") for n in js.get("nodes", []) if "mesh" in n}
+    miss = [n for n in expect if n not in got]
+    return f"the mesh '{miss[0]}' is missing from its glb" if miss else ""
+
+
 def post_process(data, anim_names, fix, coll_bones=None, spheres=None, extras=None):
     """Returns (glb bytes, [(collision mesh, joint)] in build-actor's order, [(sphere joint, centre)])."""
     js, binb = _chunks(data)
@@ -354,29 +386,78 @@ def glb_path(name):
     return _data().joinpath(*MODEL_DIR) / f"{name}.glb"
 
 
+def _layer_paths(vl, objs):
+    """The view layer's layer collections on the way to each collection holding one of objs (their parents too:
+    a parent's Disable in Viewports / Disable Selection applies to its children)."""
+    names = {o.name for o in objs}
+    out = []
+
+    def walk(lc, path):
+        path = path + [lc]
+        if any(o.name in names for o in lc.collection.objects):
+            out.extend(x for x in path if x not in out)
+        for ch in lc.children:
+            if not ch.exclude:
+                walk(ch, path)
+    walk(vl.layer_collection, [])
+    return out
+
+
+def _make_selectable(vl, objs):
+    """The exporter's use_selection only takes selectable objects: an object / collection disabled in viewports
+    (monitor icon) or with selection disabled (arrow icon), or a hidden collection (eye), wasn't exported (Kuitar:
+    a glb with no geometry). Those flags off for the export; returns the restore steps."""
+    undo = []
+
+    def off(owner, attr):
+        if getattr(owner, attr, False):
+            setattr(owner, attr, False)
+            undo.append(lambda owner=owner, attr=attr: setattr(owner, attr, True))
+    for lc in _layer_paths(vl, objs):
+        off(lc, "hide_viewport")
+        if lc.collection != vl.layer_collection.collection:       # (the scene collection has none)
+            off(lc.collection, "hide_viewport")
+            off(lc.collection, "hide_select")
+    for o in objs:
+        off(o, "hide_viewport")
+        off(o, "hide_select")
+    return undo
+
+
 def _export_glb(scene, objs, path):
-    """Blender's glTF exporter on just these objects (selection restored after)."""
+    """Blender's glTF exporter on just these objects (selection, hide / select flags restored after).
+    Returns the names of the objects that couldn't be selected (not exported)."""
     vl = bpy.context.view_layer
     sel = [o for o in bpy.context.selected_objects]
     act = vl.objects.active
     mode = act.mode if act is not None else "OBJECT"
     if mode != "OBJECT":
         bpy.ops.object.mode_set(mode="OBJECT")             # (edits in Edit Mode reach the mesh)
+    flags = []
     try:
         for o in sel:
             o.select_set(False)
+        flags = _make_selectable(vl, objs)
+        if flags:
+            vl.update()
         for o in objs:
             o.hide_set(False)
             o.select_set(True)
+        unselected = [o.name for o in objs if not o.select_get()]
+        if unselected:
+            return unselected
         vl.objects.active = objs[0]
         bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True, export_yup=True,
                                   export_apply=scene.og_ca_settings.apply_modifiers,   # (the skin's Armature one isn't)
                                   export_skins=True, export_animations=True,
                                   export_animation_mode="NLA_TRACKS", export_extras=False,
                                   export_vertex_color="ACTIVE", export_cameras=False, export_lights=False)
+        return []
     finally:
         for o in objs:
             o.select_set(False)
+        for step in reversed(flags):
+            step()
         for o in sel:
             if o.name in vl.objects:
                 o.select_set(True)
@@ -388,10 +469,58 @@ def _export_glb(scene, objs, path):
 def export_actor(scene, a, glb_only=False):
     """Write the actor's glb + build line (glb_only: just the glb). Returns an error text, or ''.
     Everything it changes on the scene for the export (tweak mode, solo, origin shift, bone parents,
-    collision marks, a camera stub) is put back, also when something fails."""
+    collision marks, a camera stub) is put back, also when something fails.
+    With variants: a glb + build line per variant (<name>-<variant>), each marked exported; the code once."""
     from .. import custom_actors as CA
-    name = CA.clean(a.name)
-    red = [t for t, r in CA.checks(scene, a) if r]
+    if CA.uses_variants(a) and not CA.is_view(a):
+        red = [t for t, r in CA.checks(scene, a) if r]
+        if red:
+            return red[0]
+        CA.sync_anims(a)
+        done = []
+        for va in CA.variant_views(a):
+            e = _export_one(scene, va, glb_only, checked=True)
+            if e:
+                return f"variant '{va.variant.name}': {e}"
+            done.append(CA.art_name(va))
+            bpy.context.view_layer.update()           # (its own edits don't mark it changed)
+            va.needs_export = False
+            CA._DIRTY.discard((scene.name, CA.art_name(va)))
+            va.export_sig = CA.export_inputs(va)
+        _drop_old_art(a, done)
+        if not glb_only:
+            write_always(scene, a)
+        return ""
+    err = _export_one(scene, a, glb_only)
+    if not err and not CA.is_view(a):
+        _drop_old_art(a, [CA.clean(a.name)])
+    return err
+
+
+def _drop_old_art(a, now):
+    """The build lines of art groups this actor exported before and no longer does (variants added / renamed /
+    removed, Use variants switched); their glb files stay."""
+    plain = [_clean(a.name)]
+    # (nothing stored: an actor only ever exported under its own name)
+    before = [x for x in (a.get("og_ca_art") or plain) if isinstance(x, str)]
+    stale = [x for x in before if x not in now]
+    if stale and rewrite(_game_gp(), lambda t: "".join(
+            l for l in t.splitlines(True) if not (_TAG in l and any(f'(build-actor "{x}"' in l for x in stale)))):
+        log(f"[custom actor] removed the build lines of {', '.join(stale)} (no longer exported)")
+    if before != list(now) and ("og_ca_art" in a or list(now) != plain):
+        a["og_ca_art"] = list(now)
+
+
+def _clean(s):
+    from ..custom_actors import clean
+    return clean(s)
+
+
+def _export_one(scene, a, glb_only=False, checked=False):
+    """One art group's glb + build line (the actor, or a variant's view)."""
+    from .. import custom_actors as CA
+    name = CA.art_name(a)
+    red = [] if checked else [t for t, r in CA.checks(scene, a) if r]
     if red:
         return red[0]
     if not (_data() / "goal_src" / "jak1").is_dir():
@@ -407,11 +536,18 @@ def export_actor(scene, a, glb_only=False):
     hidden = [o.name for o in objs if o.name not in vl.objects]
     if hidden:
         return f"'{hidden[0]}' is in a collection excluded from the view layer: include it to export"
-    CA.sync_anims(a)
-    anims = [x.track for x in a.anims if x.include and x.track]
+    gone = [o.name for o in objs if o.name not in scene.objects]
+    if gone:
+        return f"'{gone[0]}' is not in the scene '{scene.name}': link it to export"
+    if a.template != "camera" and not any(o.type == "MESH" and o.data and len(o.data.polygons) for o in objs):
+        return "no mesh with faces in the Model collection: nothing to export"
+    if not CA.is_view(a):                                 # (a variant's: the actor's list, synced once)
+        CA.sync_anims(a)
+    anims = CA.export_tracks(a)
     ad = a.armature.animation_data if a.armature is not None else None
     undo = []                                             # restore steps, run in reverse
     data = None
+    expect = []                                           # the meshes with faces the glb must have
     try:
         if ad is not None and ad.use_tweak_mode:          # (the exporter wants the tracks as they are)
             ad.use_tweak_mode = False
@@ -483,7 +619,11 @@ def export_actor(scene, a, glb_only=False):
         fd, tmp = tempfile.mkstemp(suffix=".glb")
         os.close(fd)
         try:
-            _export_glb(scene, objs, tmp)
+            expect = [o.name for o in objs if o.type == "MESH" and o.data and len(o.data.polygons)]
+            unselected = _export_glb(scene, objs, tmp)
+            if unselected:
+                return (f"'{unselected[0]}' can't be selected (a locked / linked object, or local view?): "
+                        "Blender's glTF exporter only exports selected objects")
             data = open(tmp, "rb").read()
         finally:
             try:
@@ -497,6 +637,9 @@ def export_actor(scene, a, glb_only=False):
             except Exception as e:                        # keep restoring the rest
                 log(f"[custom actor] restore step failed: {e}")
         vl.update()
+    why = _missing_geometry(data, expect)
+    if why:
+        return f"Blender's glTF exporter wrote no geometry for {name}: {why}; see Blender's console (Window > Toggle System Console)"
     data, joints, sj = post_process(data, anims, CA.bone_fix_on(scene), coll_bones,
                                     [(b, c) for _o, b, c, _r in sph], extras)
     js_out, _bb = _chunks(data)
@@ -524,8 +667,8 @@ def export_actor(scene, a, glb_only=False):
         skin = (js_out.get("skins") or [{}])[0]
         bones = {js_out["nodes"][j].get("name"): s for s, j in enumerate(skin.get("joints", []))}
         a.coll_data = json.dumps({"sig": sig, "prims": prims, "bones": bones, "main": main})
-        register(name, gen_mesh=gen_mesh)
-    if not glb_only:
+        register(name, gen_mesh=gen_mesh, bucket=CA.render_bucket(a))
+    if not glb_only and not CA.is_view(a):                # (variants: the actor's code once, after them)
         write_always(scene, a)
     return ""
 
@@ -599,13 +742,48 @@ def _unmark(marks):
             del ob[k]
 
 
-def register(name, gen_mesh=False):
-    """Its (build-actor ...) line in game.gp (replaced if the options changed)."""
-    line = f'(build-actor "{name}"{" :gen-mesh #t" if gen_mesh else ""}) {_TAG}'
+WATER_BUCKET = 2    # build-actor :texture-bucket: the level's water bucket (drawn after actors / Jak, no depth writes)
+
+
+def water_bucket(a):
+    """The build line's :texture-bucket of a custom actor: WATER_BUCKET for a Water template actor of a see-through
+    liquid (water, electric water: Jak half under it shows through), else None (the normal bucket: lava / mud / tar /
+    dark eco are opaque; in the water bucket, without depth writes, they looked slightly see-through)."""
+    if getattr(a, "template", "") != "water":
+        return None
+    from .. import custom_water as CW
+    return WATER_BUCKET if CW.transparent(a.water.liquid) else None
+
+
+def register(name, gen_mesh=False, bucket=None):
+    """Its (build-actor ...) line in game.gp (replaced if the options changed). bucket: :texture-bucket (its render
+    bucket: custom_actors.render_bucket; None: build-actor's default 0)."""
+    opts = (" :gen-mesh #t" if gen_mesh else "") + (f" :texture-bucket {bucket}" if bucket is not None else "")
+    line = f'(build-actor "{name}"{opts}) {_TAG}'
     gp = _game_gp()
+    try:
+        old = gp.read_text(encoding="utf-8") if gp.exists() else ""
+    except OSError:
+        old = ""
+    stale = line not in old and any(_TAG in l and f'(build-actor "{name}"' in l for l in old.splitlines())
     rewrite(gp, lambda t: "".join(l for l in t.splitlines(True)
                                   if not (_TAG in l and f'(build-actor "{name}"' in l and line not in l)))
     patch(gp, [line], '(group-list "all-code"', f"{name} build-actor")
+    if stale:
+        touch_glb(name)
+
+
+def touch_glb(name):
+    """Its build line's options changed (e.g. :texture-bucket): goalc rebuilds an art group only when its glb is newer
+    than the <name>-ag.go (the make system compares the input file's time, not the step's options), so the glb's
+    modified time becomes now."""
+    import os
+    p = glb_path(name)
+    try:
+        if p.exists():
+            os.utime(p, None)
+    except OSError:
+        pass
 
 
 def unregister_missing(scene, before=None, skip=()):
@@ -623,9 +801,18 @@ def unregister_missing(scene, before=None, skip=()):
         return []
     if before is None:
         before = (PF.load().get("blends", {}).get(me) or {}).get("custom_actors") or {}
-    before = set(before)
+    def with_arts(v):
+        """Names of a section's custom_actors + their variants' art groups."""
+        out = set(v if isinstance(v, (dict, list)) else [])
+        if isinstance(v, dict):
+            for x in v.values():
+                if isinstance(x, dict):
+                    out |= set(x.get("art_groups") or [])
+        return out
+    before = with_arts(before)
     # (the .blend's other scenes under the same name still have theirs: their levels need the lines)
-    now = {CA.clean(a.name) for sc in PF.blend_scenes(scene) for a in getattr(sc, "og_custom_actors", ())}
+    acts = [a for sc in PF.blend_scenes(scene) for a in getattr(sc, "og_custom_actors", ())]
+    now = {CA.clean(a.name) for a in acts} | {x for a in acts for x in CA.art_names(a)}
     try:
         oth = PF.others(scene)
     except Exception:
@@ -633,8 +820,7 @@ def unregister_missing(scene, before=None, skip=()):
     taken = set()
     for k, sec in oth.items():
         if k not in skip:
-            v = sec.get("custom_actors") or {}
-            taken |= set(v if isinstance(v, (dict, list)) else [])
+            taken |= with_arts(sec.get("custom_actors") or {})
     stale = before - now - taken
     if not stale:
         return []
@@ -663,6 +849,28 @@ def unregister_missing(scene, before=None, skip=()):
 def _f(x):
     s = f"{float(x):.4f}".rstrip("0")
     return s + "0" if s.endswith(".") else s
+
+
+_MARK = [None]           # generating a variant actor's code: [views] (the collision blocks are marked: variant_code)
+_COLL_BEGIN, _COLL_END = ";; @og-variant-collision-begin", ";; @og-variant-collision-end"
+
+
+def _marked(lines):
+    """A collision setup block (one expression setting `this`'s root / collide-info), marked while a variant
+    actor's code is made (variant_code puts each variant's in a case on the variant)."""
+    return [_COLL_BEGIN] + lines + [_COLL_END] if _MARK[0] else lines
+
+
+def flag_prims(a, prims_of=None):
+    """The prims deciding a template's code structure (touch / attack events, riders, solid): the actor's; while a
+    variant actor's code is made, every variant's together (each variant gets the same code but its own collision
+    setup). prims_of: the template's own change of the prims."""
+    views = _MARK[0] or [a]
+    out = []
+    for v in views:
+        ps = coll_prims(v)
+        out += prims_of(ps) if prims_of else ps
+    return out
 
 
 def coll_prims(a):
@@ -756,7 +964,7 @@ def _collide_lines(prims, b, ride, a=None, extra_kind=""):
     out += [f"    (set! (-> cshape nav-radius) {_nav_radius(a)})"] + _nav_none(a) + [
             "    (backup-collide-with-as cshape)",
             "    (set! (-> this root) cshape))"]
-    return out
+    return _marked(out)
 
 
 def _nav_none(a, cs="cshape"):
@@ -995,7 +1203,7 @@ def _nav_collide_lines(prims, b, nav_radius, main=None):
             "    (backup-collide-with-as cshape)",
             "    (set! (-> cshape max-iteration-count) (the uint 2))",
             "    (set! (-> this collide-info) cshape))"]
-    return out
+    return _marked(out)
 
 
 def nav_enemy_gc(scene, a):
@@ -1271,7 +1479,7 @@ def collectable_gc(scene, a):
     out[-1] += ")"
     out += ["  :code", "    (behavior ()"]
     out += _idle_loop(a, idle) if idle else ["      (loop (suspend)))"]
-    if any(p["solid"] != "NONE" for p in prims) and a.col_on != "ATTACK":
+    if any(p["solid"] != "NONE" for p in flag_prims(a)) and a.col_on != "ATTACK":     # (variants: every one's)
         # solid ones aren't touched like a pickup: it looks for Jak touching it itself ('touch)
         out += ["  :post",
                 "    (behavior ()",
@@ -1370,8 +1578,11 @@ def collectable_gc(scene, a):
                 "      (set-root-prim! cshape s))"]
     out += [f"    (set! (-> cshape nav-radius) {_nav_radius(a)})"] + _nav_none(a) + [
             "    (backup-collide-with-as cshape)",
-            "    (set! (-> this root) cshape))",
-            "  (none))",
+            "    (set! (-> this root) cshape))"]
+    if _MARK[0]:
+        i = max(k for k, x in enumerate(out) if x.startswith("  (let ((cshape (new 'process 'collide-shape-moving"))
+        out[i:] = _marked(out[i:])
+    out += ["  (none))",
             # its art, idle particles / sound
             f"(defun {n}-art (({'this'} {n}))",
             f"  (initialize-skeleton this *{n}-sg* '())",
@@ -1422,8 +1633,8 @@ def level_part_objects(scene, objs):
     out = []
     for n in level_models(scene, objs):
         a = CA.actor_by_name(scene, n)
-        if a is not None and a.template in CA.LIFE:
-            for g in (getattr(a, p) for p in CA.part_props(a)):
+        if a is not None:
+            for g in CA.part_groups(a, objs):
                 if g in copied and ca_copies_ok(a):
                     continue                      # (the level's copy: in its code)
                 pf = CA.part_file(g) if g else ""
@@ -1477,8 +1688,11 @@ def crate_gc(scene, a):
     out[-1] += ")"
     out += [f"    (set! (-> cshape nav-radius) {_nav_radius(a)})"] + _nav_none(a) + [
             "    (backup-collide-with-as cshape)",
-            "    (set! (-> this root) cshape))",
-            "  (set! (-> this fact) (new 'process 'fact-info this (pickup-type eco-pill-random) (-> *FACT-bank* default-pill-inc)))",
+            "    (set! (-> this root) cshape))"]
+    if _MARK[0]:
+        i = max(k for k, x in enumerate(out) if x.startswith("  (let ((cshape (new 'process 'collide-shape-moving"))
+        out[i:] = _marked(out[i:])
+    out += ["  (set! (-> this fact) (new 'process 'fact-info this (pickup-type eco-pill-random) (-> *FACT-bank* default-pill-inc)))",
             "  (let ((perm (-> this entity extra perm)))",
             "    (set! (-> this fact pickup-amount) (fmax 0.0 (- (-> this fact pickup-amount) (the float (-> perm user-int8 1))))))",
             "  (when (and (-> this entity) (logtest? (-> this entity extra perm status) (entity-perm-status complete)))",
@@ -1621,8 +1835,25 @@ def button_gc(scene, a):
     rider = ("(eq? (handle->process (-> (the-as collide-sticky-rider (-> block param 0)) rider-handle)) *target*)")
     move_to = "        (('move-to) (move-to-vec-or-quat! self (the-as vector (-> block param 0)) (the-as quaternion (-> block param 1))))"
     plain = [m for on, m in ((a.button_flop, "'flop"), (a.button_punch, "'punch"), (a.button_uppercut, "'uppercut"),
-                             (a.button_yellow, "'eco-yellow")) if on]
+                             (a.button_spin, "'spin"), (a.button_spin, "'spin-air"), (a.button_yellow, "'eco-yellow")) if on]
     red = [s for m in CA.button_red_modes(a) for s in (("'spin", "'spin-air") if m == "spin" else (f"'{m}",))]
+    # the Flut Flut's attacks: both send 'flut-attack (target-flut.gc: target-danger-set! in target-flut-running-attack /
+    # target-flut-air-attack; the air attack's landing: a touch-tracker with 'flut-attack); one of them: Jak's state
+    fways = CA.button_flut_ways(a)
+    fstates = [s for w, ss in (("air", ("target-flut-air-attack", "target-flut-air-attack-hit-ground")),
+                               ("run", ("target-flut-running-attack",))) if w in fways for s in ss]
+    clauses = []                                      # (attack modes, condition or None)
+    if plain:
+        clauses.append((plain, None))
+    if red:
+        # (Jak's red eco, as the game tests it for his attacks: target.gc)
+        clauses.append((red, "(and *target* (= (-> *target* fact eco-type) (pickup-type eco-red)) (>= (-> *target* fact eco-level) 1.0))"))
+    if fstates:
+        both = "air" in fways and "run" in fways
+        clauses.append((["'flut-attack"], None if both else
+                        "(and *target* " + (f"(= (-> *target* next-state name) '{fstates[0]})" if len(fstates) == 1 else
+                                            "(or " + " ".join(f"(= (-> *target* next-state name) '{s})" for s in fstates) + ")")
+                        + ")"))
     if a.button_nav:
         # (nav enemies walk the nav mesh, they don't touch its collision: one of them close to it)
         out += [f"(defbehavior {n}-nav-on? {n} ()",
@@ -1636,24 +1867,24 @@ def button_gc(scene, a):
             "  :event",
             "    (behavior ((proc process) (argc int) (message symbol) (block event-message-block))",
             "      (case message"]
-    if len(plain) == 1 and not red:
+    if len(clauses) == 1 and len(clauses[0][0]) == 1 and clauses[0][1] is None:
         out += ["        (('attack)",
-                f"         (when (= (-> block param 1) {plain[0]})"] + [f"           {x}" for x in press]
+                f"         (when (= (-> block param 1) {clauses[0][0][0]})"] + [f"           {x}" for x in press]
         out[-1] += "))"
-    elif plain or red:
+    elif clauses:
         out += ["        (('attack)",
                 "         (case (-> block param 1)"]
-        if plain:
-            out += [f"           (({' '.join(plain)})"] + [f"            {x}" for x in press]
-            out[-1] += ")"
-        if red:
-            # (Jak's red eco, as the game tests it for his attacks: target.gc)
-            out += [f"           (({' '.join(red)})",
-                    "            (when (and *target* (= (-> *target* fact eco-type) (pickup-type eco-red)) (>= (-> *target* fact eco-level) 1.0))"]
-            out += [f"              {x}" for x in press]
-            out[-1] += "))"
+        for modes, cond in clauses:
+            if cond is None:
+                out += [f"           (({' '.join(modes)})"] + [f"            {x}" for x in press]
+                out[-1] += ")"
+            else:
+                out += [f"           (({' '.join(modes)})", f"            (when {cond}"]
+                out += [f"              {x}" for x in press]
+                out[-1] += "))"
         out[-1] += "))"
-    if a.button_touch or a.button_flut:
+    flut_touch = "touch" in fways
+    if a.button_touch or flut_touch:
         cond = "#t" if a.button_touch else "(= (send-event *target* 'query 'mode) 'flut)"
         out += ["        (('ridden)",
                 f"         (when (and {rider} {cond})"] + [f"           {x}" for x in press]
@@ -1662,7 +1893,7 @@ def button_gc(scene, a):
     out += ["  :enter (behavior () (press! self #f))"]
     if _life(a)["isnd"]:
         out += ["  :exit (behavior () (if (nonzero? (-> self sound)) (stop! (-> self sound))))"]   # (idle: while up)
-    ride = a.button_touch or a.button_flut or idle_ja       # (who stands on it: 'ridden / carried while it moves)
+    ride = a.button_touch or flut_touch or idle_ja       # (who stands on it: 'ridden / carried while it moves)
     if a.button_nav:
         out += ["  :trans",
                 "    (behavior ()",
@@ -1864,7 +2095,7 @@ def rigid_gc(scene, a):
     prims = [dict(p, solid="RIDE" if p["solid"] == "SOLID" else p["solid"]) for p in coll_prims(a)]
     b = CA.bounds(a)
     bits = 0
-    for p in prims:
+    for p in flag_prims(a):                    # (variants: every one's)
         bits |= _bits(p)
     hurt = bits & 3
     breaks = bool(bits & 16)
@@ -2075,8 +2306,99 @@ def bridge_gc(scene, a):
 def actor_gc(scene, a):
     """The custom actor's GOAL for a level's -obs.gc: Basic actor (deftype <name>, def-actor, states,
     init) or Platform (platform_gc); led by the define-extern its idle particles need when they follow its
-    rotation."""
+    rotation. With variants: variant_code."""
+    from .. import custom_actors as CA
+    if CA.uses_variants(a) and not CA.is_view(a) and len(a.variants):
+        return part_extern(a) + variant_code(scene, a)
     return part_extern(a) + _actor_gc(scene, a)
+
+
+def variant_code(scene, a):
+    """A variant actor's code: the template's code made once per variant (each with its own collision data), the
+    first variant's kept, with
+      - a def-actor per variant (<name>-<variant>: its art group, the same :art list) and the <name>-<anim>-ja
+        constants the code uses (def-art-elt <name>-ag: the same indices in every variant),
+      - (<name>-variant proc): the placed actor's 'variant lump (a symbol); none / unknown: the first variant (a
+        console note), (<name>-variant-skel proc): its skeleton group, used for every *<name>-sg*,
+      - each collision setup a case on the variant: every variant's own prims (meshes, spheres, main sphere)."""
+    from .. import custom_actors as CA
+    import re as _re
+    views = CA.variant_views(a)
+    n = CA.clean(a.name)
+    vnames = [CA.clean(v.variant.name) for v in views]
+    texts = []
+    _MARK[0] = views
+    try:
+        for va in views:
+            texts.append(_actor_gc(scene, va))
+    finally:
+        _MARK[0] = None
+
+    def blocks(lines):
+        out, cur_ = [], None
+        for x in lines:
+            if x == _COLL_BEGIN:
+                cur_ = []
+            elif x == _COLL_END:
+                out.append(cur_)
+                cur_ = None
+            elif cur_ is not None:
+                cur_.append(x)
+        return out
+    per = [blocks(t) for t in texts]
+    _n0, _anims0, art0 = _art(views[0])
+    dfa = _re.compile(rf"^\(def-actor {_re.escape(n)}(?=[ )])")
+    out, k, skip = [], 0, None
+    for line in texts[0]:
+        if line == _COLL_BEGIN:
+            skip = True
+            alts = [p[k] if k < len(p) else per[0][k] for p in per]
+            out += [f"  (case ({n}-variant this)    ; (each variant's own collision)"]
+            for i in range(len(views) - 1, 0, -1):
+                out += [f"    (('{vnames[i]})"] + alts[i]
+                out[-1] += ")"
+            out += ["    (else"] + alts[0]
+            out[-1] += "))"
+            k += 1
+            continue
+        if line == _COLL_END:
+            skip = None
+            continue
+        if skip:
+            continue
+        if dfa.match(line):
+            for i, va in enumerate(views):
+                own = next((x for x in texts[i] if dfa.match(x)), line)
+                out.append(f"(def-actor {n}-{vnames[i]}" + own[len(f"(def-actor {n}"):]
+                           + f"    ; variant '{vnames[i]}' ({n}-{vnames[i]}-ag)")
+            out += [f"(def-art-elt {n}-ag {n}-{x} {j + 2})    ; (the code's names: the same in every variant)"
+                    for j, x in enumerate(art0)]
+            cases = " ".join(f"'{v}" for v in vnames)
+            out += [f"(defun {n}-variant ((proc process-drawable))",
+                    f"  \"The placed {n}'s variant: its 'variant lump; none / unknown: {vnames[0]}.\"",
+                    f"  (let ((v (if (-> proc entity) (res-lump-struct (-> proc entity) '{CA.VARIANT_LUMP} symbol))))",
+                    "    (case v",
+                    f"      (({cases}) v)",
+                    "      (else",
+                    f"       (if (-> proc entity) (format 0 \"[{n}] ~A: variant ~A unknown, using {vnames[0]}~%\" "
+                    "(-> proc name) v))",
+                    f"       '{vnames[0]}))))",
+                    f"(defun {n}-variant-skel ((proc process-drawable))",
+                    "  \"Its variant's skeleton group.\"",
+                    f"  (case ({n}-variant proc)"]
+            out += [f"    (('{vnames[i]}) *{n}-{vnames[i]}-sg*)" for i in range(1, len(views))]
+            out += [f"    (else *{n}-{vnames[0]}-sg*)))"]
+            continue
+        out.append(line)
+    # every *<name>-sg*: the placed one's variant's (this in methods / functions, self in behaviors / states)
+    sg = f"*{n}-sg*"
+    me = "this"
+    for i, line in enumerate(out):
+        if line.startswith("(def"):
+            me = "self" if line.startswith(("(defbehavior", "(defstate")) else "this"
+        if sg in line:
+            out[i] = line.replace(sg, f"({n}-variant-skel {me})")
+    return out
 
 
 def _actor_gc(scene, a):
@@ -2097,6 +2419,9 @@ def _actor_gc(scene, a):
         return rigid_gc(scene, a)
     if a.template == "bridge":
         return bridge_gc(scene, a)
+    if a.template == "water":
+        from .water_gc import water_gc
+        return water_gc(scene, a)
     n, anims, art = _art(a)
     idle = f"{n}-{_idle_ja(a, anims)}" if anims else f"{n}-{art[0]}"
     trig = None
@@ -2105,8 +2430,9 @@ def _actor_gc(scene, a):
         if tn in anims:
             trig = f"{n}-{tn}-ja"
     prims = coll_prims(a)
+    fp = flag_prims(a)                         # (variants: every one's: the code's structure is shared)
     bits = 0
-    for p in prims:
+    for p in fp:
         bits |= _bits(p)
     touch_hurt = bits & 3
     touch_trig = bool(bits & 4) and trig
@@ -2115,24 +2441,24 @@ def _actor_gc(scene, a):
     boom = explodes(a)                         # 'explode: it explodes (and is gone)
     dies = breaks or boom
     overlap = bool(bits & 7)                   # touch reactions: the actor looks for Jak itself
-    ride = any(p["solid"] == "RIDE" for p in prims)    # carries Jak: riders pulled along (like plat)
+    ride = any(p["solid"] == "RIDE" for p in fp)    # carries Jak: riders pulled along (like plat)
     b = CA.bounds(a)
     tick = _life_tick(a, ind="  ")
-    post = f"{n}-post" if prims or tick else "ja-post"
+    post = f"{n}-post" if fp or tick else "ja-post"
     states = [f"{n}-idle"] + ([f"{n}-play"] if trig else []) + ([f"{n}-die"] if dies else [])
-    fields = (["(root collide-shape-moving :override)"] if prims else []) + _sync_fields(a)
+    fields = (["(root collide-shape-moving :override)"] if fp else []) + _sync_fields(a)
     out = ["", f";; ---- custom actor {n} (OpenGOAL Actors tab: Basic actor) ----",
            f"(deftype {n} (process-drawable)",
            f"  ({' '.join(fields)})",
            f"  (:states {' '.join(states)}))",
            _def_actor(a, n, b, art, anims)]
     out += _exploder_lines(a, n)
-    if prims or tick:
+    if fp or tick:
         # rider-post / pusher-post: the moved collision carries its riders and pushes Jak away
         out += [f"(defbehavior {n}-post {n} ()",
                 "  (ja-post)"]
         out += tick
-    if prims:
+    if fp:
         if ride:
             # this frame's bones now (else they only update after the post): the riders follow them
             out += ["  (do-joint-math! self)"]
@@ -2146,7 +2472,7 @@ def _actor_gc(scene, a):
                     "    (set! (-> o options) (the uint 1))",
                     "    (set! (-> o tlist) *touching-list*)",
                     "    (find-overlapping-shapes (-> self root) o))"]
-    if prims or tick:
+    if fp or tick:
         out += ["  (none))"]
     event = bool(trig or touch_hurt or touch_trig or att_trig or breaks or boom)
     if event:
@@ -2203,7 +2529,7 @@ def _actor_gc(scene, a):
         out += [f"(defstate {n}-die ({n})",
                 "  :code",
                 "    (behavior ()"]
-        if prims:
+        if fp:
             out += ["      (clear-collide-with-as (-> self root))"]
         out += ["      (process-entity-status! self (entity-perm-status dead) #t)"]
         out += _die_lines(a, n, anims)
@@ -2211,7 +2537,7 @@ def _actor_gc(scene, a):
                 "      (deactivate self))",
                 "  :post ja-post)"]
     out += [f"(defmethod init-from-entity! ((this {n}) (arg0 entity-actor))"]
-    if not prims:
+    if not fp:
         out += ["  (set! (-> this root) (new 'process 'trsqv))"]
     else:
         if ride:
@@ -2220,7 +2546,7 @@ def _actor_gc(scene, a):
     out += ["  (process-drawable-from-entity! this arg0)",
             f"  (initialize-skeleton this *{n}-sg* '())"]
     out += _life_init(a) + _sync_init(a)
-    if prims:
+    if fp:
         # nav enemies on its nav mesh (its own, or its nav-mesh-actor link) walk around its nav sphere
         out += ["  (transform-post)",
                 "  (nav-mesh-connect this (-> this root) (the-as nav-control #f))"]
@@ -2229,7 +2555,8 @@ def _actor_gc(scene, a):
 
 
 ALWAYS_DEPS = {"collectable": "collectables", "basic": "process-drawable", "platform": "plat", "nav_enemy": "nav-enemy", "button": "basebutton",
-               "crate": "crates", "door": "baseplat", "rigid": "rigid-body", "bridge": "ropebridge"}
+               "crate": "crates", "door": "baseplat", "rigid": "rigid-body", "bridge": "ropebridge",
+               "water": "water"}
 
 
 def actor_code(scene, a):
@@ -2329,10 +2656,38 @@ def level_models(scene, objs):
     return out
 
 
+def level_art(scene, objs):
+    """The art groups of the custom actors the level uses (level_models): an actor's own, a variant actor's used
+    variants only (<name>-<variant>: its placed ones' Variant; unknown / none: the first, as the code falls back;
+    a crate's released collectable: the first)."""
+    from .. import custom_actors as CA
+    from ..collections import actor_etype
+    names = level_models(scene, objs)
+    used = {}
+    for o in objs:
+        et = actor_etype(o)
+        if et in names:
+            used.setdefault(et, set()).add(o)
+    released = {crate_content(x, scene) for x in (CA.actor_by_name(scene, m) for m in names) if x is not None}
+    out = []
+    for n in names:
+        a = CA.actor_by_name(scene, n)
+        vs = CA.variant_names(a) if a is not None else []
+        if not vs:
+            out.append(n)
+            continue
+        picked = {CA.placed_variant(a, o) for o in used.get(n, ())}
+        if not picked or n in released:                # (no entity: the first variant)
+            picked.add(vs[0])
+        out += [f"{n}-{v}" for v in vs if v in picked]
+    return out
+
+
 def level_ags(scene, objs):
     """The level's custom art groups (+ the level particle files its collectables use)."""
     from .. import custom_actors as CA
     names = level_models(scene, objs)
+    arts = level_art(scene, objs)
     own = []
     for n in names:                                 # code in its own file, loaded with this level
         a = CA.actor_by_name(scene, n)
@@ -2340,10 +2695,10 @@ def level_ags(scene, objs):
             own.append(f"lt-ca-{n}.o")
     own.sort(key=lambda x: x[len("lt-ca-"):-2] not in
              [CA.clean(c.name) for c in scene.og_custom_actors if c.template == "collectable"])
-    return [f"{n}-ag.go" for n in names] + own + level_part_objects(scene, objs)
+    return [f"{n}-ag.go" for n in arts] + own + level_part_objects(scene, objs)
 
 
 def missing_for_level(scene, objs):
-    """Custom actors the level places that were never exported (their model file is missing):
-    they are only exported from the OpenGOAL Actors tab."""
-    return [n for n in level_models(scene, objs) if not glb_path(n).exists()]
+    """Custom actors (variants: their used variants' art groups) the level places that were never exported (their
+    model file is missing): they are only exported from the OpenGOAL Actors tab."""
+    return [n for n in level_art(scene, objs) if not glb_path(n).exists()]

@@ -1434,6 +1434,12 @@ class _Tab:
     bl_category = "OpenGOAL Particles"
 
 
+# The sidebar's tab order: Blender sorts every panel of the region by bl_order (then registration order) and shows
+# the tabs in the order of their first panel. The OpenGOAL tab starts at 0, the OpenGOAL Actors tab at 1
+# (custom_actors.OG_PT_CaList): this tab's panels start above every Actors panel's (1-9), so it comes after both.
+TAB_ORDER = 20          # (the Preview panel: TAB_ORDER - 1, its first)
+
+
 def _move(c, what):
     c.operator("og.part_move", text="", icon="TRIA_UP").what = what
     op = c.operator("og.part_move", text="", icon="TRIA_DOWN")
@@ -1443,7 +1449,7 @@ def _move(c, what):
 class OG_PT_PartLists(_Tab, bpy.types.Panel):
     bl_label = "Part Files & Groups"
     bl_idname = "OG_PT_part_lists"
-    bl_order = 0
+    bl_order = TAB_ORDER
 
     def draw(self, ctx):
         sc = ctx.scene
@@ -1473,7 +1479,7 @@ class OG_PT_PartLists(_Tab, bpy.types.Panel):
 class OG_PT_PartFile(_Tab, bpy.types.Panel):
     bl_label = "Part File"
     bl_idname = "OG_PT_part_file"
-    bl_order = 1
+    bl_order = TAB_ORDER + 1
 
     @classmethod
     def poll(cls, ctx):
@@ -1507,7 +1513,7 @@ class OG_PT_PartFile(_Tab, bpy.types.Panel):
 class OG_PT_PartGroup(_Tab, bpy.types.Panel):
     bl_label = "Part Group"
     bl_idname = "OG_PT_part_group"
-    bl_order = 2
+    bl_order = TAB_ORDER + 2
 
     @classmethod
     def poll(cls, ctx):
@@ -1554,7 +1560,7 @@ class OG_PT_PartGroup(_Tab, bpy.types.Panel):
 class OG_PT_PartItems(_Tab, bpy.types.Panel):
     bl_label = "Parts"
     bl_idname = "OG_PT_part_items"
-    bl_order = 3
+    bl_order = TAB_ORDER + 3
 
     @classmethod
     def poll(cls, ctx):
@@ -1616,7 +1622,7 @@ class OG_PT_PartItems(_Tab, bpy.types.Panel):
 class OG_PT_PartParticles(_Tab, bpy.types.Panel):
     bl_label = "Particles"
     bl_idname = "OG_PT_part_particles"
-    bl_order = 4
+    bl_order = TAB_ORDER + 4
 
     def draw(self, ctx):
         sc = ctx.scene
@@ -1642,7 +1648,7 @@ class OG_PT_PartParticles(_Tab, bpy.types.Panel):
 class OG_PT_PartParticle(_Tab, bpy.types.Panel):
     bl_label = "Particle Settings"
     bl_idname = "OG_PT_part_particle"
-    bl_order = 5
+    bl_order = TAB_ORDER + 5
 
     @classmethod
     def poll(cls, ctx):
@@ -1667,7 +1673,7 @@ class OG_PT_PartParticle(_Tab, bpy.types.Panel):
 class OG_PT_PartOptions(_Tab, bpy.types.Panel):
     bl_label = "Options"
     bl_idname = "OG_PT_part_options"
-    bl_order = 6
+    bl_order = TAB_ORDER + 6
     bl_options = {"DEFAULT_CLOSED"}
 
     def draw(self, ctx):

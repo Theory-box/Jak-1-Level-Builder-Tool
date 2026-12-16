@@ -42,6 +42,7 @@ WARNING_TYPES = (
     # Level > Settings > Visuals (moods, oceans)
     ("mood_clash", "Mood: slot used by time of day and an effect", False),
     ("mood_undriven", "Mood: Light switch / crystal slot won't light", False),
+    ("mood_drive_clash", "Mood: actors drive one light slot differently", False),
     ("ocean_map", "Ocean map not found / not exported", True),
     ("ocean_no_water", "Ocean: no water volume", False),
     ("ocean_past_grid", "Ocean: level past the ocean grid", False),
@@ -331,6 +332,16 @@ def soft(o, scene=None, banks=None, senders=None, linked=None):
             from .export.navmesh import nav_soft_issues
             for issue in nav_soft_issues(nm):
                 out.append({"panel": "nav", "key": nm.name, "label": f"nav-mesh: {issue}", "type": "soft_nav"})
+    try:                                                 # an electric water driving a light slot others write too
+        from .custom_actors import _custom
+        a = _custom(et)
+        if a is not None and a.template == "water" and a.water.liquid == "ELECTRIC":
+            from .custom_water import drive_clash
+            t = drive_clash(scene, o, a.water)    # (walks the level only for a driving one; soft() is cached)
+            if t:
+                out.append({"panel": "water", "key": "drive", "label": t, "type": "mood_drive_clash"})
+    except Exception:
+        pass
     return _keep(out, scene, "soft_link")
 
 

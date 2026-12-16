@@ -456,6 +456,28 @@ def collect_actors(scene, depsgraph=None):
                     lump["vol"] = ["vector-vol"] + _planes
                     log(f"  [need_vol] {o.name} <- {_volm.name} ({len(_planes)} planes)")
 
+        # Water custom actors (OpenGOAL Actors tab): water-height / attack-event from the template, a vol box over
+        # the plane unless a VOL_ gave one, a bsphere holding it (export/water_gc.py)
+        from .water_gc import water_lumps as _water_lumps
+        _wl, _wr = _water_lumps(o, etype, has_vol="vol" in lump)
+        for _lk, _lv in _wl.items():
+            if _lk not in _protected_keys:
+                lump[_lk] = _lv
+        if _wl:
+            bsph_r = max(bsph_r, _wr)
+            log(f"  [water] {o.name}  water-height {_wl['water-height'][1:]}" + ("  vol: the plane" if "vol" in _wl else ""))
+            from .. import custom_water as _CW
+            from ..custom_actors import _custom as _cust
+            _wa = _cust(etype)
+            if _wa is not None and _wa.water.liquid == "ELECTRIC":
+                for _t in _CW.drive_warnings(scene, o, _wa.water, cached=True):
+                    log(f"  [water] WARNING {o.name}: {_t}")
+            if _wa is not None:
+                for _t in _CW.floor_warnings(o, _wa.water, vol_by_target.get(o.name)):
+                    log(f"  [water] WARNING {o.name}: {_t}")
+                if _CW.is_scaled(o):
+                    log(f"  [water] WARNING {o.name}: {_CW.SCALED_WARNING}")
+
         # Main path under another lump name (some actors start at 'patha') and
         # optional keyframe ("vector4m@<kf>"; blank = default res time).
         _main_name = (getattr(o, "og_path_lump", "path") or "path").strip()
