@@ -4,7 +4,8 @@
 
 A **custom actor** is an actor you make yourself in Blender: your own model, skeleton and animations (its **art
 group**), and, if you want, generated GOAL code that makes it a platform, an enemy, a button, a crate, a door, a
-collectable, a floating raft, a rope bridge, or a camera shot. You make them on the **OpenGOAL Actors** tab of the 3D
+collectable, a floating raft, a rope bridge, a body of water with waves (water, mud, tar, lava, dark eco, electric
+water), or a camera shot. You make them on the **OpenGOAL Actors** tab of the 3D
 viewport's sidebar (next to the **OpenGOAL** tab), then place them in your levels like any other actor.
 
 Custom actors belong to the .blend, not to a level: one custom actor can be placed in several levels.
@@ -44,19 +45,27 @@ Without code (the **Art group** template) the game still shows the model, playin
 
 ## The OpenGOAL Actors tab
 
-The panels, top to bottom. The template panel, **Collision**, **Idle & Death** and **Exploder Joints** only show
-for the templates that use them; **Animations** shows once an armature is picked.
+The panels, top to bottom: **Custom Actors**, **Settings**, the template's panel, **Collision**, **Animations**,
+**Idle & Death**, **Exploder Joints**, **Light Baking**, **Build Settings**. The template panel, **Collision**,
+**Idle & Death** and **Exploder Joints** only show for the templates that use them; **Animations** shows once an
+armature is picked.
 
 ### Custom Actors
 
-The list of this .blend's custom actors. Each row has the template's icon, and a refresh icon when it changed
-since its last export.
+The list of this .blend's custom actors. Each row has the template's icon, **X variants** for an actor with
+[variants](#variants), and a refresh icon when it changed since its last export. The list's search matches the
+actor's name or its template's name (`water` shows every Water actor; `*` and `?` work as in Blender's own lists).
+
+What changed since the last export is remembered in the .blend: after **File › Open** the refresh icons are still
+right. Changing the [render bucket](#render-bucket) marks the actor for export too.
 
 | Button | What it does |
 |---|---|
 | **+** | **Add Custom Actor**: asks for a **Name** and a **Template** (default Basic actor) and makes its collections. The name is saved cleaned: lowercase letters, digits and hyphens ("Saved as '…'"). |
 | **−** | Removes the active custom actor from the list. Its collections and objects stay. Placed ones left in a level won't build until you delete them (or add the actor back). |
 | Bin | **Delete Custom Actor** (asks first): the list entry, its collections and every object in them. Placed ones in levels stay: delete those yourself. |
+| Copy | **Duplicate Custom Actor**: a copy named `<name>-copy` with all its settings (animations, variants, template settings) and copies of its collections' objects (models, armatures, collision, helpers such as a water's wave center). The copy's meshes and armatures are its own; the animations' actions are shared with the original. Drivers (a camera rig's FOV, shape keys) point at the copy's objects. Variant collections kept outside the actor's collection are copied too (a note says so). The copy isn't exported yet. |
+| Arrow | **Select Actor's Objects**: selects everything in the actor's collections (models, armatures, collision, helpers like the water's wave center empty, every variant's); the armature (else the first model) becomes active. Hidden or unselectable objects are listed in the status bar. |
 | **Export This** | Writes the active actor's model file and its build line (and its own code file, see [Code](#code)). |
 | **GLB Only** | Only the model file: the collision data stays as it was, no code file. A new actor still gets its build line. |
 | **Export All** | **Export This** for every custom actor. |
@@ -72,16 +81,38 @@ another .blend of the project has one of that name.
 
 | Setting | What it does |
 |---|---|
+| **Place in Level** | At the top. Places it in the active level at the 3D cursor (the same as Spawn Objects, see [Placing them](#placing-them-in-a-level)). With variants it places the active variant (its name in the button). |
 | **Name** | The art group is `<name>-ag`; placed actors are etype `<name>`. Renaming renames its collections and its placed `ACTOR_<name>_…` empties. |
 | **Template** | What it is in game (see [Templates](#templates)). Can be changed later. |
 | **Collection** | Its collection (made by **Add**). |
-| **Armature** | The skeleton (none: one fixed joint). |
+| **Armature** | The skeleton (none: one fixed joint). With variants, each variant has its own (see [Variants](#variants)). |
+| **Use variants** | Templates with code (not Water): several models for one actor (see [Variants](#variants)). |
 | **Export origin** | The point of the model that is the actor's position in game: **Model's position** (the origin of the Model collection's first mesh, by name), **Armature's position**, **Collection's center of mass** (the middle of all the model's vertices), **Blender origin** (0, 0, 0). |
-| **Code** | Templates with code: where its code goes (see [Code](#code)). |
-| **Auto bounds** / **Bounds** | The radius of the sphere around the actor: too small and it disappears early. **Auto** (default) measures the model, its collision and how far its bones move in its animations (measured at export); the line under it shows the result. |
-| **Place in Level** | Places it in the active level at the 3D cursor (the same as Spawn Objects, see [Placing them](#placing-them-in-a-level)). |
 
 The checks follow: red lines must be fixed before it exports, grey ones are advice.
+
+**Advanced settings** (a fold at the bottom, closed by default):
+
+| Setting | What it does |
+|---|---|
+| **Code** | Templates with code: where its code goes (see [Code](#code)). |
+| **Auto bounds** / **Bounds** | The radius of the sphere around the actor: too small and it disappears early. **Auto** (default) measures the model, its collision and how far its bones move in its animations (measured at export); the line under it shows the result. |
+| **Auto render bucket** / bucket | When the game draws the actor (see [Render bucket](#render-bucket)). On by default; off: pick one in the drop-down. |
+
+#### Render bucket
+
+The level bucket the game draws the actor in, which sets the draw order (written as `:texture-bucket` in its build
+line):
+
+| Bucket | What it does |
+|---|---|
+| **Background (0)** | Drawn with the level's background meshes, before Jak, the other actors and the shadows: shadows fall on it. The default for solid models (platforms, crates, doors, rocks). |
+| **Actors (1)** | Where the game draws its own actors (Jak, enemies, most objects), after the shadows: no shadow falls on it. |
+| **Water / see-through (2)** | Drawn after every actor and Jak, blended and without depth writes, so what is behind it (Jak half under it) shows through. For alpha blended materials (water, glass, ghosts). Opaque parts stay opaque but can draw over each other in the wrong order. |
+
+**Auto** picks **Water / see-through** for the Water template's see-through liquids (water, electric water) and
+for models with an alpha blended material (a Principled BSDF whose Alpha is linked or below 1), else
+**Background**. The line under it says which and why. Changing the bucket marks the actor for export.
 
 ### Animations
 
@@ -104,7 +135,8 @@ Each NLA track of the armature is one animation. The list follows the tracks (ne
 
 ### Collision
 
-For every template but Art group and Camera animation. Collision comes from the `<name>.Collision` collection:
+For every template but Art group, Water and Camera animation. Collision comes from the `<name>.Collision` collection
+(with [variants](#variants): the active variant's, named at the top of the panel):
 
 - **Collision meshes**: tick it and the Collision collection's meshes are collision (invisible in game; the model's
   own meshes never collide). 255 vertices each at most.
@@ -162,8 +194,10 @@ Dying particles are a one-shot effect: a group of this .blend uses its **Duratio
 
 ### Exploder Joints
 
-Not for a Rope bridge (its code has no explode). Tick the panel's header to use it. Bones with `_explode` in their name (`arm_explode`, `lid_explode.001` …) fly
-apart when the actor explodes, using the game's joint-exploder. The panel lists the bones found.
+Not for a Rope bridge or Water (their code has no explode). Tick the panel's header to use it. Bones with `_explode` in their name (`arm_explode`, `lid_explode.001` …) fly
+apart when the actor explodes, using the game's joint-exploder. **N bone(s) found** is a fold (closed by default)
+listing them all, each with a select button: the actor's armature (the active variant's) becomes the active object, in
+Edit Mode, with only that bone selected. The fold works with the header unticked too.
 
 | Setting | What it does |
 |---|---|
@@ -176,7 +210,8 @@ death (it plays its die animation). Export again after adding `_explode` bones.
 
 ### Code
 
-Every template but Art group and Camera animation has code. **Settings › Code** picks where it goes:
+Every template but Art group and Camera animation has code. **Settings › Advanced settings › Code** picks where it
+goes:
 
 | Code | What it does |
 |---|---|
@@ -237,6 +272,7 @@ Settings** are. Each template's panel ends with the code box.
 | **Collectable** | its own | the common settings, **Sync** when ticked |
 | **Rigid body** | `rigid-body-platform` | the common settings, a `water-actor` link when it floats on water |
 | **Rope bridge** | `ropebridge` | the common settings |
+| **Water** | `water-vol` | **Water Settings** (its own depths, floor and electric options), a volume link |
 | **Camera animation** | — | not placed: played by cameras (below) |
 
 ### Art group
@@ -316,18 +352,21 @@ Collision: spheres or meshes are its body; Jak's attacks kill it. Ones set to **
 
 A button (a child of the game's `basebutton`). Pressed, it plays its pressing animation, then notifies.
 
-**Pressed by** (any of them presses it; another actor's `'trigger` always does):
+**Pressed by** (any of them presses it; another actor's `'trigger` always does). Two rows of toggles, **Flop |
+Punch | Uppercut | Spin** and **Touch | Yellow eco | Nav enemy**, then **Red eco** and **Flut Flut**, each a
+checkbox with its own toggles:
 
 | Setting | What presses it |
 |---|---|
-| **Touch** | Jak walking onto it. |
 | **Flop** | Jak's ground pound (on by default, like the game's buttons). |
-| **Flut Flut** | Jak on the Flut Flut walking onto it. |
 | **Punch** | Jak's punch: a button on a wall. |
 | **Uppercut** | Jak's uppercut: a button on a ceiling. |
+| **Spin** | Jak's spin kick, on the ground or in the air. |
+| **Touch** | Jak walking onto it. |
 | **Yellow eco** | A yellow eco shot: a button pressed from a distance. |
 | **Nav enemy** | A nav enemy walking onto it: one within **Nav enemy distance** (default 1.5 m) of its position (sideways, up to 2 m above or below). |
 | **Red eco** + **Flop / Punch / Uppercut / Spin** | The picked attacks press it only while Jak has red eco. Red eco + Flop: only a flop with red eco presses it (turn the plain **Flop** off, else any flop does). |
+| **Flut Flut** + **Touch / Air attack / Running attack** | Jak on the Flut Flut, the ways picked: **Touch** (walking onto it; on by default, so buttons made before keep working the same), **Air attack** (the Flut Flut's dive and its landing), **Running attack**. |
 
 Then three boxes, each with an animation, particles and a sound (the same pickers as the
 [Idle & Death](#idle--death) panel's):
@@ -404,7 +443,7 @@ bodies don't collide with it).
 
 | Setting | What it does |
 |---|---|
-| **Floats** | **Its placed height** (on water placed at the surface, or in mid-air) or **Ocean / water actor** (the level's ocean, Y = 0 without one, or a linked Water Anim: the placed one's `water-actor` link). |
+| **Floats** | **Its placed height** (on water placed at the surface, or in mid-air) or **Ocean / water actor** (the level's ocean, Y = 0 without one, or a linked Water Anim or [Water](#water) custom actor: the placed one's `water-actor` link). |
 | **Surface offset (m)** | Raises the surface it floats on (1.5 rests it at its placed height). |
 | **Wave (m)** | Its placed height: the surface waves up and down this much (the tar platforms). |
 | **Stays in place** | A spring pulls it back to its placed position (it only tilts / bobs). Off: it drifts when pushed. |
@@ -443,6 +482,107 @@ stay in the file but leave the actor's collections.
 
 Changed the planks or their length? **Make Bridge Rig** again.
 
+### Water
+
+A body of liquid with moving waves (a child of the game's `water-vol`): water, mud, tar, lava, dark eco or electric
+water. Its model is a plane skinned to a grid of bones that the generated code moves up and down every frame, like
+the game's ripples. Jak wades and swims at the waves' height, and floaters linked to it (a Rigid body set to **Ocean
+/ water actor**, the game's ogre steps …) bob with the same waves. It has no Collision, Idle & Death, Exploder
+Joints or variants.
+
+**Liquid** (picking one sets its waves, depths, fade and default material):
+
+| Liquid | In game |
+|---|---|
+| **Water** | Wade and swim, splashes; drowning below the surface. See-through. |
+| **Mud** | Wade only, slows Jak (Misty's mud): put ground within the wade depth under it. |
+| **Tar** | Wade only, hurts Jak when he touches it (like Boggy Swamp's tar). |
+| **Lava** | Instant death on touching it. |
+| **Dark eco** | Instant death on touching it; its waves pulse (the game's dark eco pools). |
+| **Electric water** | Water that shocks Jak while it is on (Lost Precursor City's): it changes colour, sparks and buzzes while on (see [Electric water](#electric-water)). See-through. |
+
+**Plane** (a fold; it closes once the plane is made):
+
+| Setting | What it does |
+|---|---|
+| **Size X (m)** / **Size Y (m)** | The plane's size (30 × 30). |
+| **Mesh resolution (m)** | The plane's cell size (2: the game's water meshes). Finer is smoother, not more detailed: the bones move it. |
+| **Wave resolution (m)** | The spacing of the wave bones (3). Wave details need about 2 spacings. Made coarser when the grid would pass the bone limit (about 100). |
+| **Reflection** | Water, dark eco, electric water: how much it reflects (water 0.55, dark eco 0.6). In game it is also the surface's opacity (about half of it): lower water is clearer and less shiny; dark eco stays opaque. |
+| **Generate Water Plane** | Makes the plane, its wave rig (a `root` bone and the bone grid) and the weights, adds the rig's `idle` track and sets **Export origin** to the armature. Your material stays. If you edited the plane, it asks: **Replace it** (a new grid) or **Keep my mesh** (only the rig and weights again, over your mesh's bounds). |
+
+The panel shows the plane's vertices and wave bones. Delete faces you don't need in Edit Mode (the bones stay).
+The material is the liquid's default; change it freely. Its textures are the game's (when the game was decompiled
+with textures), else the add-on's `textures/water` files (see the README.txt there), else generated. The
+reflecting liquids use a Metallic texture (its blue: how much it reflects) and a Specular Tint texture (an
+environment map). Water and electric water have an alpha blended material and are drawn in the water bucket (see
+[Render bucket](#render-bucket)); the others are opaque.
+
+**Jak in it**:
+
+| Setting | What it does |
+|---|---|
+| **Wade depth (m)** | Jak wades this deep (0: no wading). |
+| **Swim depth (m)** | Jak swims this deep under the surface (0: no swimming). Default 1.5. |
+| **Volume depth (m)** | The water volume reaches this far below the surface (its top is the surface): Jak is in the water while his feet are inside it. Default 10. A `VOL_` mesh linked to a placed one replaces it. |
+| **Floor for diving** | On (default): a diving Jak stops on a flat floor **Floor depth** under the placed water's height (the waves don't move it). Off: no floor: he dives out through the volume's bottom and falls (put ground or a death plane under it). |
+| **Floor depth (m)** | How deep that floor is. Unset, it is **Volume depth** - 0.5 m and follows it; once set, the arrow next to it sets it back to automatic. Keep it inside the volume (a warning says when it is deeper). |
+
+Defaults per liquid: water and electric water wade 0.5 / swim 1.5; mud and tar wade 0.5, no swimming; lava and
+dark eco swim 1.5.
+
+**Wave settings** (a fold; the arrow, **Reset Waves**, puts back the liquid's waves, depths and fade):
+
+| Setting | What it does |
+|---|---|
+| **Global scale (m)** | The waves' height: their sum (at most 127) × this / 128. |
+| **Wave grid (m)** | The game's ripple grid: the waves' X / Z div and speed count in these cells (the game's water: 2 m). |
+| **Waves** | How many waves (0-4). Each row: its **Height** (0-127), **X** / **Z** div (waves across 16 cells of the grid: direction and length), and with **Random** its speed. A grey line under each says its length, height and speed. |
+| **Wave direction** | **Random** (the game's way: each wave its own direction), **Angle** (all one way: **Direction**, **Speed (m/s)**, **Spread**: each wave a little off the main direction so they cross), **Center in** / **Center out** (rings travelling toward / away from **Center**, an empty: **Add Center** makes one; **Speed (m/s)**, **Irregularity**: the rings less perfect). |
+| **Pushes Jak** | Pushes Jak along the waves while he is in it (1: the waves' speed, 0: none). None until he wades, growing from Wade to Swim depth, full when swimming. |
+| **Fade start (m)** / **Fade end (m)** | The waves fade from this camera distance to nothing at the end one (100 / 150 m), and stop being computed. |
+| **Pulse** | The waves swell and calm (× 1 to 2, about 22 s), like the game's dark eco pools. On for dark eco. |
+
+The fold ends with **Highest**: how high the waves get.
+
+1. **+**, a name, **Water**; pick the **Liquid**.
+2. Set the size and resolutions, **Generate Water Plane**.
+3. **Export This**, place it at the height of the surface and build. For a floater, link the water to it (its
+   `water-actor`).
+
+**Placed** (Actor Settings › **Water Settings**): **Wade depth**, **Swim depth** and **Floor depth** are the
+template's (greyed) until you click the pencil to give this one its own value; the arrow goes back to the
+template's. Its volume is the plane's area, **Volume depth** deep, unless a `VOL_` mesh is linked to it (its
+**Volume** panel). Liquid, waves and Volume depth are the template's. A scaled placed water gets a yellow warning:
+the waves Jak and floaters feel and the automatic volume stay at the template's size, so make the plane the size you
+want (or link a `VOL_` mesh).
+
+#### Electric water
+
+The **Electric water** fold (under Plane) for the liquid **Electric water**. It shocks Jak while on (the game's
+drowning hit: it hurts; at the last hit point he drowns).
+
+| Setting | What it does |
+|---|---|
+| **Always on** / **On / off times** | How it turns on (default On / off times). |
+| **On time (s)** / **Off time (s)** | How long it stays on, then off (5 / 5; Lost Precursor City: 2.5 / 2.5). Off time 0: always on. |
+| **Offset (s)** | Its cycle starts this much later. Waters with the same times and offset switch together; give another an offset to alternate. |
+| **On colour** / **Glow** | The colour it turns into while on, and how much of it is added as glow. |
+| **Switch time (s)** | The colour fades in / out over this (1/8 s); it shocks once fully on, and stops at once when off. |
+| **Sparks** / **Sparks a second** | A particle group launched over the surface while on (default: Lost Precursor City's sparks, copied into the level), and how many a second per 100 m² (12). |
+| **Sounds**: **Turn on** / **While on** / **Turn off** | Played when it turns on (`water-on`), looped while on at the surface point nearest the camera (`water-loop`), played when it turns off (`water-off`); none: silent. |
+| **Drive a light slot** | A palette slot it lights with its on / off (faded over its Switch time), for a mood's **Triggered slot** effect on that slot (see [Moods](moods.md)). |
+
+A placed electric water (Water Settings › **Electric water**) can have its own value of each of these. Its **Mood
+link** is one way or the other, not both: **Follow a mood slot** (the level mood's slot turns the water on: on while
+the slot is stronger than **Mood threshold**, 0.5; light an area with the same effect, Flicker, Pulse …) or **Drive
+a light slot** (the water lights the slot). To light an area in step with a timed one, give the level's mood
+function a **Timed switch** effect with the same times and offset (see [Moods](moods.md#effects)).
+
+Warnings (the panels, Level › Settings › Visuals, the export log): a driven slot with no Triggered slot effect in
+the level's mood function (nothing lights up), and a slot driven differently by several electric waters, Light
+switches or Cave Crystals (in game the one nearest the camera wins).
+
 ### Camera animation
 
 A camera shot of your own: an art group with a bone named `camera`, whose animations are the shots. It is played by
@@ -465,11 +605,39 @@ from that actor's position.
 No mesh is needed. The `camera` bone needs a parent bone: the game reads no FOV on the first bone (a red check;
 **Repair Camera Rig** adds the root).
 
+## Variants
+
+One custom actor with several models: the same code, settings and etype, but each variant its own model, collision
+and armature (its own art group, `<name>-<variant>-ag`). For every template with code but Water (Art group and
+Camera animation have none).
+
+1. Tick **Settings › Use variants**, then **Add Variant**: it asks for a name (`v1`, `v2` … by default) and makes
+   the variant's own Model / Collision collections under the actor's. The first variant takes the meshes already in
+   the actor's Model / Collision collections and its armature.
+2. Each variant is a fold with its **Name**, **Model**, **Collision** and **Armature**. The dot picks the active
+   variant: the one the Collision panel, the bounds and **Place in Level** show. **X** removes it from the list (its
+   collections stay; placed ones using it fall back to the first variant). The first is the **default**.
+3. **Export This** exports every variant (a model file and build line each).
+
+Rules and warnings:
+- A variant's name must start with a letter (a name of digits, or starting with a digit, is a red check: it breaks
+  the generated code), and be unique. `<name>-<variant>` must not be a game name or another custom actor's.
+- **Animations**: the list is the first variant's armature's tracks; the other variants need the same animation
+  names in the same order. The code knows each animation by its number, so a variant whose animations differ gets a
+  grey warning saying which of its animations plays in place of which (or is never played).
+- Variants with different collision mesh counts or different skeletons (with Exploder joints or a head bone) get
+  grey warnings; objects of the Model / Collision collections in no variant's collection aren't exported.
+
+**Placed**: a placed one has a **Variant** setting (Actor Settings; also in Spawn Objects before spawning), written
+as its `'variant` lump. None or an unknown name: the first variant. A level only loads the art groups of the
+variants it places. In your own code, `(<name>-variant proc)` returns a placed one's variant (a symbol).
+
 ## Placing them in a level
 
 The .blend's named custom actors (not camera animations) are in **Spawn Objects › Custom Types**, after **Custom
 type**, by name, with their template's icon. Pick one and **Spawn** (or **Settings › Place in Level**): it is placed
-in the active level at the 3D cursor as `ACTOR_<name>_<n>`. Export it before building the level.
+in the active level at the 3D cursor as `ACTOR_<name>_<n>`. An actor with variants shows a **Variant** list to pick
+from first. Export it before building the level.
 
 - It shows a preview: the Model collection's meshes, at the export origin, updated as you edit the model.
 - Its **Object Settings** are those of its template's game parent (see [Templates](#templates)): a platform's path
@@ -490,6 +658,7 @@ The generated code has names you can use from your own GOAL code (a code block, 
 | `(<name>-explode)` | With Exploder Joints: makes it explode (its `_explode` bones fly apart, the actor is hidden). A behavior: call it from the actor's own process. |
 | `*<name>-count*` | Collectable with **Count it**: how many have been collected. |
 | `(<name>-init-by-other pos task)` | Collectable: starts one with no entity at `pos` (what a crate's **Custom contents** uses). |
+| `(<name>-variant proc)` | With [variants](#variants): the placed actor's variant (a symbol; none / unknown: the first). |
 
 Events the generated code answers: `'trigger` (Basic actor: plays its **On 'trigger** animation; Button: presses it;
 Door: opens it or toggles the lock), `'untrigger` (Door: closes it), `'explode` (Basic actor, Rigid body: explodes
@@ -524,6 +693,11 @@ The checks show in **Settings**. Red ones stop the export.
 | **needs an armature with a bone named 'camera'** / **the 'camera' bone needs a parent bone** | **Make Camera Rig** / **Repair Camera Rig**. |
 | **no animation: each exported NLA track is a camera shot** | Animate the camera bone in at least one exported track. |
 | **Exploder joints need an animation** | Add at least one exported animation. |
+| **no water plane / wave rig yet: Generate Water Plane** / **the wave bones must be children of the 'root' bone** / **no animation exported: the rig's 'idle' track …** / **too many wave bones for build-actor** | Water: **Generate Water Plane** (again). |
+| **Use variants: no variant yet** | **Add Variant**, or untick **Use variants**. |
+| **the name '…' must start with a letter** / **another variant is also named '…'** | Rename the variant. |
+| **no Model collection** / **no Collision collection (pick one)** | Pick the variant's collections. |
+| **no armature, the first variant has one** / **an armature, the first variant has none** | Give every variant an armature, or none. |
 
 Grey checks (it exports, but):
 
@@ -550,6 +724,14 @@ Grey checks (it exports, but):
 | **collision '…': most faces point inward** | Jak goes through: Edit Mode › Mesh › Normals › Recalculate Outside. |
 | **a bridge only uses its collision mesh** | Spheres are left out on a bridge. |
 | **power cell / fly crates …** | Use a vanilla crate for those. |
+| **Export origin should be the armature's position** | Water: set it back (Generate Water Plane sets it). |
+| **wave(s) … shorter than 2 bone spacings** | Water: those waves show coarser: a finer Wave resolution, a smaller plane or longer waves. |
+| **waves up to … m, Swim depth … m: swimming on a crest Jak leaves the volume** | Water: lower Global scale, a deeper Swim depth, or link a `VOL_` mesh. |
+| **Floor depth … m: deeper than the Volume depth** / **below the linked VOL_ mesh's bottom** | Water: a diving Jak leaves the volume and falls: a shallower Floor depth (or a deeper volume). |
+| **… is drawn opaque … but the plane's material is alpha blended** | Mud / tar / lava / dark eco: make the material opaque. |
+| **Off time 0: always on** / **light slot N is driven differently by …** | Electric water: see [Electric water](#electric-water). |
+| **variant '…': animations differ from '…''s** | Give every variant the same animation names in the same order (see [Variants](#variants)). |
+| **variants have different collision mesh counts** / **variants' skeletons differ** | Check that's what you want. |
 
 An export can also stop with:
 - **No OpenGOAL data folder at …: set the install in the add-on's preferences**: the data folder isn't set or is

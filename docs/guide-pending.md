@@ -23,3 +23,12 @@ them below. When the release is made: merge `claude/guide-next`, check this list
 | Water Anim with No look: crash entering the water fixed | troubleshooting.md | none | yes |
 | Moods: Pulse's Swing (±), Flicker / Pulse "Slot goes a → b" | moods.md | none | yes |
 | Performance: snapping option renamed "Skip own preview with Ctrl snapping too" (always skips the own preview; off = only with the snapping toggle on); previews load after spawning and are cached per install | actors.md, install.md | none | yes |
+| Custom actors: Water template (liquids, Plane / Generate Water Plane, Reflection, Jak in it: depths, Volume depth, Floor for diving / Floor depth, Wave settings, placed Water Settings, VOL_ link, scaled-water warning) and its checks | custom-actors.md, troubleshooting.md, README.md | Water panel, Water Settings not taken | yes |
+| Custom actors: Electric water (fold, times, offset, colour, glow, switch time, sparks, Turn on / While on / Turn off sounds, Follow a mood slot / Drive a light slot, placed overrides, drive warnings) | custom-actors.md, moods.md, troubleshooting.md | Electric water fold not taken | yes |
+| Moods: Timed switch mood function effect (in step with an electric water); Triggered slot follows electric waters | moods.md | none | yes |
+| Custom actors: Variants (Use variants, Add Variant, per-variant model / collision / armature, placed Variant / 'variant lump, name must start with a letter, animation warnings, `<name>-variant`) | custom-actors.md | Variants in Settings not taken | yes |
+| Custom actors: Button Pressed by rows (Spin, Flut Flut with Touch / Air attack / Running attack) | custom-actors.md | Button panel not taken | yes |
+| Custom actors: Duplicate and Select buttons (water center included), list search by template name, "X variants" | custom-actors.md | Custom Actors list not taken | yes |
+| Custom actors: Settings layout (Place in Level at the top, Advanced settings fold: Code, Auto bounds, Auto render bucket / Background / Actors / Water), render bucket | custom-actors.md | Settings not retaken | yes |
+| Custom actors: Exploder Joints bone fold with per-bone select; Water has no Collision / Exploder panels | custom-actors.md | Exploder Joints not retaken | yes |
+| Custom actors: changed-since-export kept after File > Open; a render bucket change marks the actor for export | custom-actors.md, troubleshooting.md | none | yes |
