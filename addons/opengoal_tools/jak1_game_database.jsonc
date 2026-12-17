@@ -10554,7 +10554,7 @@
       "etype": "green-sagecage",
       "label": "Green Sage (Citadel, caged)",
       "category": "NPCs",
-      "parent": "citb-sage",
+      "parent": "process-taskable",
       "code": [
         "citadel-part.o",
         "citadel-sages.o"
