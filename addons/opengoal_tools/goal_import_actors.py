@@ -217,6 +217,15 @@ def _scalars(tv):
     return list(tv[1:]) if isinstance(tv, list) else [tv]
 
 
+def _symbol(tv):
+    """The name of a symbol lump ("'lava" or ["symbol", "lava"]), else None."""
+    if isinstance(tv, str) and tv.startswith("'"):
+        return tv[1:]
+    if _ltype(tv) == "symbol" and len(tv) == 2 and isinstance(tv[1], str):
+        return tv[1]
+    return None
+
+
 def _unformat(fmt, s):
     """'(foo {value})' + '(foo bar)' -> 'bar' (None when it doesn't match)."""
     if not isinstance(s, str):
@@ -309,12 +318,20 @@ def apply_fields(o, etype, lumps, fields=None):
                 flags = next((x for x in vals if isinstance(x, str)), "")
                 if lp.get("liquid_key"):
                     have = set(re.findall(r"wt\d\d", flags))
-                    best = max(((n, set(d.get("flags", []))) for n, d in lp.get("liquids", {}).items()
-                                if set(d.get("flags", [])) <= have), key=lambda x: len(x[1]), default=None)
+                    # the liquid: most of its flags, then the one whose attack event the export writes
+                    # back (lava / lava-heat / dark eco share their flags: 'lava / 'heat / 'dark-eco-pool)
+                    attack = _symbol(lumps.get("attack-event"))
+                    best = max(((n, set(d.get("flags", [])), d.get("attack")) for n, d in lp.get("liquids", {}).items()
+                                if set(d.get("flags", [])) <= have),
+                               key=lambda x: (len(x[1]), x[2] == attack), default=None)
                     if best:
                         o[lp["liquid_key"]] = best[0]
+                        if attack is not None and best[2] == attack:
+                            took.add("attack-event")    # (no custom row: the liquid writes it)
                     if lp.get("ripple_key"):
                         o[lp["ripple_key"]] = "wt20" in have
+                    if lp.get("ocean_key"):
+                        o[lp["ocean_key"]] = "wt08" in have
                 continue
             if f.get("type") == "task":
                 v = _scalars(tv)
@@ -387,8 +404,13 @@ def _norm(v):
     if isinstance(v, (int, float)):
         return round(float(v), 3)
     if isinstance(v, str):
+        m = re.fullmatch(r"\(water-flags\s*(.*)\)", v)
+        if m:                                 # (bits in any order: the export adds wt20 / wt08 last)
+            return "(water-flags %s)" % " ".join(sorted(m.group(1).split()))
         return {"uint32": "int32", "enum-uint32": "enum-int32"}.get(v, v)
     if isinstance(v, list):
+        if len(v) == 2 and v[0] == "symbol" and isinstance(v[1], str):
+            return "'" + v[1]                 # ["symbol", "lava"] is "'lava"
         return [_norm(x) for x in v]
     return v
 
