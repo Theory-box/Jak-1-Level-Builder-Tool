@@ -17,6 +17,12 @@ Displayed vis names in the list should have full level name in parenthesis next 
 
 ---
 
+## Custom Cell animations
+Lot of actors have cell animations that come out at the end. Being able to create custom one of those would be pretty nice. I'm guessing they work in a similar way to pov-camera animations. It could be added in a similar way to those as a custom actor template. There should also be ways to open/close the cell as a lot of those animation do so. I'm unaware of how they works specifically so there'll need to be a bit of research. 
+Once these are made, they should become available for actors that have a choice of cell animations. Such as race-rings and others, the same way custom pov-camera animations are.
+
+---
+
 ## repl mirror in blender
 (this section is under construction)
 
