@@ -16,24 +16,25 @@ You don't have to wait for the compile: click **Launch Game** while it's running
 
 A build first writes every file (Blender waits a moment), then GOALC compiles in the background while you keep working. **Esc** stops waiting for the compile (GOALC finishes it on its own; see its console). A second build while one is running is refused (**A build is already running: wait for it to finish**).
 
-For small changes to your own level, **Quick Level Export** is faster (see below).
+When only actors, settings or code changed on a big level, **No GLB** makes the export faster (see below).
 
 ## Buttons and options
 
+The panel's rows, from the top: **Export & Compile** | **Only Export** (the big buttons), **All levels** | **No GLB** | the ⚠ counts, then **Launch Game** | **Auto**.
+
 | Button / option | What it does |
 |---|---|
-| **Export & Compile** | Exports the active level's `.glb`, writes all its files and its entries in the shared game files, then compiles with GOALC. Use it after adding a new kind of actor, changing checkpoints, load boundaries, nav-meshes or level settings, and whenever you're not sure. |
-| **All levels** | The same for every level in this `.blend`, with a single compile at the end. |
-| **⚠ count** (⑤) | The level's warnings: red = required fields missing, grey = soft warnings. Hover to read them, click to see the list. See [The interface](interface.md#warnings-the--counts-and-level-audit). |
-| **Quick Level Export** | Exports only the level's own files (`.glb`, `.jsonc` with actors, cameras and settings, `.gd`, level code) and compiles. It doesn't touch checkpoints, load boundaries, nav-mesh entries or `game.gp`. Use **Export & Compile** after changing those or adding a new actor type. |
+| **Export & Compile** | Exports the active level's `.glb`, writes all its files and its entries in the shared game files, then compiles with GOALC. |
 | **Only Export** | Writes all of the level's files like **Export & Compile**, but doesn't compile. |
+| **All levels** | A toggle under **Export & Compile**. While it's on, **Export & Compile** and **Only Export** (they then end in **(all)**) act on every level in this `.blend`: each one is exported, then (for **Export & Compile**) a single compile at the end. The **Export & Compile All Levels** operator (`og.export_build_all`, for scripts) does the same with the toggle off. |
+| **No GLB** | Right of **All levels**, red while on. Every export (**Export & Compile**, **Only Export**, with **All levels** too, Export, Build & Play) then writes the code and `.jsonc` only, not the levels' `.glb` (geometry and collision): faster on big levels when only actors, settings or code changed. A level that has no `.glb` yet still gets one, with a warning. Turn it off after editing geometry. |
+| **⚠ count** (⑤) | Right of **No GLB**: the level's warnings, red = required fields missing, grey = soft warnings. Hover to read them, click to see the list. See [The interface](interface.md#warnings-the--counts-and-level-audit). |
 | **Launch Game** | Closes a running game and starts it again, so the latest build is loaded. With a checkpoint picked in **Spawn**, it then loads your level and puts Jak there. |
 | **Auto** | Launch the game automatically after every compile that succeeds. |
 | **Spawn** | Where Jak starts: **(None — bare launch)** or one of the active level's checkpoints, named `<level>-<checkpoint>` (`start` first). The list only shows checkpoints that exist. |
 | **Boot into spawn (mod-base)** | mod-base only. See [Start checkpoint](#start-checkpoint). On other OpenGOAL kinds it's greyed out with the reason under it. |
 | **Boot** (④) | How the game starts: **Debug Mode**, **Debug Mode (attached debugger)** or **Retail Mode**. See [Boot modes](#boot-modes). |
 | **GLB Export Settings** | Opens the glTF exporter of the level's Geometry collection (**Properties › Collection › Exporters**). Draco compression and the other glTF options are set there. |
-| **No GLB** | Right of **GLB Export Settings**, red while on. Every export (**Export & Compile**, **All levels**, **Quick Level Export**, **Only Export**, Export, Build & Play) then writes the code and `.jsonc` only, not the levels' `.glb` (geometry and collision): faster on big levels when only actors, settings or code changed. A level that has no `.glb` yet still gets one, with a warning. Turn it off after editing geometry. |
 | **Move to Geometry** | Only shown when some of the level's meshes are outside the Geometry collection (they aren't exported). Moves them to **Geometry**. Meshes the add-on uses for something else (ocean grids, custom actors' meshes ...) aren't counted or moved, see [Geometry](geometry.md#what-isnt-moved-into-geometry). |
 
 If the panel says **Missing paths — open Developer Tools**, the add-on can't find `gk`, `goalc` or `game.gp`. See [Install](install.md#point-the-add-on-at-opengoal).
@@ -46,6 +47,18 @@ An export writes the level's own files:
 - `goal_src/jak1/levels/<level>/<level>-obs.gc`: the level's generated GOAL code (named after **Object File Name** when it is set, see [Levels](levels.md#others))
 
 and, for **Export & Compile**, the level's entries in shared files: `game.gp`, `engine/level/level-info.gc` (level settings and checkpoints), `engine/level/load-boundary-data.gc`, `engine/entity/entity.gc` (nav-meshes) and, if you made [custom tasks](tasks.md), the task files. Each file is only written when its content changed. Only the level's own entries are replaced: the other levels', also those of your other .blend files, stay (see [The project file](levels.md#the-project-file)).
+
+### Files of other .blends
+
+When an export would overwrite or remove files that the [project file](levels.md#the-project-file) gives to another
+.blend of the project (for example the files named after a former name of this .blend), a red box under the export
+buttons says **N file(s) of other .blends would be overwritten (export asks first)** and lists them. Clicking
+**Export & Compile** or **Only Export** (or Export, Build & Play) then opens a **Files of other .blends** dialog with
+the list (*These are overwritten / removed by this export*): **Export anyway** goes on, closing it cancels the export.
+
+A level that is a level of another .blend of the project is never exported from this one: the export stops with
+**Level '…' is a level of '…' (another .blend of the project): not exported**. If this .blend is a copy of the other
+one, rename its levels, or set **Level › Settings › Project Settings › Name in project**.
 
 **Developer Tools › Quick Open** has buttons that open these files and folders. **Developer Tools › Clean Files** deletes the level's generated files (it lists them and asks first) so the next build writes them from scratch.
 
@@ -68,7 +81,7 @@ This happens when:
 - it's the first build after GOALC started (all game code, see above)
 - it's the first build after updating the add-on
 
-Changes to `game.gp` and `mod-settings.gc` don't cause a full compile. **Quick Level Export** never touches the engine files, so it stays "level only".
+Changes to `game.gp` and `mod-settings.gc` don't cause a full compile.
 
 ## Start checkpoint
 

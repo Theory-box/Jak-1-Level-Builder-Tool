@@ -11,7 +11,7 @@ build errors, and common questions. For words you don't know, see the [Glossary]
 
 The add-on checks every actor of the active level and shows the result as counts:
 
-- next to **Export & Compile** (⑤ in the [Build & Play screenshot](images/build-play.png)), for the whole level,
+- under **Export & Compile** (⑤ in the [Build & Play screenshot](images/build-play.png)), for the whole level,
 - in the header of the actor's panels in **Object Settings** (② in the [actor screenshot](images/actor.png)), for the
   selected actor, per panel (links, path, nav-mesh ...).
 
@@ -165,6 +165,7 @@ Run it before you share a level, and when the game crashes and you don't know wh
 | Level › Settings › Sound & Music | **Bank 1 and Bank 2 are the same** | Pick two different banks (or none). |
 | OpenGOAL Particles | Red and grey lines under **Part File**, **Part Group** and **Particle Settings** | See [Particles › Troubleshooting](particles.md#troubleshooting). |
 | Build & Play | **N mesh(es) outside Geometry aren't exported** | Click **Move to Geometry**. |
+| Build & Play | **N file(s) of other .blends would be overwritten (export asks first)** | Exporting the active level would overwrite or remove files of another .blend of the project; the export asks first ([Build & Play](build-and-play.md#files-of-other-blends)). |
 | Level › Settings › Visuals | **Slot N: the mood's time of day and an effect both use it** | The level's mood uses that slot in its timeline and its mood function has an effect on it: they fight. Turn the slot off in the timeline, or move the effect (see [Moods](moods.md)). |
 | Level › Settings › Visuals | **Slot N (Light switch / Cave Crystal / Electric water) won't light** | Those actors set the slot, but the level's mood function doesn't copy it: add a **Triggered slot** effect on it (a vanilla function never does). |
 | Level › Settings › Visuals | **Slot N: driven differently by … (the nearest one wins)** | Several electric waters (Drive a light slot), Light switches or Cave Crystals write the slot with different timings: in game the light jumps to the one nearest the camera. Give them the same times / offset / Switch time, or another slot ([Custom actors › Electric water](custom-actors.md#electric-water)). |
@@ -291,6 +292,9 @@ The build runs in the background; its messages show in Blender's status bar.
 | **Export failed: …. N particle / M group ids of them are the level's copies of the game's groups: Developer Tools > Build Settings > Game particles > "Include the game's -part files" needs none (or raise the id table sizes: Level > Project Settings)** | The level's range is too small with the copies of the game's groups. | Switch **Game particles** to **Include the game's -part files**, or free ids. |
 | **Export failed: Particles: group …: its name is the level's copy of the game's …: rename it** / **level …: its copy of … would be named like the game's group …** | A copy `<level>-<group>` clashes with a group name. | Rename your group, or the level. |
 | **Export failed: Particles: level '…': its part file …-part.gc would be named like the game's: Level > Settings > Others: Part File Name, or rename the level (or …)** | Levels named `target`, `collectables`, `weather`, `progress`, `flut`, `racer`, `robotboss`, `sage-finalboss` can't have a level part file named after them. | Set a **Part File Name** ([Levels › Others](levels.md#others)), rename the level, or follow the message. |
+| **Export failed: File name clash: level …: its file ….gc is named like … (game.gp builds it): two files would make ….o (Level > Settings > Others: …)** / **… is named like one of the game's GAME.CGO files (….o)** | The level's object file (**Object File Name**, or `<level>-obs`) or part file (**Part File Name**, or `<level>-part`) has the name of a file the game, another level or the add-on already builds. | Set another **Object File Name** / **Part File Name** ([Levels › Others](levels.md#others)), or rename the level. |
+| **Level '…' is a level of '…' (another .blend of the project): not exported** | The level belongs to another .blend of the [project](levels.md#the-project-file); exporting it here would overwrite its files. | Rename the level. If this .blend is a copy of that one, see the message (**Name in project**). |
+| **Files of other .blends** dialog | The export would overwrite or remove files of another .blend of the project. | **Export anyway** if that's what you want; close it to cancel ([Build & Play](build-and-play.md#files-of-other-blends)). |
 | **Export failed: Always Include: custom model(s) …: no custom_assets/jak1/models/custom_levels/<name>.glb** | A `custom_models` name in the level's Always Include text has no model file (the level build reads it). | Put the model's `.glb` there, or fix the name ([Always Include](levels.md#always-include)). |
 | **Export failed: Level mood: its mood … isn't defined …** / **its mood function … isn't defined …** | The level's Custom mood / mood function isn't an exported mood of this .blend or of another .blend of the project (the game would crash loading the level). | Pick an existing one in **Level › Settings › Visuals**, or tick **Export** on that mood ([Moods](moods.md)). |
 | **Export failed: level-info.gc entry of '…' not written: …** / **load-boundary-data.gc block of '…' not written: …** | Text you typed (load commands, checkpoint commands / flags, mood / ocean names, load boundary commands) has an unclosed `(` or `"`, or a `)` too many. These files are shared by every level, so the export stops. | Fix the text the message names. |
@@ -316,9 +320,8 @@ the **Spawn** drop-down (**(None — bare launch)** only starts the game). In **
 **Level › Project Settings › Retail Boot Checkpoint**. See [Build & Play](build-and-play.md).
 
 **Q: My changes don't show up in game.**  
-A: **Quick Level Export** only writes the level's own files: checkpoints, load boundaries, nav-meshes (`entity.gc`) and
-`game.gp` are only updated by **Export & Compile**. If files seem stale, use **Developer Tools › Clean Files** and build
-again.
+A: **Only Export** doesn't compile: use **Export & Compile**. With **No GLB** on (red), geometry changes aren't
+exported: turn it off. If files seem stale, use **Developer Tools › Clean Files** and build again.
 
 **Q: A mesh is missing in game.**  
 A: Only meshes in the level's **Geometry** collection are exported. Use **Move to Geometry** in Build & Play.

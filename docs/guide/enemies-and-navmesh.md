@@ -15,7 +15,9 @@ The database sorts every enemy under a parent type, and the parent decides which
 
 The [Actor list](actor-list.md) marks every enemy that needs a nav-mesh (**nav-mesh**) or a path (**path**). When you pick a nav-enemy in Spawn Objects, it says **Nav-enemy, needs navmesh and path** above the Spawn button.
 
-A nav-enemy without a nav-mesh still works: it idles and notices Jak, but it can't chase him. You get a grey (soft) warning **no nav-mesh: it idles / notices Jak but can't pathfind** (see the ⚠ counts, ② in the [actor screenshot](images/actor.png)). Paths are explained in [Paths & platforms](paths-and-platforms.md).
+A nav-enemy without a nav-mesh still works: it idles and notices Jak, but it can't chase him. There is no stand-in: the add-on doesn't make a nav-mesh for it. You get a grey (soft) warning **no nav-mesh: it idles / notices Jak but can't pathfind** (see the ⚠ counts, ② in the [actor screenshot](images/actor.png)). Paths are explained in [Paths & platforms](paths-and-platforms.md).
+
+The "link a nav-mesh" notes and this warning are only for actors that have the NavMesh panel and either are nav-enemies or spawn them (actors with a **Spawner** or **Battle Controller** panel, like the yeti and the battlecontroller: their enemies walk on the spawner's nav-mesh). Other actors with a NavMesh panel (platforms, the yakow, custom types ...) can use one but don't need it.
 
 ## Nav-meshes
 
@@ -113,7 +115,8 @@ Nav-spheres are round areas the mesh's enemies steer around (a pillar, a tree). 
 - The radius is the empty's display size × its scale (shown as **r ... m**). The select button (mouse pointer) on its row
   selects and frames the sphere. **X** removes it from the list (the empty stays); the bin also deletes the empty.
 
-None by default.
+None by default. They are exported as the `nav-mesh-sphere` lump of the actor(s) using the mesh; nothing else writes
+that lump (an enemy without a nav-mesh gets no sphere either).
 
 ### Limits and warnings
 
@@ -158,7 +161,7 @@ Some enemies also show **Can jump (usable as a battlecontroller lurker)**, and a
 
 You don't need to change it. custom-nav keeps each level's meshes in its own file and writes each mesh once.
 
-With custom-nav, every export (**Quick Level Export** too) checks the hook in `entity.gc` and puts it back if it is
+With custom-nav, every export checks the hook in `entity.gc` and puts it back if it is
 missing. When the install builds The Forgotten Lands' own nav-mesh code (`engine/mods/tfl-nav-mesh.gc`, listed in
 `game.gp` and in `game.gd`), its hook is used and kept instead of the add-on's `lt-nav-mesh.gc`. A
 `tfl-nav-mesh.gc` that is only left on disk, not listed in both, doesn't count.

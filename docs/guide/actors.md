@@ -13,7 +13,7 @@ This page covers placing actors and the settings every actor shares. Paths and m
 1. Put the **3D cursor** where the actor should go (Shift + right-click in the viewport).
 2. Open **OpenGOAL › Spawn Objects**.
 3. Find the actor: type in the search field (① in the Spawn Objects screenshot), or click a category tile (②).
-4. Click it in the list (③). A box opens under the list with its name, the **Spawn** button (⑤), a **Description**, and any choices to make before spawning, such as a **Variant** (④).
+4. Click it in the list (③). A box opens under the list with its name, the **Spawn** button (⑤), a **Description**, and any choices to make before spawning, such as a **Variant**.
 5. Click **Spawn**. The new empty is placed at the 3D cursor and selected.
 
 The message bar says what the actor still needs. For example: "needs a path", "link it to a nav-mesh", or "prop — idle animation only, no AI/combat".
@@ -144,7 +144,10 @@ particles (OpenGOAL Particles tab)**: a part group of this .blend (see [Particle
 
 Many actors work together with other actors: a button opens a door, eco platforms wake each other up, an orbit platform needs a partner. These connections are **entity links**. In the `.jsonc` they are lumps such as `alt-actor`, `next-actor`, `prev-actor` or `water-actor`.
 
-**Object Settings › Actor Settings › Entity Links** (③ in the Actor screenshot) shows one box per link name, with one row per **slot**:
+**Object Settings › Actor Settings › Entity Links** (③ in the Actor screenshot) shows one fold per link name. Its
+one-line header says what is linked: `alt-actor → ACTOR_door_0` (one object), `alt-actor  (3 linked)` or
+`alt-actor  (not set)`; it is red while a required slot is empty. Click the header to open or close the fold (open by
+default; Blender remembers it per link name). Inside, one row per **slot**:
 
 - `[0] Partner orbit-plat *`: the slot number, then what the slot is for. `*` means **required**: without it the panel shows "Required — not set" in red and a red ⚠ count.
 - `[0+] ...`: the `+` means the slot **allows multiple** actors (a list).
@@ -171,9 +174,13 @@ A few slots (for example the dark plant's neighbours) have **Connect all**. Sele
 
 **Add custom link** (inside **Other links**; every actor has the Entity Links panel for it) adds a link of your own,
 for example for your own GOAL code: type its **Lump Name** (one word, e.g. `my-target-actor`) and tick **Multiple**
-if it takes a list of actors. It gets a box like the other links, marked **(custom)**, with an **X** that removes it
-and its links. It is exported like the other links: `"my-target-actor": ["string", "<actor name>", ...]`. A name the
-actor already has as a link is refused; a custom lump row with the same name replaces it at export.
+if it takes a list of actors. **Auto link selected (N actors)** (off by default; greyed out when no other actor is
+selected) links the actors that were shift-selected when you clicked the button: with **Multiple** on every one of
+them, with it off only the first (in name order; the dialog says *Multiple off: only the first is linked* and the
+message bar warns that the others weren't linked). The link gets a fold like the other links, its header marked
+**(custom)** with an **X** that removes it and its links. It is exported like the other links:
+`"my-target-actor": ["string", "<actor name>", ...]`. A name the actor already has as a link is refused; a custom
+lump row with the same name replaces it at export.
 
 ## Options
 

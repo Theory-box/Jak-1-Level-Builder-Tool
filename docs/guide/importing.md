@@ -2,7 +2,7 @@
 
 # Importing
 
-The **Import** tab (⑧ in the [sidebar screenshot](images/sidebar.png)) brings things from the game, or from
+The **Import** tab (⑩ in the [sidebar screenshot](images/sidebar.png)) brings things from the game, or from
 other levels, into your .blend. It has three sub-panels:
 
 - **Game 3D Models**: the game's own models and level meshes (GLB files made by the OpenGOAL decompiler), as reference.
@@ -174,6 +174,10 @@ spawned it. Its lumps are read back into the actor's settings, so you can edit t
 - scale (`scale`, or mod-base's `scale-override`) is set on the empty,
 - links to other actors (`alt-actor`, `next-actor` ...) are set when the target is imported too or is already in the
   scene,
+- a water actor's `water-height` flags and `attack-event` pick its **Liquid** (lava, lava heat and dark eco have the
+  same flags: the `attack-event` tells them apart, and isn't kept as a custom row; an attack event no liquid writes
+  stays a row), and its ocean flag turns on **Follow ocean waves** (see
+  [Volumes & triggers](volumes-and-triggers.md#water)),
 - everything else becomes a **Custom Lumps** row, so a re-export writes the same lumps.
 
 Actor types the add-on doesn't know are marked **(custom actor)** in the list; they import with all their lumps as

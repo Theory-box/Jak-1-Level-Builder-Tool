@@ -131,13 +131,20 @@ renames it in its groups; renaming a particle renames it in every part and next-
 
 | Setting | What it does |
 |---|---|
-| **Name** | Written as `goal_src/jak1/levels/level-tools/lt-part-<name>.gc`. Lowercase; it can't be a part file name of another .blend of the project. |
+| **Name** | Written as `goal_src/jak1/levels/level-tools/lt-part-<name>.gc`. Lowercase; it can't be a part file name of another .blend of the project, nor a name whose file is one of the add-on's own (`rotate`, `spawner-rot`: `lt-part-rotate.gc` is the add-on's). |
 | **Loaded** | **With its levels** (default): loaded with each level that uses one of its groups (in their `.gd`), level-only builds; only written while a level of this .blend uses one of its groups. **Always loaded**: in GAME.CGO, every level can use its groups; a change means a full build (like moods). |
 
 The box says "This part file contains N particle groups and M particles" (its groups and every particle they use).
 
 Groups in **no part file** (File: **None**) are copied into the level part file of each level that uses them (see
-[Where the code goes](#where-the-code-goes)). That is the simplest choice for a group used by one level.
+[Where the code goes](#where-the-code-goes)). That is the simplest choice for a group used by one level. Each level
+writes its copy as `<nick>-<group>` (the level's 3-letter vis nickname, `myl-group-fire`), so two levels loaded
+together don't share one group (freed when one of them unloads). The level's Particle Spawners and custom actors
+follow the new name; in the Particles tab the group keeps its own name. Only a group that the code of a custom actor
+with shared code uses (**Code**: **Own file, in the levels that place it** / **Own file, always loaded**, or its
+own code text) keeps its plain name,
+because that code is the same for every level: the export log warns *group … has no part file and is used by …'s
+shared code …: Put it in a part file*. Do that.
 
 > **A "with its levels" file in two levels that can be loaded together.** Each level's memory defines the file's groups
 > again; when one level unloads, the other's particles break. The Part File panel, the Level Audit and the export log
@@ -481,7 +488,7 @@ first); its Pressing particles are a one-shot effect too. See [Custom actors ›
 |---|---|---|
 | A part file, **With its levels** | `goal_src/jak1/levels/level-tools/lt-part-<file>.gc` (a `game.gp` line) | In the `.gd` of every level of the .blend using one of its groups, before `<level>-obs.o`. Written only while a level uses it. |
 | A part file, **Always loaded** | the same file | In GAME.CGO (`dgos/game.gd`). Written whenever it has groups. |
-| Groups in **no part file** | `goal_src/jak1/levels/<level>/<level>-part.gc`, the **level part file** | With the level, before its `-obs.o`. Each level using the group gets its own copy, with the level's ids. |
+| Groups in **no part file** | `goal_src/jak1/levels/<level>/<level>-part.gc`, the **level part file** | With the level, before its `-obs.o`. Each level using the group gets its own copy, with the level's ids, named `<nick>-<group>` (see [Part File](#part-file)). |
 | The game's groups the level uses (**Game particles: Copy**, below) | the level part file, as `<level>-<group without group->` | With the level. |
 
 The level part file is written only when the level has particles of its own, and removed otherwise (a file of that
@@ -543,6 +550,7 @@ that part / particle doesn't work as is; grey: advice.
 | **name '…' is a game group's: rename it (code finds groups by name)** | Rename the group. The export stops. |
 | **name '…' is also a group of '…' (another .blend of the project)** | Rename one. The export stops. |
 | **part file '…' is also one of '…' (another .blend of the project): rename it** | Part File panel. The export stops. |
+| **part file '…': its file ….gc would be one of the add-on's own files: rename it** | Part File panel: names like `rotate` are the add-on's (`lt-part-rotate.gc`). The export stops. |
 | **id N is one of the game's groups / particles (free: …)** / **is past the … table (…: Level > Project Settings)** / **is also set on another …** | Set it to 0 (auto) or a free id. The export stops. |
 | **no parts: it launches nothing** | Add a part. |
 | **part N: no particle picked (left out)** / **no particle '…'** | Pick its particle (the part is left out). |

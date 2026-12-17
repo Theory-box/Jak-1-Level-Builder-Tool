@@ -27,7 +27,7 @@ Snowy Mountain need the `snow` bank, and so on.
 The add-on checks every sound against the loaded banks:
 
 - **Sound emitters and particle spawners** whose sound is in a bank the level doesn't load get a red ⚠ count (it
-  won't play). It also counts in the ⚠ next to **Export & Compile**. Click the count to see which bank it needs.
+  won't play). It also counts in the ⚠ under **Export & Compile**. Click the count to see which bank it needs.
 - **Actors** whose own sounds (footsteps, attacks, machinery ...) are in a bank the level doesn't load get a grey ⚠
   (a soft warning): the actor works but is silent, e.g. *sound bank snow not loaded: no ...*. Sounds that are in
   several banks need any one of them.

@@ -190,7 +190,8 @@ class OG_PT_BuildPlay(Panel):
         draw_foreign_warning(col, ctx.scene)
         # Launch Game: waits for a running compile (hourglass); Auto launches after each compile
         from ..build import LAUNCH
-        row = col.row(align=True)
+        col = layout.column(align=True)                 # (own column: aligned under the fixed-width warnings,
+        row = col.row(align=True)                       # the Auto toggle wasn't drawn)
         row.scale_y = 1.8
         waiting = LAUNCH["pending"]
         row.operator("og.play", text="Launch Game (after compile)" if waiting else "▶  Launch Game",

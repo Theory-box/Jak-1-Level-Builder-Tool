@@ -105,11 +105,11 @@ You can click **Launch Game** while a compile is still running: it waits and lau
 
 ## 8. Change something and try again
 
-Move the orb, add another crate, then:
-- **Export & Compile** again, then **Launch Game**, or
-- **Quick Level Export** for small changes to your level's own actors and geometry. It's quicker, but doesn't update checkpoints and a few shared files.
+Move the orb, add another crate, then click **Export & Compile** again, then **Launch Game**. Only the files that
+changed are written and compiled again, so this is quicker than the first time. On a big level, **No GLB** (under
+**Export & Compile**) skips the geometry when only actors or settings changed.
 
-All the buttons and options are explained in [Build & Play](build-and-play.md). If something goes wrong, check the red **⚠** number next to **Export & Compile** (it lists fields that still need filling in) and [Troubleshooting](troubleshooting.md).
+All the buttons and options are explained in [Build & Play](build-and-play.md). If something goes wrong, check the red **⚠** number under **Export & Compile** (it lists fields that still need filling in) and [Troubleshooting](troubleshooting.md).
 
 ---
 [← Previous](install.md) · [Guide index](README.md) · [Next →](interface.md)

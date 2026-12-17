@@ -2,7 +2,7 @@
 
 # Tasks
 
-A *task* is one entry of the game's progress menu: usually a power cell, or a level's scout flies. Jak 1 has 116 vanilla tasks (numbers 0–115). The **Tasks** tab (⑦ in the [sidebar screenshot](images/sidebar.png)) adds your own, with their own menu names, so your power cells and scout flies have something to count towards.
+A *task* is one entry of the game's progress menu: usually a power cell, or a level's scout flies. Jak 1 has 116 vanilla tasks (numbers 0–115). The **Tasks** tab (⑨ in the [sidebar screenshot](images/sidebar.png)) adds your own, with their own menu names, so your power cells and scout flies have something to count towards.
 
 You don't need custom tasks to place power cells: any cell can use a vanilla task (see [Using a task on actors](#using-a-task-on-actors)). Custom tasks are for when you want your own entries in the menu.
 

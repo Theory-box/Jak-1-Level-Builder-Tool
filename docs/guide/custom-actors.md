@@ -56,6 +56,8 @@ The list of this .blend's custom actors. Each row has the template's icon, **X v
 [variants](#variants), and a refresh icon when it changed since its last export. The list's search matches the
 actor's name or its template's name (`water` shows every Water actor; `*` and `?` work as in Blender's own lists).
 
+![Custom Actors list](images/ca-list.png)
+
 What changed since the last export is remembered in the .blend: after **File › Open** the refresh icons are still
 right. Changing the [render bucket](#render-bucket) marks the actor for export too.
 
@@ -78,6 +80,8 @@ When you export, custom actors this .blend no longer has (renamed or removed) lo
 another .blend of the project has one of that name.
 
 ### Settings
+
+![Custom actor Settings](images/ca-settings.png)
 
 | Setting | What it does |
 |---|---|
@@ -111,8 +115,9 @@ line):
 | **Water / see-through (2)** | Drawn after every actor and Jak, blended and without depth writes, so what is behind it (Jak half under it) shows through. For alpha blended materials (water, glass, ghosts). Opaque parts stay opaque but can draw over each other in the wrong order. |
 
 **Auto** picks **Water / see-through** for the Water template's see-through liquids (water, electric water) and
-for models with an alpha blended material (a Principled BSDF whose Alpha is linked or below 1), else
-**Background**. The line under it says which and why. Changing the bucket marks the actor for export.
+for models with an alpha blended material (a Principled BSDF whose Alpha is linked or between 0 and 1), else
+**Background**. An alpha clip setup (the Alpha fed by a Math **Round**, **Greater Than** or **Less Than** node, or
+1 − (x **Less Than** cutoff)) is exported clipped, not blended, so it doesn't count. The line under it says which and why. Changing the bucket marks the actor for export.
 
 ### Animations
 
@@ -198,6 +203,8 @@ Not for a Rope bridge or Water (their code has no explode). Tick the panel's hea
 apart when the actor explodes, using the game's joint-exploder. **N bone(s) found** is a fold (closed by default)
 listing them all, each with a select button: the actor's armature (the active variant's) becomes the active object, in
 Edit Mode, with only that bone selected. The fold works with the header unticked too.
+
+![Exploder Joints](images/ca-exploder.png)
 
 | Setting | What it does |
 |---|---|
@@ -356,6 +363,8 @@ A button (a child of the game's `basebutton`). Pressed, it plays its pressing an
 Punch | Uppercut | Spin** and **Touch | Yellow eco | Nav enemy**, then **Red eco** and **Flut Flut**, each a
 checkbox with its own toggles:
 
+![Button panel](images/ca-button.png)
+
 | Setting | What presses it |
 |---|---|
 | **Flop** | Jak's ground pound (on by default, like the game's buttons). |
@@ -490,6 +499,8 @@ the game's ripples. Jak wades and swims at the waves' height, and floaters linke
 / water actor**, the game's ogre steps …) bob with the same waves. It has no Collision, Idle & Death, Exploder
 Joints or variants.
 
+![Water panel](images/ca-water.png)
+
 **Liquid** (picking one sets its waves, depths, fade and default material):
 
 | Liquid | In game |
@@ -562,6 +573,8 @@ want (or link a `VOL_` mesh).
 The **Electric water** fold (under Plane) for the liquid **Electric water**. It shocks Jak while on (the game's
 drowning hit: it hurts; at the last hit point he drowns).
 
+![Electric water](images/ca-electric.png)
+
 | Setting | What it does |
 |---|---|
 | **Always on** / **On / off times** | How it turns on (default On / off times). |
@@ -619,6 +632,8 @@ Camera animation have none).
    collections stay; placed ones using it fall back to the first variant). The first is the **default**.
 3. **Export This** exports every variant (a model file and build line each).
 
+![Variants](images/ca-variants.png)
+
 Rules and warnings:
 - A variant's name must start with a letter (a name of digits, or starting with a digit, is a red check: it breaks
   the generated code), and be unique. `<name>-<variant>` must not be a game name or another custom actor's.
@@ -629,7 +644,8 @@ Rules and warnings:
   grey warnings; objects of the Model / Collision collections in no variant's collection aren't exported.
 
 **Placed**: a placed one has a **Variant** setting (Actor Settings; also in Spawn Objects before spawning), written
-as its `'variant` lump. None or an unknown name: the first variant. A level only loads the art groups of the
+as its `'variant` lump. None or an unknown name: the first variant. Changing it resizes the placed empty to the new
+variant's model (unless you set the empty's size by hand) and, with preview models on, shows its model. A level only loads the art groups of the
 variants it places. In your own code, `(<name>-variant proc)` returns a placed one's variant (a symbol).
 
 ## Placing them in a level
@@ -725,6 +741,7 @@ Grey checks (it exports, but):
 | **a bridge only uses its collision mesh** | Spheres are left out on a bridge. |
 | **power cell / fly crates …** | Use a vanilla crate for those. |
 | **Export origin should be the armature's position** | Water: set it back (Generate Water Plane sets it). |
+| **Apply rotation / scale (Ctrl+A) to the water plane and rig: the waves are placed wrong** | Water: the plane or its armature is rotated or scaled. Select both, **Ctrl+A › Rotation & Scale**. |
 | **wave(s) … shorter than 2 bone spacings** | Water: those waves show coarser: a finer Wave resolution, a smaller plane or longer waves. |
 | **waves up to … m, Swim depth … m: swimming on a crest Jak leaves the volume** | Water: lower Global scale, a deeper Swim depth, or link a `VOL_` mesh. |
 | **Floor depth … m: deeper than the Volume depth** / **below the linked VOL_ mesh's bottom** | Water: a diving Jak leaves the volume and falls: a shallower Floor depth (or a deeper volume). |

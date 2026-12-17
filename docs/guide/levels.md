@@ -33,7 +33,11 @@ of the project; a **Level Index** another level uses, and a **Vis Nickname** lon
   its settings, **Export & Compile** builds it. Switching also makes it Blender's active collection. With
   **Switch level on selection** on ([Developer Tools › Addon Settings › Levels](developer-tools.md#levels), off by
   default), selecting an object of another level makes that level the active one.
-- **Build & Play › All levels** exports every level of the file and compiles once (see [Build & Play](build-and-play.md)).
+- With **Build & Play › All levels** on, **Export & Compile** exports every level of the file and compiles once, and
+  **Only Export** exports them all (see [Build & Play](build-and-play.md)).
+- A level of another .blend of the [project](#the-project-file) is never exported from this one (the export stops),
+  and an export that would overwrite or remove another .blend's files asks first (see
+  [Build & Play](build-and-play.md#files-of-other-blends)).
 - Each level needs its own name, **Level Index** and vis nickname. The add-on picks free ones for new levels and
   shows a red warning in **Settings** if two levels clash.
 - Each level has its own checkpoints (named `CHECKPOINT_<nick>_start` so two levels can both have a "start").
@@ -240,7 +244,7 @@ change in **Properties › Collection › Custom Properties**. Handy for test ob
 a severity (error, warning, info), a message and, when it is about one object, a button that selects and frames it.
 The header shows the counts. It checks things like a missing "start" checkpoint, broken links and volumes without
 links, trigger volumes that are open, inside out or concave, missing nav-meshes or paths, sound banks, texture
-remaps, meshes outside Geometry and load boundaries, and ends with a summary of the scene. The ⚠ counts next to **Export & Compile** and on the actor panels are updated on
+remaps, meshes outside Geometry and load boundaries, and ends with a summary of the scene. The ⚠ counts under **Export & Compile** and on the actor panels are updated on
 their own; see [Troubleshooting](troubleshooting.md) for what each warning means.
 
 ## Export Filter

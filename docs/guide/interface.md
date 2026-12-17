@@ -18,11 +18,11 @@ The panels are listed top to bottom; the numbers match the sidebar screenshot.
 | ④ | **Object Controls** | Works on the whole selection: **Frame**, **Duplicate**, **Delete**, a summary of what's selected, tools to affect the selection such as **Set to Floor**, **Convert Entities** and the **Vertex Colors** tools. | [Object Controls](object-controls.md), [Lighting](lighting.md#vertex-colors-tools) |
 | ⑤ | **Object Settings** | The settings of the active object. For an actor: **Actor Settings** (with sub-panels such as **Path**, **Entity Links**, **Crate**…), **Custom Lumps** and **GOAL Code**. Other objects (checkpoints, cameras, volumes, meshes, curves) show their own settings. | [Actors](actors.md) |
 | ⑥ | **Light Baking** | Bake Cycles lighting into the meshes' vertex colours, with bake options, time of day and colour quantisation. | [Lighting](lighting.md) |
-| — | **Oceans** | Your own ocean maps: a grid mesh of water / no water cells and colours. | [Oceans](oceans.md) |
-| — | **Moods** | Your own moods and mood functions: fog, actor light, time of day, effects. | [Moods](moods.md) |
-| ⑦ | **Tasks** | Your own power cells and scout flies, and their texts. Needs mod-base. | [Tasks](tasks.md) |
-| ⑧ | **Import** | **Game 3D Models**, **Game Textures** and **From GOAL Files** (read an existing level's `.jsonc`). | [Importing](importing.md) |
-| ⑨ | **Developer Tools** | **Clean Files**, **Paths**, **Addon Settings** (launch timing, build settings, versions, importing settings from another .blend), **Warning Settings** and **Quick Open** for the generated files. | [Developer Tools](developer-tools.md) |
+| ⑦ | **Moods** | Your own moods and mood functions: fog, actor light, time of day, effects. | [Moods](moods.md) |
+| ⑧ | **Oceans** | Your own ocean maps: a grid mesh of water / no water cells and colours. | [Oceans](oceans.md) |
+| ⑨ | **Tasks** | Your own power cells and scout flies, and their texts. Needs mod-base. | [Tasks](tasks.md) |
+| ⑩ | **Import** | **Game 3D Models**, **Game Textures** and **From GOAL Files** (read an existing level's `.jsonc`). | [Importing](importing.md) |
+| ⑪ | **Developer Tools** | **Clean Files**, **Paths**, **Addon Settings** (launch timing, build settings, versions, importing settings from another .blend), **Warning Settings** and **Quick Open** for the generated files. | [Developer Tools](developer-tools.md) |
 
 A second sidebar tab, **OpenGOAL Actors** (next to **OpenGOAL**), is for your own actors: the list of the .blend's
 custom actors, their **Settings**, a panel for their template (Platform, Nav Enemy, Door …), **Collision**, **Idle &
@@ -99,7 +99,7 @@ The add-on checks your level as you work. The results are only recomputed after 
 Warning types you don't care about can be turned off for the .blend in
 [Developer Tools › Warning Settings](developer-tools.md#warning-settings).
 
-The counts show next to **Export & Compile** for the whole level (⑤ in the Build & Play screenshot), and in an actor's **Object Settings** panels for that actor. Hover over a count to see what's missing; click it to see the list.
+The counts show under **Export & Compile** (right of **No GLB**) for the whole level (⑤ in the Build & Play screenshot), and in an actor's **Object Settings** panels for that actor. Hover over a count to see what's missing; click it to see the list.
 
 **Level › Level Audit** is a fuller check of the whole level. Click **Run Audit**: it lists errors, warnings and info, each with a button that selects and frames the object it's about. The panel header shows the number of errors (E) and warnings (W) from the last run.
 
