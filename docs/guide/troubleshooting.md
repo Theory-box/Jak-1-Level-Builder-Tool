@@ -53,7 +53,7 @@ Nav-mesh fixes are on the [Enemies & nav-meshes](enemies-and-navmesh.md) page.
 |---|---|---|
 | **nothing sends it 'trigger: it stays put (link it from a button's notify list)** | This actor only starts moving when something sends it `trigger`, and nothing does. | Link it from a button (or another sender) — or leave it if it should never move. |
 | **sound bank &lt;bank&gt; not loaded: no &lt;sounds&gt;** | The actor's own sounds are in a bank the level doesn't load, so they're silent. | Load that bank (**Level › Settings › Sound & Music**). |
-| **no nav-mesh: it idles / notices Jak but can't pathfind** | A nav-enemy with no nav-mesh. It doesn't crash (the add-on gives it a tiny stand-in mesh) but it can't chase or patrol. | Link a nav-mesh (see [Enemies & nav-meshes](enemies-and-navmesh.md)). |
+| **no nav-mesh: it idles / notices Jak but can't pathfind** | A nav-enemy with no nav-mesh. It doesn't crash, but it can't chase or patrol. | Link a nav-mesh (see [Enemies & nav-meshes](enemies-and-navmesh.md)). |
 | **nav-mesh: N separate parts: enemies can't path from one to another** | The nav-mesh is in pieces that don't share edges. | Join the parts, or use one mesh per area on purpose. |
 | **nav-mesh: N jump area(s) not joining two walkable areas: enemies stop at them** | A jump area should link two walkable areas; this one doesn't. | Connect both sides of the jump area to walkable faces. |
 | Actor-specific texts | Some actors have their own soft warnings, written in the database. Examples: **no Flut Flut egg linked: she only appears at her task's need-reward-speech (vanilla)**, **no Bird Lady (Beach) links this egg and Spill cell is off: its cell never comes**. | Do what the text says, or leave it. |
@@ -225,8 +225,7 @@ The most common reasons, roughly from most to least likely:
 **A required link or field is missing.** Many actors read another actor, a path or a camera when they start; with
 nothing there they crash. Fix every red ⚠ and every audit ERROR.
 
-**A broken nav-mesh setup.** A nav-enemy with *no* nav-mesh doesn't crash (the add-on gives it a stand-in, it just
-idles), but a nav-mesh link to a deleted mesh, or an actor copying the nav-mesh of an actor that has none, does.
+**A broken nav-mesh setup.** A nav-enemy with *no* nav-mesh doesn't crash (it just idles), but a nav-mesh link to a deleted mesh, or an actor copying the nav-mesh of an actor that has none, does.
 Run the Level Audit.
 
 **Out of memory while loading (`kmalloc: !alloc mem data-segment` in the game's log).** Every actor brings the
