@@ -323,7 +323,7 @@ def soft(o, scene=None, banks=None, senders=None, linked=None):
             linked = linked_index(scene.objects)
         if o.name not in linked.get((lb["etype"], lb["lump_key"]), ()):
             out.append({"panel": "links", "key": lb["etype"], "label": lb["label"], "type": "soft_linked_by"})
-    if _db.panel_exports(et, "nav-mesh") and _db.nav_unsafe(et):
+    if _db.needs_navmesh(et):
         nm = _scene_obj(scene, o.get("og_navmesh_link", "") or "")
         if nm is None and not _actor_get_link(o, "nav-mesh-actor", 0):
             out.append({"panel": "nav", "key": "", "label": "no nav-mesh: it idles / notices Jak but can't pathfind",

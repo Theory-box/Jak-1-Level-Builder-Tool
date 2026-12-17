@@ -37,7 +37,7 @@ def _entity_info_from_actor(a: dict) -> dict:
     if a.get("glb"):          info["glb"] = a["glb"]
     info["shape"] = a.get("shape", "SPHERE")               # empty display type; SPHERE unless set
     if a.get("is_prop"):      info["is_prop"] = True
-    info["nav_safe"] = _db.is_nav_safe(a["etype"])          # nav-mesh "fallback-sphere"
+    info["needs_navmesh"] = _db.needs_navmesh(a["etype"])   # only moves on a nav-mesh ([nav] in the pickers)
     parent = a.get("parent", "prop")
     info["ai_type"] = "prop" if parent == "eco-collectable" else parent
     # Runtime-required flags — read from top-level actor record, NOT from links
@@ -112,9 +112,8 @@ def _build_entity_enum():
                 if group not in by_group:
                     continue
                 for etype, info in sorted(by_group[group], key=lambda x: x[1]["label"]):
-                    nav_safe   = info.get("nav_safe", True)
                     needs_path = info.get("needs_path", False)
-                    warn = "" if nav_safe else " [nav]"
+                    warn = " [nav]" if info.get("needs_navmesh") else ""
                     if needs_path:
                         warn += " [path]"
                     tip = ENTITY_WIKI.get(etype, {}).get("desc", "") or etype
@@ -122,9 +121,8 @@ def _build_entity_enum():
                     i += 1
         else:
             for etype, info in sorted(cats[cat], key=lambda x: x[1]["label"]):
-                nav_safe   = info.get("nav_safe", True)
                 needs_path = info.get("needs_path", False)
-                warn = "" if nav_safe else " [nav]"
+                warn = " [nav]" if info.get("needs_navmesh") else ""
                 if needs_path:
                     warn += " [path]"
                 tip = ENTITY_WIKI.get(etype, {}).get("desc", "") or etype
@@ -146,7 +144,7 @@ def _build_cat_enum(cats):
         )
     ):
         warn = ""
-        if not info.get("nav_safe", True): warn += " [nav]"
+        if info.get("needs_navmesh"):      warn += " [nav]"
         if info.get("needs_path"):         warn += " [path]"
         group = info.get("tpage_group", "")
         prefix = f"[{group}] " if group else f"[{info.get('cat','')}] "
@@ -455,7 +453,7 @@ def _spawn_variant_sub_cb(self, context):
 # ═══════════════════════════════════════════════════════════════════════════
 # Derived lookup sets
 # ═══════════════════════════════════════════════════════════════════════════
-# Trait sets moved to db.py: use db.nav_unsafe / db.needs_path / db.needs_pathb /
+# Trait sets moved to db.py: use db.needs_navmesh / db.needs_path / db.needs_pathb /
 # db.is_prop (per-etype), or db.*_types() for the whole set. No shim constants.
 # art_group may be a single file or a list (actors whose children need their own
 # model art groups, e.g. double-lurker + double-lurker-top).

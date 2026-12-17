@@ -224,16 +224,7 @@ def _blend_names(scene, level_objs, out):
 
 
 def collect_actors(scene, depsgraph=None):
-    """Build actor list from ACTOR_ empties.
-
-    Nav-unsafe enemies (move-to-ground=True, hover-if-no-ground=False) will
-    crash the game when they try to resolve a navmesh and find a null pointer.
-    Workaround: inject a 'nav-mesh-sphere' res-lump tag on each such actor.
-    This tells the nav-control initialiser to use *default-nav-mesh* (a tiny
-    stub mesh in navigate.gc) instead of dereferencing null.  The enemy will
-    stand, idle, and notice Jak but won't properly pathfind — that requires a
-    real navmesh (future work).
-    """
+    """Build actor list from ACTOR_ empties."""
     out = []
     _extra_actors = []   # entities generated for an actor (citadel BC camera position)
     level_objs = _level_objects(scene)

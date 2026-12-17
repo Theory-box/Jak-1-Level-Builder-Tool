@@ -326,7 +326,7 @@ class OG_OT_SpawnEntity(Operator):
         ss = getattr(ctx.scene.og_props, "spawn_variant_sub", "")
         o = make_actor(ctx, etype, ctx.scene.cursor.location,
                        variant=sv if sv and sv != "NONE" else None, variant_sub=ss if ss and ss != "NONE" else None)
-        if _db.nav_unsafe(etype):
+        if _db.needs_navmesh(etype):
             self.report({"WARNING"},
                 f"Added {o.name}  —  link it to a nav-mesh: "
                 f"without one it idles / notices but won't pathfind.")

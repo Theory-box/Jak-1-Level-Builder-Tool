@@ -216,7 +216,7 @@ Key fields per entity:
 - `cat` — category (Enemies, Props, Objects, Platforms, etc.)
 - `ai_type` — `"nav-enemy"` or `"prop"` or `"process-drawable"`
 - `is_prop` — decorative only, no AI
-- `nav_safe` — False = needs navmesh or will crash
+- `needs_navmesh` — True = only chases / patrols on a linked nav-mesh (idles without one)
 
 Common safe props to use in tests: `evilplant`, `tntbarrel`, `spike`.
 Common enemies: `babak`, `hopper`, `lurker-crab` (all nav-enemies, need navmesh).

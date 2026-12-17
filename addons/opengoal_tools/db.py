@@ -536,8 +536,7 @@ def lump_reference(etype: str) -> list[dict]:
                 add(n, "vector4m", f"Path panel: waypoints / curve ({n})" + off, psrc)
                 add(n + "-k", "float", f"Path panel: curve knots for {n}" + off, psrc)
         elif pid == "nav-mesh":
-            add("nav-mesh-sphere", "vector4m", "Nav-mesh panel: static nav sphere(s) 'x y z radius'"
-                + (" — exported as the fallback when no navmesh is linked" if p["options"].get("fallback-sphere") else "") + off, psrc)
+            add("nav-mesh-sphere", "vector4m", "Nav-mesh panel: static nav sphere(s) 'x y z radius'" + off, psrc)
         elif pid == "volume":
             add("vol", "vector-vol", "Volume panel: planes of the linked VOL_ mesh" + off, psrc)
         elif pid == "scale":
@@ -1058,15 +1057,20 @@ def ai_type(etype: str) -> str:
     return "prop" if parent == "eco-collectable" else parent
 
 
-def is_nav_safe(etype: str) -> bool:
-    """False when the nav-mesh panel asks for the "fallback-sphere" workaround
-    (nav-enemies that idle without a real navmesh get nav-mesh-sphere)."""
-    return not panel_option(etype, "nav-mesh", "fallback-sphere", False)
-
-
-def nav_unsafe(etype: str) -> bool:
-    """Convenience inverse of is_nav_safe (mirrors the old NAV_UNSAFE_TYPES set)."""
-    return not is_nav_safe(etype)
+def needs_navmesh(etype: str) -> bool:
+    """A nav-mesh is what makes it move: without one it idles / notices Jak
+    but can't pathfind (the "no nav-mesh" warnings, [nav] in the pickers).
+    The nav-mesh panel plus a nav-enemy (nav-enemy in its deftype chain) or an
+    actor whose spawned enemies walk on its nav-mesh (the "spawner" /
+    "battlecontroller" panel). Other nav-mesh panel users (platforms, yakow,
+    custom types ...) don't need one."""
+    def build():
+        if not panel_exports(etype, "nav-mesh"):
+            return False
+        if any(p.get("etype") == "nav-enemy" for p in parent_chain(etype)):
+            return True
+        return panel_exports(etype, "spawner") or panel_exports(etype, "battlecontroller")
+    return _cached("needs_navmesh", etype, build)
 
 
 def _path_required(etype: str) -> list[str]:

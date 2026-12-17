@@ -178,13 +178,9 @@ Without this, the type is undefined at runtime — engine spawns a bare `process
 | driller-lurker | levels/maincave/driller-lurker.gc | MAI.DGO |
 | quicksandlurker | levels/misty/quicksandlurker.gc | MIS.DGO |
 
-### Nav-safe vs nav-unsafe
+### Enemies that need a nav-mesh
 
-**Nav-safe** (spawn without navmesh): kermit, swamp-bat, flying-lurker, puffer, bully, quicksandlurker
-
-**Nav-unsafe** (crash without workaround): babak, hopper, bonelurker, snow-bunny, swamp-rat, gnawer, lurkercrab, lurkerworm, lurkerpuppy, yeti, double-lurker, muse
-
-**Workaround (automatic)**: injects `nav-mesh-sphere` res-lump tag — enemy falls back to `*default-nav-mesh*` stub, doesn't crash, idles and notices Jak, but can't pathfind without a real navmesh. Per-actor radius stored as `og_nav_radius` custom property (default 6m).
+Nav-enemies (and actors whose spawned enemies walk on their nav-mesh: battlecontroller, yeti, swamp-rat-nest, villa-starfish) only chase / patrol on a linked nav-mesh; without one they idle and notice Jak (`db.needs_navmesh`: the "no nav-mesh" soft warning and `[nav]` in the pickers). The add-on writes no stand-in: `nav-mesh-sphere` is only the nav-mesh's nav-spheres (areas blocked from its nav-enemies).
 
 ### Enemy AI gating
 `run-logic?` only runs AI when both:
@@ -258,7 +254,7 @@ Automatically managed by the addon via `ETYPE_AG`. Added to JSONC `art_groups` a
 
 **Entity not appearing** — check art group in `.gd`, check `.o` in `.gd`, check `goal-src` in `game.gp`, rebuild.
 
-**Enemy idle with no AI** — bsphere too small, code not loaded, or nav-unsafe without workaround.
+**Enemy idle with no AI** — bsphere too small, code not loaded, or a nav-enemy without a linked nav-mesh.
 
 **Level crash on load** — remove actors one at a time to isolate. Known bad actor: bonelurker.
 

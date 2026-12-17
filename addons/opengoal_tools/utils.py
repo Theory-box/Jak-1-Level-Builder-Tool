@@ -199,7 +199,7 @@ def _draw_entity_sub(layout, ctx, cats, nav_inline=False, prop_name="entity_type
         box = layout.box()
         box.label(text="Prop — idle animation only", icon="INFO")
         box.label(text="No AI or combat")
-    elif nav_inline and _db.nav_unsafe(etype):
+    elif nav_inline and _db.needs_navmesh(etype):
         box = layout.box()
         box.label(text="Nav-enemy, needs navmesh and path", icon="ERROR")
 

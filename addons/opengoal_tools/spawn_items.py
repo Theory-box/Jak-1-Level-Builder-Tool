@@ -293,7 +293,7 @@ def build_spawn_index() -> dict[str, SpawnItem]:
         pre_fields: list[str] = []
         if _db.actor_has_variant(etype):
             pre_fields.append("variant")
-        if _db.nav_unsafe(etype):
+        if _db.needs_navmesh(etype):
             pre_fields.append("nav_info")
 
         idx[f"entity:{etype}"] = SpawnItem(
