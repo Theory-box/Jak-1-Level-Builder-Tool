@@ -39,8 +39,9 @@ def encode(text: str) -> bytes:
 
 
 def read_text(p) -> str:
-    """A text file's content (decode)."""
-    return decode(p.read_bytes(), p)
+    """A text file's content (decode), LF inside like Path.read_text (universal newlines: a CRLF file's text
+    matches what we write; write_text_keep puts its CRLF back)."""
+    return decode(p.read_bytes(), p).replace("\r\n", "\n").replace("\r", "\n")
 
 
 class FileLock:
