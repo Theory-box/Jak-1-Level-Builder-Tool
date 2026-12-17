@@ -424,6 +424,38 @@ def _needing(files):
     return out
 
 
+IN_GAME_MARK = ";; og-shared-in-game "     # a level .gd line of a file GAME.CGO has (commented out by sync)
+
+
+def _comment_out(line, files):
+    """A level .gd line listing one of these files, commented out and marked (kept: sync restores it)."""
+    s = line.lstrip()
+    hit = [f for f in files if f'"{f}"' in line]
+    if s.startswith(";") or not hit:
+        return line
+    end = "\n" if line.endswith("\n") else ""
+    body = line.rstrip("\r\n")
+    if re.fullmatch(r'\s*"[^"]+"\s*(;.*)?', body):
+        return f"{IN_GAME_MARK}{body.strip()}{end}"
+    # (several entries / a paren on the line: only the file's entry out, a marked line next to it: after a line opening
+    # the list, before one closing it, so it comes back inside the list)
+    for f in hit:
+        body = body.replace(f'"{f}"', "")
+    marks = "".join(f'{IN_GAME_MARK}"{f}"\n' for f in hit)
+    if "(" in body:
+        return body + "\n" + marks[:-1] + end
+    return marks + body + end
+
+
+def _restore(line, files):
+    """A line commented out by _comment_out for one of these files: back as an entry."""
+    s = line.lstrip()
+    if not s.startswith(IN_GAME_MARK) or not any(f'"{f}"' in line for f in files):
+        return line
+    end = "\n" if line.endswith("\n") else ""
+    return "  " + s[len(IN_GAME_MARK):].rstrip("\r\n").strip() + end
+
+
 def sync():
     """Make the install follow the setting: game.gd lists exactly the movable registered shared files (on) / none
     (off); the levels' .gd on disk leave out what GAME.CGO has and get back what it no longer has (the levels whose
@@ -442,12 +474,16 @@ def sync():
                 f"Patched {gd.name}: shared code back in the levels")
     if add:
         patch(gd, [f'  "{f}" {GD_TAG}' for f in add], " ))", "shared code")
-    # the levels' .gd: nothing GAME.CGO has (want); what it no longer has (drop) back in the ones needing it
+    # the levels' .gd: nothing GAME.CGO has (want: their lines commented out, marked, so turning the setting off gives
+    # them back even to a level without a "code" record); what it no longer has (drop) back in the ones needing it
     if want:
         for p in _all_gds():
-            rewrite(p, lambda t: "".join(l for l in t.splitlines(True) if not any(f'"{f}"' in l for f in want)),
+            rewrite(p, lambda t: "".join(_comment_out(l, want) for l in t.splitlines(True)),
                     f"Patched {p.name}: shared code in GAME.CGO")
     if drop:
+        for p in _all_gds():
+            rewrite(p, lambda t: "".join(_restore(l, drop) for l in t.splitlines(True)),
+                    f"Patched {p.name}: shared code back in the level")
         for ln, fs in _needing(set(drop)).items():
             d = _ldir(ln)
             for p in (sorted(d.glob("*.gd")) if d.is_dir() else []):

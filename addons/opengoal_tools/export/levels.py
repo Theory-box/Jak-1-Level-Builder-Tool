@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from .fileio import atomic_write, write_text_keep
+from .fileio import atomic_write, write_text_keep, read_text as _read_text
 
 import bpy, os, re, json, math, mathutils
 from pathlib import Path
@@ -124,7 +124,7 @@ def discover_custom_levels():
     # Read game.gp entries
     gp_names = set()
     if gp_path.exists():
-        txt = gp_path.read_text(encoding="utf-8")
+        txt = _read_text(gp_path)
         for m in re.finditer(r'\(build-custom-level "([^"]+)"\)', txt):
             gp_names.add(m.group(1))
 
@@ -214,7 +214,7 @@ def _strip_level_registrations(name):
     # Patch level-info.gc — strip the define block and cons! entry
     li_path = _level_info()
     if li_path.exists():
-        txt = li_path.read_text(encoding="utf-8")
+        txt = _read_text(li_path)
         from .writers import level_info_re
         new_txt = level_info_re(name).sub("", txt)
         if new_txt != txt:
@@ -244,11 +244,10 @@ def _strip_level_registrations(name):
     # Strip this level's custom load-boundary block (matches patch_load_boundaries markers)
     lb_path = _load_boundary_data()
     if lb_path.exists():
-        txt = lb_path.read_text(encoding="utf-8")
-        begin = f";; ===== OG CUSTOM BOUNDARIES: {name} ====="
-        end   = f";; ===== END OG CUSTOM BOUNDARIES: {name} ====="
-        new_txt = re.sub(rf"\n{re.escape(begin)}.*?{re.escape(end)}\n", "\n", txt, flags=re.DOTALL)
-        if new_txt != txt:
+        from .writers import strip_lb_block, _LB_BEGIN
+        txt = _read_text(lb_path)
+        new_txt = strip_lb_block(txt, name)
+        if _LB_BEGIN.format(n=name) in txt and new_txt != txt:
             write_text_keep(lb_path, new_txt)
             msgs.append(f"Cleaned load-boundary-data.gc block for '{name}'")
         else:

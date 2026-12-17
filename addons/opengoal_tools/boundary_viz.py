@@ -272,10 +272,11 @@ def _build_nodes(mat, fk, bk, front_fwd):
 def boundary_material(fk, bk, front_fwd):
     """The shared material for a (fwd kind, bwd kind, side) combination."""
     name = f"{MAT_PREFIX}{fk} | {bk}" + (" (front fwd)" if front_fwd else "")
-    mat = bpy.data.materials.get(name)
-    if mat is not None and mat.library is None and mat.get("og_lb_mat") == _MAT_VER:
+    # (this file's own one: a linked material of the same name is skipped, not made again on every call)
+    mat = bpy.data.materials.get((name, None))
+    if mat is not None and mat.get("og_lb_mat") == _MAT_VER:
         return mat
-    if mat is None or mat.library is not None:
+    if mat is None:
         mat = bpy.data.materials.new(name)
     _build_nodes(mat, fk, bk, front_fwd)
     # Blender 4.2+ EEVEE: blend_method is legacy (still there), surface_render_method new

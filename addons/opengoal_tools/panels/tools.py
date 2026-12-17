@@ -133,6 +133,27 @@ def _paths_ok():
     return _PATHS["v"]
 
 
+def draw_foreign_warning(layout, scene):
+    """Files of other .blends of the project an export would overwrite / remove (project_file.foreign_files_cached,
+    2 s cache): a warning box under the export buttons (the export asks first)."""
+    from .. import project_file as _pf
+    fn = getattr(_pf, "foreign_files_cached", None)
+    try:
+        items = list(fn(scene)) if fn is not None else []
+    except Exception:
+        items = []
+    if not items:
+        return
+    box = layout.box()
+    box.alert = True
+    c = box.column(align=True); c.scale_y = 0.8
+    c.label(text=f"{len(items)} file(s) of other .blends would be overwritten (export asks first)", icon="ERROR")
+    for owner, text in items[:3]:
+        c.label(text=f"{owner}: {text}", icon="BLANK1")
+    if len(items) > 3:
+        c.label(text=f"... and {len(items) - 3} more", icon="BLANK1")
+
+
 class OG_PT_BuildPlay(Panel):
     bl_label       = "▶  Build & Play"
     bl_idname      = "OG_PT_build_play"
@@ -150,19 +171,23 @@ class OG_PT_BuildPlay(Panel):
             box.label(text="Missing paths — open Developer Tools", icon="ERROR")
             layout.separator(factor=0.3)
 
+        props = ctx.scene.og_props
         col = layout.column(align=True)
-        col.scale_y = 1.8
+        # Export & Compile | Only Export (double height); All levels on: every level of the .blend
         row = col.row(align=True)
-        row.scale_y = 1.8
-        row.operator("og.export_build",      text="⚙  Export & Compile",   icon="EXPORT")
-        sub = row.row(align=True); sub.scale_x = 0.55
-        sub.operator("og.export_build_all",  text="All levels")
+        row.scale_y = 2.0
+        suffix = " (all)" if props.og_all_levels else ""
+        row.operator("og.export_build", text="⚙  Export & Compile" + suffix, icon="EXPORT")
+        row.operator("og.export_only",  text="Only Export" + suffix,         icon="FILE_TICK")
+        # All levels | No GLB (every export skips the levels' GLB: export_glb(glb=False)) | the warnings
+        row = col.row(align=True)
+        row.prop(props, "og_all_levels", toggle=True)
+        sub = row.row(align=True)
+        sub.alert = props.og_quick_no_glb
+        sub.prop(props, "og_quick_no_glb", toggle=True)
         from ..required import draw_level_count
-        draw_level_count(row, ctx.scene, row.scale_y)   # "N⚠" missing required fields (cached)
-        col.scale_y = 1.4
-        row = col.row(align=True)
-        row.operator("og.quick_export",   text="🔄  Quick Level Export",       icon="FILE_REFRESH")
-        col.operator("og.export_only",    text="Only Export",                  icon="FILE_TICK")
+        draw_level_count(row, ctx.scene, inline=True)   # "N⚠" missing required fields / soft warnings (cached)
+        draw_foreign_warning(col, ctx.scene)
         # Launch Game: waits for a running compile (hourglass); Auto launches after each compile
         from ..build import LAUNCH
         row = col.row(align=True)
@@ -192,12 +217,7 @@ class OG_PT_BuildPlay(Panel):
         if level_col is not None:
             from ..export.glb import stray_meshes
             layout.separator(factor=0.3)
-            row = layout.row(align=True)
-            row.operator("og.glb_export_settings", text="GLB Export Settings", icon="SETTINGS")
-            # No GLB: every export skips the levels' GLB (export_glb(glb=False))
-            sub = row.row(align=True); sub.scale_x = 0.6
-            sub.alert = ctx.scene.og_props.og_quick_no_glb
-            sub.prop(ctx.scene.og_props, "og_quick_no_glb", toggle=True)
+            layout.operator("og.glb_export_settings", text="GLB Export Settings", icon="SETTINGS")
             from ..custom_actors import _SGEN
             key = (level_col.name, _SGEN[0])         # (walked again only after an edit: not a click / move)
             if _STRAY.get("key") != key:

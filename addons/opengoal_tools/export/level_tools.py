@@ -258,11 +258,7 @@ def ensure_level_tools():
         if f.exists():
             f.unlink()
         for p in (_game_gp(), _goal_src() / "dgos" / "game.gd"):
-            if p.exists():
-                t = p.read_text(encoding="utf-8")
-                n = "".join(l for l in t.splitlines(True) if "lt-nav-mesh." not in l)
-                if n != t:
-                    p.write_text(n, encoding="utf-8")
+            rewrite(p, lambda t: "".join(l for l in t.splitlines(True) if "lt-nav-mesh." not in l))
     for name, text in files.items():
         write_if_changed(d / f"{name}.gc", text)
     gp = _game_gp()

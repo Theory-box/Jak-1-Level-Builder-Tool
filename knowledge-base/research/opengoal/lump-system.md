@@ -141,7 +141,7 @@ These lumps are read by base engine code and apply to every entity.
 ### `nav-mesh-sphere` — ResVector (vector4m)
 **Used by:** `engine/nav/navigate.gc`  
 **JSONC:** `["vector4m", [x, y, z, radius_m]]`  
-**Notes:** Provides a fallback sphere for nav-mesh initialization when no real navmesh is assigned. Prevents null dereference in `nav-mesh-connect`. The addon injects this automatically for nav-unsafe enemies (Category A enemies without a linked navmesh).
+**Notes:** Static spheres on the actor's nav-mesh: areas its nav-enemies steer around / keep out of (a pillar, a tree). Only for blocking areas; it is not a stand-in for a missing nav-mesh. The addon writes it from the nav-mesh's nav-spheres (`NAVSPHERE_` empties), nothing else: a nav-enemy without a linked nav-mesh gets none (it idles / notices Jak but can't pathfind).
 
 ### `nav-mesh-actor` — ResSymbol or actor-ref
 **Used by:** `engine/nav/navigate.gc`  
@@ -635,8 +635,8 @@ def make_path_k(n_points):
 | **eco** (blue/green/red/yellow) | `eco-info` | pickup-type + amount |
 | **launcher** | `spring-height`, `mode`, `alt-vector`, `art-name` | alt-vector xyz = dest, w = fly time (sec×300) |
 | **springbox** | `spring-height`, `mode` | mode controls camera |
-| **babak** | `nav-mesh-sphere` (addon), `vis-dist` | standard nav-enemy |
-| **hopper** | `nav-mesh-sphere` (addon), `vis-dist` | notice-nav-radius = 1m; Jak must be on mesh |
+| **babak** | `nav-mesh-sphere` (nav-spheres), `vis-dist` | standard nav-enemy |
+| **hopper** | `nav-mesh-sphere` (nav-spheres), `vis-dist` | notice-nav-radius = 1m; Jak must be on mesh |
 | **swamp-bat** | `path`, `pathb`, `num-lurkers` | BOTH paths required; num-lurkers 2–8 |
 | **yeti** | `path`, `num-lurkers`, `notice-dist` | spawns yeti-slave at path points |
 | **snow-bunny** | `path`, `nav-mesh-sphere` | path REQUIRED, errors without |
@@ -711,7 +711,7 @@ These lumps are read by base engine code and work on any actor:
 | `vis-dist` | ✅ | hardcoded 200m for enemies |
 | `eco-info` / `cell-info` / `buzzer-info` | ✅ | pickup UI |
 | `crate-type` | ✅ | dropdown |
-| `nav-mesh-sphere` | ✅ | auto for nav-unsafe enemies |
+| `nav-mesh-sphere` | ✅ | the nav-mesh's nav-spheres (areas blocked from nav-enemies) |
 | `path` / `pathb` | ✅ | waypoint empties |
 | `effect-name`, `cycle-speed` | ✅ | audio panel |
 | `interpTime`, `fov`, `interesting` | ✅ | camera panel |

@@ -63,7 +63,7 @@ def check_navmesh_links(scene):
     objects = scene.objects
     for o in _actor_objs(scene):
         et = actor_etype(o)
-        if not et or not _db.nav_unsafe(et):
+        if not et or not _db.needs_navmesh(et):
             continue
         nm_name = o.get("og_navmesh_link", "")
         src = _actor_get_link(o, "nav-mesh-actor", 0)

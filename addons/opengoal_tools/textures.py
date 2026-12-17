@@ -476,7 +476,7 @@ def register_texturing():
 
 def unregister_texturing():
     global _previews, _loaded_group, _loaded_items
-    if _previews:
+    if _previews is not None:                # (an empty collection is falsy: still to be removed)
         bpy.utils.previews.remove(_previews)
         _previews = None
     _loaded_group = None

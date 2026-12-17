@@ -4071,7 +4071,7 @@
     {
       "id": "nav-mesh",
       "label": "Nav-mesh",
-      "description": "Nav-mesh link. On the nav-enemy parent; other actors can list it too. Option \"fallback-sphere\": true exports nav-mesh-sphere when no navmesh is linked. Option \"can-jump\": true marks nav-enemies with a jump animation (battlecontroller lurkers, nav-mesh jumps). Fields (drawn under the link): nearest-y-threshold (nav-control, navigate-h.gc) and nav-max-users (read from the actor that owns the nav-mesh).",
+      "description": "Nav-mesh link. On the nav-enemy parent; other actors can list it too. Option \"can-jump\": true marks nav-enemies with a jump animation (battlecontroller lurkers, nav-mesh jumps). Fields (drawn under the link): nearest-y-threshold (nav-control, navigate-h.gc) and nav-max-users (read from the actor that owns the nav-mesh).",
       "fields": [
         {
           "key": "og_nav_y_threshold",
@@ -5093,11 +5093,6 @@
           "show-panel": true
         },
         {
-          "panel": "nav-mesh",
-          "show-panel": true,
-          "fallback-sphere": true
-        },
-        {
           "panel": "path",
           "show-panel": true,
           "linear-only": true,
@@ -5471,8 +5466,7 @@
       "empty_size": 30.0,
       "panels": [
         {
-          "panel": "nav-mesh",
-          "fallback-sphere": true
+          "panel": "nav-mesh"
         },
         {
           "panel": "activation",
@@ -7073,8 +7067,7 @@
           "panel": "path"
         },
         {
-          "panel": "nav-mesh",
-          "fallback-sphere": true
+          "panel": "nav-mesh"
         },
         {
           "panel": "actor-link",
@@ -7245,8 +7238,7 @@
       "panels": [
         {"panel": "nav-mesh", "can-jump": true},
         {"panel": "custom-fields", "fields": [{"key": "og_nav_speed", "label": "Move speed (x)", "type": "float", "default": 1.0, "min": 0.0, "note": "Multiplies how fast the enemy moves when it walks / runs on the nav-mesh (fact-info-enemy speed, read by aligned nav-enemies). 1 = normal.", "lump": {"key": "speed", "type": "float"}, "write_if": "if_not_default"}]},
-        {"panel": "path", "required": true},
-        {"panel": "nav-mesh", "fallback-sphere": false}
+        {"panel": "path", "required": true}
       ],
       "description": "The Ram Boss has a shield and red eco is required to break it. If you want to spawn it on top of a Ram, use the Ram actor instead",
       "art_group": "ram-boss-ag.go",
@@ -7281,8 +7273,7 @@
           "export": false
         },
         {
-          "panel": "nav-mesh",
-          "fallback-sphere": false
+          "panel": "nav-mesh"
         },
         {
           "panel": "actor-link",
@@ -7408,10 +7399,6 @@
         {
           "panel": "path",
           "required": true
-        },
-        {
-          "panel": "nav-mesh",
-          "fallback-sphere": false
         },
         {
           "panel": "custom-fields",
@@ -7783,8 +7770,7 @@
           ]
         },
         {
-          "panel": "nav-mesh",
-          "fallback-sphere": true
+          "panel": "nav-mesh"
         },
         {
           "panel": "fact-options",
@@ -10554,7 +10540,7 @@
       "etype": "green-sagecage",
       "label": "Green Sage (Citadel, caged)",
       "category": "NPCs",
-      "parent": "citb-sage",
+      "parent": "process-taskable",
       "code": [
         "citadel-part.o",
         "citadel-sages.o"
@@ -14863,8 +14849,7 @@
           ]
         },
         {
-          "panel": "nav-mesh",
-          "fallback-sphere": true
+          "panel": "nav-mesh"
         }
       ]
     },
@@ -15077,8 +15062,7 @@
           ]
         },
         {
-          "panel": "nav-mesh",
-          "fallback-sphere": false
+          "panel": "nav-mesh"
         },
         {
           "panel": "scale",
@@ -15115,7 +15099,6 @@
         },
         {
           "panel": "nav-mesh",
-          "fallback-sphere": true,
           "description": "The starfish are nav-enemies using this actor's nav-mesh."
         }
       ],

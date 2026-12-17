@@ -1554,12 +1554,18 @@ def origin_point(a):
     if a.origin == "ARMATURE" and a.armature is not None:
         return a.armature.matrix_world.translation.copy()
     if a.origin == "CENTER" and meshes:
-        s, n = Vector(), 0
+        import numpy as np                       # (every vertex: foreach_get, not a Python loop per vertex)
+        s, n = np.zeros(3), 0
         for o in meshes:
-            for v in o.data.vertices:
-                s += o.matrix_world @ v.co
-                n += 1
-        return s / max(1, n)
+            nv = len(o.data.vertices)
+            if not nv:
+                continue
+            co = np.empty(nv * 3, dtype=np.float32)
+            o.data.vertices.foreach_get("co", co)
+            m = np.array(o.matrix_world, dtype=np.float64)
+            s += (co.reshape(-1, 3).astype(np.float64) @ m[:3, :3].T).sum(axis=0) + m[:3, 3] * nv
+            n += nv
+        return Vector((s / max(1, n)).tolist())
     if a.origin in ("MODEL", "ARMATURE") and meshes:
         return meshes[0].matrix_world.translation.copy()
     if a.origin != "WORLD" and a.armature is not None:          # no mesh (a camera): the armature
@@ -1758,7 +1764,24 @@ _SGEN = [0]      # bumped by edits only: not a selection change, a move, a plain
 def _checks(scene, a):
     if uses_variants(a) and not is_view(a):
         return _variant_checks(scene, a)
-    return _name_checks(scene, a) + _body_checks(scene, a)
+    return _name_checks(scene, a) + _body_checks(scene, a) + _variants_off_checks(a)
+
+
+def _variants_off_checks(a):
+    """Use variants off (or a template without variants) while variant collections are inside its Model: their meshes
+    are all exported as one model (yellow)."""
+    if is_view(a) or uses_variants(a) or not len(getattr(a, "variants", ())):
+        return []
+    model = sub(a, "Model")
+    if model is None:
+        return []
+    inside = set(model.children_recursive)
+    hit = [v.name for v in a.variants if v.model is not None and v.model in inside]
+    if not hit:
+        return []
+    why = "Use variants is off" if a.template in CODED and a.template != "water" else "this template has no variants"
+    return [(f"{why}: its Model collection holds variant collections ({', '.join(hit[:3])}"
+             f"{' ...' if len(hit) > 3 else ''}): all their meshes are exported together as one model", False)]
 
 
 def _variant_checks(scene, a):
@@ -1808,6 +1831,7 @@ def _variant_checks(scene, a):
             out.append(m)
     for va, msgs in zip(views, per):
         out += [(f"variant '{va.variant.name}': {t}", r) for t, r in msgs if (t, r) not in common]
+    out += _art_elt_clashes(a, views)
     out += variant_anim_notes(a, views)
     counts = [len(used_meshes(va)) for va in views]
     if len(set(counts)) > 1:
@@ -1823,6 +1847,36 @@ def _variant_checks(scene, a):
         out.append((f"{len(stray)} object(s) of its Model / Collision collections in no variant's collection "
                     f"('{stray[0].name}' ...): not exported", False))
     return out
+
+
+def _art_elt_clashes(a, views):
+    """[(text, red)]: art element names (def-art-elt) a variant actor's code defines twice with different indices:
+    each variant's def-actor (<name>-<variant>-lod0-jg 0, -lod0-mg 1, -<anim>-ja 2 ...) and the code's own constants
+    (<name>-<anim>-ja of the first variant): a variant name + animation name spelling another's (variant 'a' with
+    animation 'b-idle' and variant 'a-b' with 'idle': both <name>-a-b-idle-ja). The game would play the wrong one."""
+    n = clean(a.name)
+    if not n or not views:
+        return []
+    try:
+        from .export.actors_export import _art
+    except Exception:
+        return []
+    elts = {}
+    for va in views:
+        vn = clean(va.variant.name)
+        if not vn:
+            continue
+        for j, x in enumerate(["lod0-jg", "lod0-mg"] + _art(va)[2]):
+            elts.setdefault(f"{n}-{vn}-{x}", {}).setdefault(j, f"variant '{vn}'")
+    for j, x in enumerate(_art(views[0])[2]):
+        elts.setdefault(f"{n}-{x}", {}).setdefault(j + 2, "the code's")
+    out = []
+    for k, by in sorted(elts.items()):
+        if len(by) > 1:
+            (i1, w1), (i2, w2) = sorted(by.items())[:2]
+            out.append((f"art name {k} is {w1} ({i1}) and {w2} ({i2}): a variant / animation name spells another's: "
+                        "rename the variant or the animation", True))
+    return out[:3]
 
 
 def variant_anim_notes(a, views=None):

@@ -160,15 +160,16 @@ def _reuse_or_import(ctx, glb_path: Path, mesh_name: str) -> bpy.types.Object | 
     If mesh data already exists in bpy.data.meshes (from a previous import),
     creates a linked duplicate instead of re-importing — O(1) memory cost."""
 
-    # Check for existing mesh data (handles 'babak-lod0-mg', 'babak-lod0-mg.001', etc.)
-    existing_mesh_data = bpy.data.meshes.get(mesh_name)
-    if existing_mesh_data is None:
-        # Also check for .001 suffix variants created by Blender on repeated import
-        for md in bpy.data.meshes:
-            base = md.name.split(".")[0]
-            if base == mesh_name:
-                existing_mesh_data = md
-                break
+    # Check for existing mesh data (handles 'babak-lod0-mg', 'babak-lod0-mg.001', etc.): the one made from this GLB
+    # as it is now (_SRC_KEY: its cache name, size + time; a re-extracted GLB is loaded again). Without the GLB:
+    # any (better than none)
+    src = _src_key(glb_path)
+    cands = [md for md in bpy.data.meshes if md.library is None
+             and (md.name == mesh_name or md.name.split(".")[0] == mesh_name)]
+    if src is None:
+        existing_mesh_data = next((md for md in cands if md.name == mesh_name), cands[0] if cands else None)
+    else:
+        existing_mesh_data = next((md for md in cands if md.get(_SRC_KEY) == src), None)
 
     if existing_mesh_data is not None:
         # Linked duplicate — shares mesh data, materials, etc.
@@ -186,6 +187,7 @@ def _reuse_or_import(ctx, glb_path: Path, mesh_name: str) -> bpy.types.Object | 
     cache = _cache_file(glb_path)
     kept = _load_cached(cache, mesh_name)
     if kept is not None:
+        _tag_src(kept, src)
         ctx.scene.collection.objects.link(kept)
         return kept
 
@@ -198,8 +200,28 @@ def _reuse_or_import(ctx, glb_path: Path, mesh_name: str) -> bpy.types.Object | 
     kept = _strip_and_keep_mesh(new_objs, glb_stem=mesh_name)
     _drop_import_leftovers(before)
     if kept is not None:
+        _tag_src(kept, src)
         _write_cache(kept, cache)
     return kept
+
+
+_SRC_KEY = "og_preview_src"          # (preview mesh data) the GLB it was made from: <stem>-<size>-<mtime>
+
+
+def _src_key(glb_path):
+    try:
+        st = Path(glb_path).stat()
+    except (OSError, TypeError):
+        return None
+    return f"{Path(glb_path).stem}-{st.st_size}-{st.st_mtime_ns}"
+
+
+def _tag_src(obj, src):
+    if src is not None and getattr(obj, "data", None) is not None:
+        try:
+            obj.data[_SRC_KEY] = src
+        except (TypeError, AttributeError, RuntimeError):
+            pass
 
 
 # ---------------------------------------------------------------------------
@@ -269,6 +291,28 @@ def _write_cache(obj, path) -> None:
     except Exception as e:
         from .export.paths import log
         log(f"preview cache write {path.name}: {e}")
+        return
+    _prune_cache(path)
+
+
+_CACHE_KEEP = 2                      # older cache files of a model kept besides the newest (other installs' GLBs)
+
+
+def _prune_cache(path):
+    """The model's older cache files (a GLB extracted again: a new name) go, but the newest _CACHE_KEEP others
+    (another install's version of the model)."""
+    import re
+    m = re.fullmatch(r"(.+)-\d+-\d+\.blend", path.name)
+    if not m:
+        return
+    pat = re.compile(re.escape(m.group(1)) + r"-\d+-\d+\.blend")
+    try:
+        old = [p for p in path.parent.iterdir() if p != path and pat.fullmatch(p.name)]
+        old.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+        for p in old[_CACHE_KEEP:]:
+            p.unlink()
+    except OSError:
+        pass
 
 
 # The glTF importer leaves things behind: a "glTF_not_exported" collection and
@@ -391,6 +435,7 @@ def _attach_custom_preview(ctx, etype: str, actor_empty: bpy.types.Object) -> bo
     origin at the actor's position (live: edits to the model show at once)."""
     from . import custom_actors as CA
     a = CA.actor_by_name(ctx.scene, etype) if getattr(ctx.scene, "og_custom_actors", None) else None
+    base = a
     if a is not None and CA.variant_names(a):          # (variants: the placed one's: its Variant field)
         vn = CA.placed_variant(a, actor_empty)
         a, suffix = CA.view_of(a, vn), f".{vn}"
@@ -399,8 +444,17 @@ def _attach_custom_preview(ctx, etype: str, actor_empty: bpy.types.Object) -> bo
     model = CA.sub(a, "Model") if a is not None and a.template != "camera" else None
     if model is None:
         return False
-    # its meshes only (not the armature): a collection outside the scene holding them, kept in step
-    name = f"{a.collection.name}.Preview{suffix}"
+    # (the placed variant's model: its empty sized to it, unless set by hand: a Variant field change rebuilds this)
+    try:
+        auto = actor_empty.get(CA.AUTO_SIZE_KEY)
+        if auto is not None and abs(actor_empty.empty_display_size - float(auto)) < 1e-4:
+            CA.size_placed_empty(base, actor_empty)
+    except Exception:
+        pass
+    # its meshes only (not the armature): a collection outside the scene holding them, kept in step (named after the
+    # base actor's collection; an actor whose collection is gone, with variants elsewhere: after its name)
+    cname = base.collection.name if base.collection is not None else CA.clean(base.name)
+    name = f"{cname}.Preview{suffix}"
     shown = bpy.data.collections.get(name) or bpy.data.collections.new(name)
     shown["skip_export"] = True
     meshes = {o for o in model.all_objects if o.type == "MESH"}
@@ -757,7 +811,9 @@ def queue_preview(obj) -> None:
         _QUEUE.append(obj.name)
     if not _DEFER[0]:
         return
-    if not _QUEUE_DUE[0]:
+    # (the timer itself, not a flag: a file load drops non-persistent timers, a flag left set stopped every later
+    # preview of the session)
+    if not bpy.app.timers.is_registered(_load_queued):
         _QUEUE_DUE[0] = True
         bpy.app.timers.register(_load_queued, first_interval=0.01)
 
@@ -939,7 +995,7 @@ def _snap_schedule(vl):
     if not _SNAP_DEFER[0]:
         _snap_skip_own_previews(vl)
         return
-    if not _SNAP_DUE[0]:
+    if not bpy.app.timers.is_registered(_snap_later):      # (as queue_preview: a load drops the timer)
         _SNAP_DUE[0] = True
         bpy.app.timers.register(_snap_later, first_interval=0.0)
 
@@ -950,6 +1006,9 @@ def _snap_later():
     if vl is None:
         return None
     try:
+        # (an edit still pending (made since the last update) is evaluated first, in an update of its own: else it
+        # came in the flag update below and was taken for a selection change)
+        vl.update()
         if _snap_skip_own_previews(vl):
             # evaluated here, so the add-on's handlers know this update (every object: the relations) is only
             # these flags (custom_actors.classify: a selection change, no cache rebuilt)

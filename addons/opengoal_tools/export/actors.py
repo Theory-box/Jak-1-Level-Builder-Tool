@@ -205,17 +205,26 @@ def _game_copies(scene, level_objs, out):
         log(f"  [particles] {a['lump'].get('name', '?')}  art-name {gc.names[g]} (the level's copy of {g})")
 
 
-def collect_actors(scene, depsgraph=None):
-    """Build actor list from ACTOR_ empties.
+def _blend_names(scene, level_objs, out):
+    """Part-spawners on This .blend's particles naming a group in no part file: art-name the level's name of it
+    (<level nick>-<group>: each level writes its own copy, particles_export.level_group_name)."""
+    from .particles_export import level_none_map
+    m = level_none_map(scene)
+    if not m:
+        return
+    for a in out:
+        if a.get("_db_etype") != "part-spawner":
+            continue
+        an = (a.get("lump") or {}).get("art-name")
+        g = an[-1] if isinstance(an, list) and an else an
+        if not isinstance(g, str) or g not in m:
+            continue
+        a["lump"]["art-name"] = ["string", m[g]]
+        log(f"  [particles] {a['lump'].get('name', '?')}  art-name {m[g]} (the level's {g}: no part file)")
 
-    Nav-unsafe enemies (move-to-ground=True, hover-if-no-ground=False) will
-    crash the game when they try to resolve a navmesh and find a null pointer.
-    Workaround: inject a 'nav-mesh-sphere' res-lump tag on each such actor.
-    This tells the nav-control initialiser to use *default-nav-mesh* (a tiny
-    stub mesh in navigate.gc) instead of dereferencing null.  The enemy will
-    stand, idle, and notice Jak but won't properly pathfind — that requires a
-    real navmesh (future work).
-    """
+
+def collect_actors(scene, depsgraph=None):
+    """Build actor list from ACTOR_ empties."""
     out = []
     _extra_actors = []   # entities generated for an actor (citadel BC camera position)
     level_objs = _level_objects(scene)
@@ -650,6 +659,7 @@ def collect_actors(scene, depsgraph=None):
 
     out += _extra_actors
     _game_copies(scene, level_objs, out)
+    _blend_names(scene, level_objs, out)
 
     # ── Checkpoint trigger actors ─────────────────────────────────────────────
     # CHECKPOINT_ empties with Trigger on (or a linked volume) export as two things:

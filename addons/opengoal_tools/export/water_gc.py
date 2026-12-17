@@ -430,7 +430,8 @@ def el_part_name(scene, a, g):
     if not g:
         return "", "no sparks"
     if g in (getattr(scene, "og_part_groups", None) or {}):
-        return g, g
+        from .particles_export import level_group_name        # (one in no part file: the level's name of it)
+        return level_group_name(scene, g), g
     if not g.startswith("group-"):
         return "", f"{g}: not a particle group"
     try:

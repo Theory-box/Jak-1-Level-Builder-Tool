@@ -107,7 +107,7 @@ defined on `nav-enemy`, not on `process-drawable`. Affected enemies that
 - Driller Lurker, Dark Crystal, Cave Crusher, Quicksand Lurker
 - Ram, Lightning Mole, Ice Cube, Fire Boulder
 
-Enemies that **will** aggro (the `nav_safe=False` set in `ENTITY_DEFS`):
+Enemies that **will** aggro (nav-enemies: `needs_navmesh` in `ENTITY_DEFS`):
 
 - Babak, Lurker Crab, Lurker Puppy, Hopper, Swamp Rat, Kermit
 - Snow Bunny, Double Lurker, Bone Lurker, Muse, Baby Spider, Green Eco Lurker

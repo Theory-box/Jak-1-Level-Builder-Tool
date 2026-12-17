@@ -675,7 +675,7 @@ def _export_one(scene, a, glb_only=False, checked=False):
 
 def _registered(name):
     gp = _game_gp()
-    return gp.exists() and f'(build-actor "{name}"' in gp.read_text(encoding="utf-8")
+    return gp.exists() and f'(build-actor "{name}"' in gp.read_text(encoding="utf-8", errors="surrogateescape")
 
 
 def _prim(kind, o, joint, **kw):
@@ -743,16 +743,7 @@ def _unmark(marks):
 
 
 WATER_BUCKET = 2    # build-actor :texture-bucket: the level's water bucket (drawn after actors / Jak, no depth writes)
-
-
-def water_bucket(a):
-    """The build line's :texture-bucket of a custom actor: WATER_BUCKET for a Water template actor of a see-through
-    liquid (water, electric water: Jak half under it shows through), else None (the normal bucket: lava / mud / tar /
-    dark eco are opaque; in the water bucket, without depth writes, they looked slightly see-through)."""
-    if getattr(a, "template", "") != "water":
-        return None
-    from .. import custom_water as CW
-    return WATER_BUCKET if CW.transparent(a.water.liquid) else None
+# (the bucket an actor gets: custom_actors.render_bucket)
 
 
 def register(name, gen_mesh=False, bucket=None):
@@ -762,7 +753,7 @@ def register(name, gen_mesh=False, bucket=None):
     line = f'(build-actor "{name}"{opts}) {_TAG}'
     gp = _game_gp()
     try:
-        old = gp.read_text(encoding="utf-8") if gp.exists() else ""
+        old = gp.read_text(encoding="utf-8", errors="surrogateescape") if gp.exists() else ""
     except OSError:
         old = ""
     stale = line not in old and any(_TAG in l and f'(build-actor "{name}"' in l for l in old.splitlines())
@@ -1006,6 +997,8 @@ def _def_actor(a, n, b, art, anims):
 
 
 _COPIES: dict = {}       # while level_code writes a level's code: its copies of game groups {game group: copy name}
+_NONE: dict = {}         # while level_code writes a level's code: its names of the .blend's groups in no part file
+#                          {group: <level nick>-<group>} (particles_export.level_none_map)
 
 
 def _life(a):
@@ -1018,12 +1011,13 @@ def _life(a):
 
 
 def part_ref(a, g):
-    """GOAL for a particle group picked on a custom actor: a .blend group looked up by name, the level's copy of a
-    game group, or the game group's constant; '' when none."""
+    """GOAL for a particle group picked on a custom actor: a .blend group looked up by name (one in no part file: the
+    level's name of it, in level code), the level's copy of a game group, or the game group's constant; '' when
+    none."""
     mine = getattr(a.id_data, "og_part_groups", None) or {}
     if g and g in mine:
         from .particles_export import group_expr
-        return group_expr(g)
+        return group_expr(_NONE.get(g, g) if a.code_place == "LEVEL" and a.code_text is None else g)
     if g in _COPIES and a.code_place == "LEVEL":     # (the level's copy of a game group: level_code)
         from .particles_export import group_expr
         return group_expr(_COPIES[g])
@@ -1860,6 +1854,8 @@ def button_gc(scene, a):
                 "  (search-process-tree *entity-pool*",
                 f"                       (lambda :behavior {n} ((p process-tree))",
                 "                         (and (type-type? (-> p type) nav-enemy)",
+                # (not a dying one: a killed enemy stays a while, playing nav-enemy-die, where it fell)
+                "                              (not (and (-> (the-as process p) state) (= (-> (the-as process p) state name) 'nav-enemy-die)))",
                 "                              (let ((d (vector-! (new 'stack-no-clear 'vector) (-> (the-as process-drawable p) root trans) (-> self root trans))))",
                 f"                                (and (< (fabs (-> d y)) (meters 2)) (< (vector-xz-length d) (meters {_f(a.button_nav_radius)}))))))))"]
     out += [f"(defstate basebutton-up-idle ({n})",
@@ -2615,20 +2611,23 @@ def level_code(scene, objs):
     acts = [CA.actor_by_name(scene, n) for n in level_models(scene, objs)]
     # collectables first (a crate's custom contents is spawned by the crate's code)
     acts.sort(key=lambda a: a is None or a.template != "collectable")
-    from .particles_export import game_copies
+    from .particles_export import game_copies, level_none_map
     gc = game_copies(scene, objs)
     _COPIES.clear()
     _COPIES.update(gc.names if gc is not None else {})
+    _NONE.clear()
     try:
+        _NONE.update(level_none_map(scene))
         for a in acts:
             if a is None or a.template not in CA.CODED:
                 continue
             if a.code_place == "OWN":
-                write_always(scene, a)            # (its file: the level's DGO lists lt-ca-<name>.o)
+                write_always(scene, a)            # (its file: the level's DGO lists lt-ca-<name>.o; plain names)
             elif a.code_place != "ALWAYS":
                 out += actor_code(scene, a)
     finally:
         _COPIES.clear()
+        _NONE.clear()
     return out                      # (Camera animations: pov.skel_lines defines their skeleton group)
 
 

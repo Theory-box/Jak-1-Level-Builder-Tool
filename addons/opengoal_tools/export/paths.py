@@ -115,6 +115,54 @@ def part_stem(name, col=None):
     return s or f"{name}-part"
 
 
+_GP_STEMS: dict = {}
+
+
+def _gp_stems():
+    """[(stem, path as written)] of every .gc game.gp builds (its (goal-src ...) / goal-src-sequence entries),
+    cached by game.gp's mtime."""
+    gp = _game_gp()
+    try:
+        key = (str(gp), gp.stat().st_mtime_ns)
+    except OSError:
+        return []
+    if _GP_STEMS.get("key") != key:
+        try:
+            txt = gp.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return []
+        txt = re.sub(r";[^\n]*", "", txt)
+        out = [(Path(m).stem, m) for m in re.findall(r'"([^"\s]+\.gc)"', txt)]
+        _GP_STEMS.update(key=key, v=out)
+    return _GP_STEMS["v"]
+
+
+def stem_clashes(name, col=None):
+    """[text]: the level's object file (Object File Name) / part file (Part File Name, or its <name>-part.gc when
+    written) named like a file the game, another level or the add-on already builds (game.gp: goalc would stop with
+    "multiple ways to make" the .o), or like a GAME.CGO file. Its own lines (levels/<name>/) don't count."""
+    if col is None:
+        col = _level_col_named(name)
+    own = f"levels/{name}/"
+    taken = {}
+    for s, p in _gp_stems():
+        if not p.startswith(own):
+            taken.setdefault(s, p)
+    out = []
+    checks = [("Object File Name", obs_stem(name, col))]
+    ps = part_stem(name, col)
+    if _custom_stem(col, "part_name") or (_goal_src() / "levels" / name / f"{ps}.gc").exists():
+        checks.append(("Part File Name", ps))
+    for what, s in checks:
+        if s in taken:
+            out.append(f"level {name}: its file {s}.gc is named like {taken[s]} (game.gp builds it): two files "
+                       f"would make {s}.o (Level > Settings > Others: {what})")
+        elif _game_object(s):
+            out.append(f"level {name}: its file {s}.gc is named like one of the game's GAME.CGO files ({s}.o) "
+                       f"(Level > Settings > Others: {what})")
+    return out
+
+
 PART_MARK = "written by OpenGOAL Level Tools"            # (write_level_part's header line)
 _PART_CHECK: dict = {}
 

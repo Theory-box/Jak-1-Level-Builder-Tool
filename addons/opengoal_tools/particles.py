@@ -114,22 +114,39 @@ def _follow_particle(sc, old, new):
 BLEND_GROUP_KEY = "og_part_blend_group"     # (part-spawner, "This .blend's particles": the group's name)
 
 
+EL_PART_KEY = "og_water_el_part"            # (custom_water.EL_PART_KEY: a placed electric water's own sparks)
+
+
 def _follow_group(sc, old, new):
-    """Part-spawners naming the group (This .blend's particles) and custom actors' idle / dying particles follow
-    its rename."""
+    """Part-spawners naming the group (This .blend's particles), custom actors' idle / dying / button particles,
+    electric waters' sparks (the template's and the placed ones' own) follow its rename."""
     for o in sc.objects:
         if o.get(BLEND_GROUP_KEY) == old and o.name.startswith("ACTOR_"):
             o[BLEND_GROUP_KEY] = new
+        if o.get(EL_PART_KEY) == old and o.name.startswith("ACTOR_"):
+            o[EL_PART_KEY] = new
     for a in getattr(sc, "og_custom_actors", ()):
-        for prop in ("idle_part", "die_part", "col_idle_part", "col_collect_part"):
+        for prop in ("idle_part", "die_part", "col_idle_part", "col_collect_part", "button_press_part",
+                     "button_down_part"):
             if getattr(a, prop, None) == old:
                 setattr(a, prop, new)
+        w = getattr(a, "water", None)
+        if w is not None and getattr(w, "el_part", None) == old:
+            w.el_part = new
 
 
-def _renamer(coll_attr, default, lower, follow=None):
+def _group_name_fix(n):
+    """A group name of digits only would be a number in GOAL (defpartgroup 12): g<digits>."""
+    return f"g{n}" if n.isdigit() else n
+
+
+def _renamer(coll_attr, default, lower, follow=None, fix=None):
     def update(self, ctx):
         sc = self.id_data
-        n = unique(getattr(sc, coll_attr), clean(self.name, lower) or default, self)
+        base = clean(self.name, lower) or default
+        if fix is not None:
+            base = fix(base)
+        n = unique(getattr(sc, coll_attr), base, self)
         if n != self.name:
             self["name"] = n                          # (cleaned / made unique; no second callback)
         old = self.prev
@@ -307,7 +324,7 @@ def _item_picked(self, ctx):
 
 class OGPartGroup(bpy.types.PropertyGroup):
     """A defpartgroup."""
-    name: StringProperty(name="Name", update=_renamer("og_part_groups", "group-new", False, _follow_group),
+    name: StringProperty(name="Name", update=_renamer("og_part_groups", "group-new", False, _follow_group, _group_name_fix),
                          description="The group's GOAL name (the part-spawner's art-name)")
     prev: StringProperty(options={"HIDDEN"})
     file: StringProperty(name="Part file", description="Its part file (empty: its code is copied into each level using it)",
@@ -603,9 +620,10 @@ def group_record(g, gid, ids_by_name, problems=None, auto_bounds=None):
     return {"id": gid, "keys": keys, "items": items}
 
 
-def group_to_goal(g, gid, ids_by_name, problems=None, auto_bounds=None):
-    """defpartgroup of a group (particles' ids from ids_by_name; Auto bounds: auto_bounds or radius 0)."""
-    return L.group_text(g.name, group_record(g, gid, ids_by_name, problems, auto_bounds))
+def group_to_goal(g, gid, ids_by_name, problems=None, auto_bounds=None, name=None):
+    """defpartgroup of a group (particles' ids from ids_by_name; Auto bounds: auto_bounds or radius 0). name: the
+    name it is written under (a group in no part file: the level's, particles_export.level_group_name)."""
+    return L.group_text(name or g.name, group_record(g, gid, ids_by_name, problems, auto_bounds))
 
 
 def auto_ids(rows, first, last, taken=()):

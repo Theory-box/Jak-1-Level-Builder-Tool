@@ -887,6 +887,33 @@ class OG_PT_SelectedPathCurve(Panel):
         draw_link_utils(layout, ctx, "PATH", sel)
 
 
+def _link_targets(obj, lkey):
+    """The set links of one lump key, in slot order: [(slot_index, target_name)]."""
+    return sorted((e.slot_index, e.target_name) for e in (getattr(obj, "og_actor_links", None) or ())
+                  if e.lump_key == lkey and e.target_name)
+
+
+def link_header_text(obj, lkey):
+    """A link panel's one-line header: 'key → name' (one connected), 'key  (N linked)', 'key  (not set)'."""
+    t = _link_targets(obj, lkey)
+    if len(t) == 1:
+        return f"{lkey} → {t[0][1]}"
+    return f"{lkey}  ({len(t)} linked)" if t else f"{lkey}  (not set)"
+
+
+def link_required_empty(obj, etype, lkey, key_slots):
+    """True when a required slot of this key has nothing linked (the header turns red)."""
+    from ..data import _object_link_slot
+    t = _link_targets(obj, lkey)
+    for (sidx, _lbl, _acc, req) in key_slots:
+        if not req:
+            continue
+        multi = bool(_object_link_slot(obj, etype, lkey, sidx).get("allow-multiple"))
+        if not any(i == sidx or (multi and i > sidx) for i, _n in t):
+            return True
+    return False
+
+
 def _draw_actor_links(layout, obj, scene, etype):
     """Draw the Actor Links panel for an ACTOR_ empty.
 
@@ -939,14 +966,18 @@ def _draw_actor_links(layout, obj, scene, etype):
     def _draw_key(layout, lkey):
         key_slots = [(sidx, lbl, acc, req) for (lk, sidx, lbl, acc, req) in slots if lk == lkey]
 
-        box = layout.box()
+        # one collapsible panel per link (open / closed remembered per link name); its header is one
+        # line: the link + how many are connected, or the one connected object's name
+        hd, box = layout.panel(f"og_link_{lkey}", default_closed=False)
+        hd.alert = link_required_empty(obj, etype, lkey, key_slots)
+        hd.label(text=link_header_text(obj, lkey), icon="LINKED")
         if lkey in custom:
-            r = box.row(align=True)
-            r.label(text=f"{lkey}  (custom)", icon="LINKED")
-            op = r.operator("og.remove_custom_link", text="", icon="X")
+            sub = hd.row(align=True)
+            sub.label(text="(custom)")
+            op = sub.operator("og.remove_custom_link", text="", icon="X")
             op.source_name = obj.name; op.lump_key = lkey
-        else:
-            box.label(text=lkey, icon="LINKED")
+        if box is None:
+            return
         # prev/next: one click links the whole selection in outliner order
         if lkey in ("prev-actor", "next-actor") and len(sel_actors) >= 1:
             row = box.row()

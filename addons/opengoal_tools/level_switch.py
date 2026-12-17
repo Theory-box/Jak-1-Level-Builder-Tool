@@ -91,11 +91,12 @@ def custom_actor_of(scene, obj):
     acts = getattr(scene, "og_custom_actors", None)
     if obj is None or not acts:
         return None
+    from .custom_actors import uses_variants
     cols = set(obj.users_collection)
     cur = scene.og_custom_actor_index
     for i in ([cur] if 0 <= cur < len(acts) else []) + [k for k in range(len(acts)) if k != cur]:
         a = acts[i]
-        if a.use_variants:
+        if uses_variants(a):                     # (the setting on a template without variants: none)
             for j, v in enumerate(a.variants):
                 if obj == v.armature or _in(cols, v.model) or _in(cols, v.collision):
                     return i, j

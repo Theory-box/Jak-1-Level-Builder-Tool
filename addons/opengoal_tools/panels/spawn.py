@@ -238,7 +238,7 @@ def _draw_dynamic_settings(layout, ctx, item):
     if item.etype is not None:
         if _db.needs_pathb(item.etype):
             box.label(text="Needs 2 paths (path + pathb)", icon="INFO")
-        elif _db.needs_path(item.etype) and not _db.nav_unsafe(item.etype):   # nav-enemies: their own note
+        elif _db.needs_path(item.etype) and not _db.needs_navmesh(item.etype):   # nav-enemies: their own note
             box.label(text="Needs waypoints to patrol", icon="INFO")
         elif _db.is_prop(item.etype):
             box.label(text="Prop — idle animation only", icon="INFO")

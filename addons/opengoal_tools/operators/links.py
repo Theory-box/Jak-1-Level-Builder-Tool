@@ -1223,16 +1223,34 @@ class OG_OT_AddCustomLink(Operator):
         name="Lump Name", description="The res-lump key the link is written to (e.g. my-target-actor)")
     multiple:    bpy.props.BoolProperty(
         name="Multiple", default=False, description="Several actors can be linked (a list), not just one")
+    auto_link:   bpy.props.BoolProperty(
+        name="Auto link selected", default=False, options={"SKIP_SAVE"},
+        description="Link the shift-selected actors to the new link (Multiple off: only the first one)")
+    # the shift-selected ACTOR_ empties when the dialog opened, in name order (one per line)
+    selected_names: bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"})
 
     def invoke(self, ctx, event):
+        from .actors import _selected_actor_empties
         self.lump_name = ""
         self.multiple = False
+        src = bpy.data.objects.get(self.source_name)
+        self.selected_names = "\n".join(o.name for o in _selected_actor_empties(ctx, exclude=src))
         return ctx.window_manager.invoke_props_dialog(self, width=320, title="Add Custom Link")
+
+    def _names(self):
+        return [n for n in self.selected_names.split("\n") if n]
 
     def draw(self, ctx):
         col = self.layout.column()
         col.prop(self, "lump_name")
         col.prop(self, "multiple")
+        n = len(self._names())
+        r = col.row()
+        r.enabled = n > 0
+        r.prop(self, "auto_link", text=f"Auto link selected ({n} actor{'' if n == 1 else 's'})")
+        if self.auto_link and n > 1 and not self.multiple:
+            h = col.row(); h.enabled = False
+            h.label(text="Multiple off: only the first is linked", icon="INFO")
 
     def execute(self, ctx):
         from ..collections import actor_etype
@@ -1254,10 +1272,26 @@ class OG_OT_AddCustomLink(Operator):
         s = obj.og_custom_link_slots.add()
         s.lump_key = key
         s.multiple = self.multiple
+        # Auto link selected: the selection when the dialog opened (still existing, not this actor)
+        names = [n for n in self._names() if n != obj.name and n in bpy.data.objects] if self.auto_link else []
+        linked = 0
+        if names and self.multiple:
+            from ..data import _actor_add_multi_link
+            linked = sum(1 for n in names if _actor_add_multi_link(obj, key, 0, n))
+        elif names:
+            from ..data import _actor_set_link
+            _actor_set_link(obj, key, 0, names[0])
+            linked = 1
+        msg = f"Added custom link '{key}'" + (" (multiple)" if self.multiple else "")
+        if linked:
+            msg += f", linked {linked}"
         if any(r.key.strip() == key for r in getattr(obj, "og_lump_rows", ())):
-            self.report({"WARNING"}, f"Added '{key}'; a custom lump row '{key}' replaces it at export")
+            self.report({"WARNING"}, f"{msg}; a custom lump row '{key}' replaces it at export")
+        elif len(names) > 1 and not self.multiple:
+            self.report({"WARNING"}, f"{msg} ({names[0]}): Multiple is off, the other "
+                                     f"{len(names) - 1} selected not linked")
         else:
-            self.report({"INFO"}, f"Added custom link '{key}'" + (" (multiple)" if self.multiple else ""))
+            self.report({"INFO"}, msg)
         return {"FINISHED"}
 
 

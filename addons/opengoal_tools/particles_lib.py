@@ -221,6 +221,7 @@ class Library:
         self.root = Path(root) if root else None
         self.defs = defs or {}                  # top-level name -> [(kind, goal_src file)] (defun, deftype ...)
         self.game = game or set()               # object names in GAME.CGO (always loaded)
+        self.cmd_cache = {}                     # particles_export.command_info's results (this library's)
 
     def always(self, rel):
         """A goal_src file (levels/x/y.gc) is compiled into GAME.CGO."""
@@ -315,6 +316,21 @@ def _sources(root):
         yield p, rel
 
 
+def _own_level_dirs(root):
+    """Folder names of the custom levels (goal_src/jak1/levels/<name> with a custom_assets/jak1/levels/<name> folder:
+    written by the level exports)."""
+    try:
+        d = Path(root).parent.parent / "custom_assets" / "jak1" / "levels"
+        return frozenset(e.name for e in d.iterdir() if e.is_dir()) if d.is_dir() else frozenset()
+    except OSError:
+        return frozenset()
+
+
+def _is_own(rel, own):
+    parts = rel.split("/")
+    return len(parts) > 2 and parts[0] == "levels" and parts[1] in own
+
+
 def library(root=None):
     """The install's Library (goal_src/jak1), read once per session while its files don't change."""
     if root is None:
@@ -322,12 +338,15 @@ def library(root=None):
         root = _goal_src()
     root = Path(root)
     srcs = []
+    own = _own_level_dirs(root)
     for p, rel in _sources(root):
         try:
             srcs.append((p, rel, p.stat().st_mtime_ns))
         except OSError:
             pass
-    key = (str(root), hash(tuple((r, m) for _p, r, m in srcs)))
+    # (the custom levels' files: only their names in the key, every level export rewrites them; their particles are
+    # past the game's ids, left out anyway)
+    key = (str(root), hash(tuple((r, None if _is_own(r, own) else m) for _p, r, m in srcs)))
     hit = _CACHE.get("lib")
     if hit is not None and hit[0] == key:
         return hit[1]
