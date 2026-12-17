@@ -28,7 +28,7 @@ New here? Read **Part 1** in order. The other parts can be read in any order.
 | [Object Controls](object-controls.md) | Selection summary, duplicate / delete, Set to Floor, UV Tools, Distribute Along Curve, Convert Entities, Export Selected Definitions |
 | [Tasks](tasks.md) | Custom power cells / scout flies and their text |
 | [Edited actors & GOAL code](edited-actors-and-goal-code.md) | Vanilla actors made to work in custom levels, your own code |
-| [Custom actors](custom-actors.md) | The OpenGOAL Actors tab: your own models, skeletons and animations as actors; templates (platform, nav enemy, button, crate, door, collectable, rigid body, rope bridge, camera animation), collision, code |
+| [Custom actors](custom-actors.md) | The OpenGOAL Actors tab: your own models, skeletons and animations as actors; templates (platform, nav enemy, button, crate, door, collectable, rigid body, rope bridge, water, camera animation), variants, collision, code |
 | [Importing](importing.md) | Game models and textures, existing levels' files |
 | [Developer Tools](developer-tools.md) | Paths, versions, database override, reloading |
 

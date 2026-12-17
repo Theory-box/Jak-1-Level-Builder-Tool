@@ -121,7 +121,8 @@ letters) and the **Effective Nick**.
 
 | Field | What it does |
 |---|---|
-| **Object File Name** | The name of the GOAL file the add-on writes for the level, in `goal_src/jak1/levels/<level>/` (see [-obs.gc](glossary.md)). Blank (default): `<level>-obs`. The name is used everywhere the file is: the level's `.gd`, `game.gp`, **Clean Files**, the clean-up after a rename and **Quick Open**. Set it when you have your own `<level>-obs.gc`, so the add-on never writes over it; add your file to the build with **Always Include** (below). A name that is another file of the level (`<level>`, `<level>-part`, `<level>-nav`) isn't used (a red line says so). See [Your own object file](#your-own-object-file). |
+| **Object File Name** | The name of the GOAL file the add-on writes for the level, in `goal_src/jak1/levels/<level>/` (see [-obs.gc](glossary.md)). Blank (default): `<level>-obs`. The name is used everywhere the file is: the level's `.gd`, `game.gp`, **Clean Files**, the clean-up after a rename and **Quick Open**. Set it when you have your own `<level>-obs.gc`, so the add-on never writes over it; add your file to the build with **Always Include** (below). A name that is another file of the level (`<level>`, `<level>-part`, `<level>-nav`, the **Part File Name**) isn't used (a red line says so). See [Your own object file](#your-own-object-file). |
+| **Part File Name** | The name of the level part file the add-on writes for the level's own particles, in the same folder and listed in the level's `.gd` and `game.gp` (see [Particles](particles.md)). Blank (default): `<level>-part`. Set it when you have your own `<level>-part.gc`, so the add-on never writes over it or deletes it. A name that is another file of the level (`<level>`, `<level>-obs`, `<level>-nav`, the **Object File Name**) or one of the game's files isn't used (a red line says so). When the file the add-on would write exists and it didn't write it, a red line says *wasn't written by the addon: the level's particles overwrite it*. |
 | **Bounding Sphere** | An empty (sphere) whose position and size are the level's bounding sphere. The game uses it to find the level you are nearest to, which blends the mood and sky between levels. Empty: computed from the checkpoints. |
 | **First particle id** / **First particle group id** | Where the level's own particle ids start (race rings, edited actors, this .blend's groups in no part file and the copies of the game's groups, see [Particles](particles.md#ids-and-the-project-file)). **0** (default): a free block above the game's (ids 2969-3583, groups 709-1023, or up to the project's table sizes), the same as at the last export while it stays free. The ranges are kept in the [project file](#the-project-file), so levels of this and other .blends get different ones. A set id that overlaps another level's or is out of range stops the export. |
 | **Base Actor ID** | The first actor ID of the level. Must be different for every custom level (to avoid "ghost" actors). New levels get the highest one + 1000. |
@@ -142,6 +143,11 @@ with these keys, all optional:
 | `json_texture` | the .jsonc textures (a texture page, or `[page, texture, ...]`) |
 | `goal_src` | game.gp lines for your own code (`["levels/my-level/my-code.gc", "process-drawable"]`) |
 | `actors`, `ambients`, `cameras` | copied as they are into the .jsonc (game coordinates) |
+| `custom_models` | your own models by name (`"my-model"`, from `custom_assets/jak1/models/custom_levels/my-model.glb`): added to the .jsonc `custom_models` and as `my-model-ag.go` to the .gd |
+
+For a `custom_models` entry, add its `(build-actor "my-model")` line to `game.gp` yourself: the add-on doesn't
+write one (a line an older version wrote is removed at the next export). The level build reads the model's `.glb`,
+so a missing file stops the export.
 
 Under the picker the panel shows a summary of what the text adds, or its errors. For your own GOAL code see
 [Edited actors & GOAL code](edited-actors-and-goal-code.md).

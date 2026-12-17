@@ -158,6 +158,11 @@ Some enemies also show **Can jump (usable as a battlecontroller lurker)**, and a
 
 You don't need to change it. custom-nav keeps each level's meshes in its own file and writes each mesh once.
 
+With custom-nav, every export (**Quick Level Export** too) checks the hook in `entity.gc` and puts it back if it is
+missing. When the install builds The Forgotten Lands' own nav-mesh code (`engine/mods/tfl-nav-mesh.gc`, listed in
+`game.gp` and in `game.gd`), its hook is used and kept instead of the add-on's `lt-nav-mesh.gc`. A
+`tfl-nav-mesh.gc` that is only left on disk, not listed in both, doesn't count.
+
 ## Nav Behaviour: waking up and aggro
 
 **Object Settings › Actor Settings › Nav Behaviour** holds the activation fields and, for nav-enemies, the aggro triggers.

@@ -484,7 +484,9 @@ first); its Pressing particles are a one-shot effect too. See [Custom actors ›
 | Groups in **no part file** | `goal_src/jak1/levels/<level>/<level>-part.gc`, the **level part file** | With the level, before its `-obs.o`. Each level using the group gets its own copy, with the level's ids. |
 | The game's groups the level uses (**Game particles: Copy**, below) | the level part file, as `<level>-<group without group->` | With the level. |
 
-The level part file is written only when the level has particles of its own, and removed otherwise. A part file
+The level part file is written only when the level has particles of its own, and removed otherwise (a file of that
+name the add-on didn't write is never removed). Its name can be changed with **Level › Settings › Others › Part File
+Name** (see [Levels](levels.md#others)), for example to keep your own `<level>-part.gc`. A part file
 that is no longer written (renamed, removed, unused) is removed at the next export, with its lines in `game.gp`, GAME.CGO
 and the levels' `.gd`.
 

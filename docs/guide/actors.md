@@ -68,7 +68,8 @@ With the add-on preference **Preview Models** on (the default), a spawned actor 
 Other preferences for previews:
 
 - **Select actors by their preview model** (on by default): clicking the model selects the actor. Turn it off to select the preview meshes themselves.
-- **Snapping skips the moved actor's preview** (on by default): while you move an actor with snapping on, it doesn't snap to its own model. Other actors' models can still be snapped to.
+- Snapping never snaps a moved actor onto its own model. Other actors' models can still be snapped to. **Skip own preview with Ctrl snapping too** (on by default) also covers snapping with Ctrl while the snapping toggle is off; turn it off in very big files if clicking actors feels slow (each click then costs Blender a full scene rebuild only while the snapping toggle is on).
+- A new actor appears at once and can be moved right away; a model it hasn't used yet loads a moment later (or when you let go of a drag). Each game model is imported once per install, then loaded from a small cache.
 
 **OpenGOAL › Object Settings › Mesh Preview Settings** (with the actor or its preview selected):
 
@@ -167,6 +168,12 @@ For `prev-actor` / `next-actor` chains, **Chain N selected by name (prev / next)
 A few slots (for example the dark plant's neighbours) have **Connect all**. Select several of these actors, set **Max distance** and **Max links**, and each one is linked to its closest selected neighbours. The active actor's game task is copied to all of them.
 
 **Other links** (collapsed at the bottom) holds the general slots every actor has, such as `alt-actor`, `prev-actor`, `next-actor` and `nav-mesh-actor`, when this actor isn't known to use them. They are there for code that reads them in less obvious ways.
+
+**Add custom link** (inside **Other links**; every actor has the Entity Links panel for it) adds a link of your own,
+for example for your own GOAL code: type its **Lump Name** (one word, e.g. `my-target-actor`) and tick **Multiple**
+if it takes a list of actors. It gets a box like the other links, marked **(custom)**, with an **X** that removes it
+and its links. It is exported like the other links: `"my-target-actor": ["string", "<actor name>", ...]`. A name the
+actor already has as a link is refused; a custom lump row with the same name replaces it at export.
 
 ## Options
 

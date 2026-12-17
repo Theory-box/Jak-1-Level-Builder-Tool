@@ -53,7 +53,7 @@ Nav-mesh fixes are on the [Enemies & nav-meshes](enemies-and-navmesh.md) page.
 |---|---|---|
 | **nothing sends it 'trigger: it stays put (link it from a button's notify list)** | This actor only starts moving when something sends it `trigger`, and nothing does. | Link it from a button (or another sender) — or leave it if it should never move. |
 | **sound bank &lt;bank&gt; not loaded: no &lt;sounds&gt;** | The actor's own sounds are in a bank the level doesn't load, so they're silent. | Load that bank (**Level › Settings › Sound & Music**). |
-| **no nav-mesh: it idles / notices Jak but can't pathfind** | A nav-enemy with no nav-mesh. It doesn't crash (the add-on gives it a tiny stand-in mesh) but it can't chase or patrol. | Link a nav-mesh (see [Enemies & nav-meshes](enemies-and-navmesh.md)). |
+| **no nav-mesh: it idles / notices Jak but can't pathfind** | A nav-enemy with no nav-mesh. It doesn't crash, but it can't chase or patrol. | Link a nav-mesh (see [Enemies & nav-meshes](enemies-and-navmesh.md)). |
 | **nav-mesh: N separate parts: enemies can't path from one to another** | The nav-mesh is in pieces that don't share edges. | Join the parts, or use one mesh per area on purpose. |
 | **nav-mesh: N jump area(s) not joining two walkable areas: enemies stop at them** | A jump area should link two walkable areas; this one doesn't. | Connect both sides of the jump area to walkable faces. |
 | Actor-specific texts | Some actors have their own soft warnings, written in the database. Examples: **no Flut Flut egg linked: she only appears at her task's need-reward-speech (vanilla)**, **no Bird Lady (Beach) links this egg and Spill cell is off: its cell never comes**. | Do what the text says, or leave it. |
@@ -159,12 +159,15 @@ Run it before you share a level, and when the game crashes and you don't know wh
 | Level › Settings | **Nickname '…' collides with another level** | Two levels (also of another .blend of the project) have the same 3-letter vis nickname. Set a unique **Vis Nickname**. |
 | Level › Settings | **'…' already has level files (another .blend?): exporting overwrites them** | Another level with this name was exported before. Rename yours unless you mean to replace it. |
 | Level › Settings › Others | **….gc wasn't written by the addon: exporting overwrites it** | The level's object file exists and is yours (or another tool's). Give the add-on's file another **Object File Name** and add yours with Always Include (see [Your own object file](levels.md#your-own-object-file)). |
-| Level › Settings › Others | **….gc is another file of the level: …-obs.gc is used** | **Object File Name** can't be `<level>`, `<level>-part` or `<level>-nav`: pick another name. |
+| Level › Settings › Others | **….gc is another file of the level: …-obs.gc is used** | **Object File Name** can't be `<level>`, `<level>-part`, `<level>-nav` or the **Part File Name**: pick another name. |
+| Level › Settings › Others | **….gc wasn't written by the addon: the level's particles overwrite it** | The level's part file exists and is yours (or another tool's). Give the add-on's part file another **Part File Name** (see [Levels › Others](levels.md#others)). Without particles of its own the level leaves it alone. |
+| Level › Settings › Others | **….gc is another file of the level or the game's: …-part.gc is used** | **Part File Name** can't be `<level>`, `<level>-obs`, `<level>-nav`, the **Object File Name** or one of the game's files: pick another name. |
 | Level › Settings › Sound & Music | **Bank 1 and Bank 2 are the same** | Pick two different banks (or none). |
 | OpenGOAL Particles | Red and grey lines under **Part File**, **Part Group** and **Particle Settings** | See [Particles › Troubleshooting](particles.md#troubleshooting). |
 | Build & Play | **N mesh(es) outside Geometry aren't exported** | Click **Move to Geometry**. |
 | Level › Settings › Visuals | **Slot N: the mood's time of day and an effect both use it** | The level's mood uses that slot in its timeline and its mood function has an effect on it: they fight. Turn the slot off in the timeline, or move the effect (see [Moods](moods.md)). |
-| Level › Settings › Visuals | **Slot N (Light switch / Cave Crystal) won't light** | Those actors set the slot, but the level's mood function doesn't copy it: add a **Triggered slot** effect on it (a vanilla function never does). |
+| Level › Settings › Visuals | **Slot N (Light switch / Cave Crystal / Electric water) won't light** | Those actors set the slot, but the level's mood function doesn't copy it: add a **Triggered slot** effect on it (a vanilla function never does). |
+| Level › Settings › Visuals | **Slot N: driven differently by … (the nearest one wins)** | Several electric waters (Drive a light slot), Light switches or Cave Crystals write the slot with different timings: in game the light jumps to the one nearest the camera. Give them the same times / offset / Switch time, or another slot ([Custom actors › Electric water](custom-actors.md#electric-water)). |
 | Level › Settings › Visuals | **The ocean is only a picture: add a Water Volume for swimming** | The level has an ocean but no water volume, so Jak can't swim in it. Add water volumes ([Oceans](oceans.md)). |
 | Level › Settings › Visuals | **'…' reaches past the ocean grid** | Part of the level is outside the ocean map's 4608 m square: only far ocean is drawn there. Move the grid mesh. |
 | Level › Settings › Visuals | **No ocean map of this file has that name** / **… isn't exported** | The level's Custom ocean names a missing map, or its Export box is off. |
@@ -191,8 +194,11 @@ are advice. Every check and its fix: [Custom actors › Checks and troubleshooti
 - **…: No OpenGOAL data folder at …: set the install in the add-on's preferences** (Export This / Export All
   stops): the data folder isn't set or is wrong. Set the install ([Install](install.md#point-the-add-on-at-opengoal)),
   then export again.
-- A custom actor looks old in game: it changed since its last export (its list row shows a refresh icon). Export it
-  again, then build.
+- A custom actor looks old in game: it changed since its last export (its list row shows a refresh icon, kept after
+  File › Open; a render bucket change counts too). Export it again, then build.
+- Water custom actor: Jak drops out of the bottom when diving: the **Floor depth** is deeper than the volume (a
+  yellow warning says so). A scaled placed water: Jak and floaters feel the template's size: resize the plane instead
+  ([Custom actors › Water](custom-actors.md#water)).
 - A custom actor placed in several levels crashes when one level unloads: set its **Code** to **Own file, always
   loaded**.
 - On an official OpenGOAL release, custom actors placed in a custom level only showed in testing with the game's
@@ -219,8 +225,7 @@ The most common reasons, roughly from most to least likely:
 **A required link or field is missing.** Many actors read another actor, a path or a camera when they start; with
 nothing there they crash. Fix every red ⚠ and every audit ERROR.
 
-**A broken nav-mesh setup.** A nav-enemy with *no* nav-mesh doesn't crash (the add-on gives it a stand-in, it just
-idles), but a nav-mesh link to a deleted mesh, or an actor copying the nav-mesh of an actor that has none, does.
+**A broken nav-mesh setup.** A nav-enemy with *no* nav-mesh doesn't crash (it just idles), but a nav-mesh link to a deleted mesh, or an actor copying the nav-mesh of an actor that has none, does.
 Run the Level Audit.
 
 **Out of memory while loading (`kmalloc: !alloc mem data-segment` in the game's log).** Every actor brings the
@@ -242,6 +247,10 @@ memory. Move your level well away from the origin. To see where the vanilla boun
 
 **Actor-specific settings.** A sync period of 0 (divide by zero), a battlecontroller citadel camera without its
 position... The audit catches the known ones.
+
+**Entering a Water Anim with No look (levels built before this version).** A "surface follows the ripples" flag,
+left from a look picked before or from an import, made the game crash when Jak entered the water. A **No look**
+Water Anim now clears that flag when it starts: export and compile again.
 
 **Still crashing?** Start the game with **Build & Play › Boot › Debug Mode (attached debugger)**: a crash while
 booting stops in GOALC's debugger and its console shows where. The game's log is in **Developer Tools › Quick Open ›
@@ -281,7 +290,8 @@ The build runs in the background; its messages show in Blender's status bar.
 | **Export failed: Particles: part file …: no N free particle parts / groups ids left in the project (table size N: Level > Project Settings)** | The project's free ids are used up. | Remove unused levels / part files from `og-project.jsonc`, or (bigger engine tables only) raise the table sizes. |
 | **Export failed: …. N particle / M group ids of them are the level's copies of the game's groups: Developer Tools > Build Settings > Game particles > "Include the game's -part files" needs none (or raise the id table sizes: Level > Project Settings)** | The level's range is too small with the copies of the game's groups. | Switch **Game particles** to **Include the game's -part files**, or free ids. |
 | **Export failed: Particles: group …: its name is the level's copy of the game's …: rename it** / **level …: its copy of … would be named like the game's group …** | A copy `<level>-<group>` clashes with a group name. | Rename your group, or the level. |
-| **Export failed: Particles: level '…': its part file …-part.gc would be named like the game's: rename the level (or …)** | Levels named `target`, `collectables`, `weather`, `progress`, `flut`, `racer`, `robotboss`, `sage-finalboss` can't have a level part file. | Rename the level (or follow the message). |
+| **Export failed: Particles: level '…': its part file …-part.gc would be named like the game's: Level > Settings > Others: Part File Name, or rename the level (or …)** | Levels named `target`, `collectables`, `weather`, `progress`, `flut`, `racer`, `robotboss`, `sage-finalboss` can't have a level part file named after them. | Set a **Part File Name** ([Levels › Others](levels.md#others)), rename the level, or follow the message. |
+| **Export failed: Always Include: custom model(s) …: no custom_assets/jak1/models/custom_levels/<name>.glb** | A `custom_models` name in the level's Always Include text has no model file (the level build reads it). | Put the model's `.glb` there, or fix the name ([Always Include](levels.md#always-include)). |
 | **Export failed: Level mood: its mood … isn't defined …** / **its mood function … isn't defined …** | The level's Custom mood / mood function isn't an exported mood of this .blend or of another .blend of the project (the game would crash loading the level). | Pick an existing one in **Level › Settings › Visuals**, or tick **Export** on that mood ([Moods](moods.md)). |
 | **Export failed: level-info.gc entry of '…' not written: …** / **load-boundary-data.gc block of '…' not written: …** | Text you typed (load commands, checkpoint commands / flags, mood / ocean names, load boundary commands) has an unclosed `(` or `"`, or a `)` too many. These files are shared by every level, so the export stops. | Fix the text the message names. |
 | **GOALC isn't running. Run Export & Compile first …** | **Launch Game** needs a running GOALC. | Click **Export & Compile** first. |

@@ -83,18 +83,20 @@ uses a slot for time of day that its function also uses for an effect.
 | Effect | What it does | Settings |
 |---|---|---|
 | **Flicker** | The slots stay at Base; now and then one flares up, like the game's fires. Torches, lamps, campfires. | First slot, Slots (1-4), Base, Strength, Speed |
-| **Pulse** | The slot goes up and down around Base. Glowing plants, beacons, slow neon. | Slot, Base, Up / down, Period (s), Phase |
+| **Pulse** | The slot goes up and down around Base. Glowing plants, beacons, slow neon. | Slot, Base, Swing (±) (it goes from Base - Swing to Base + Swing), Period (s), Phase |
 | **Lightning + thunder** | Now and then a flash: the sky slots switch to their flash textures, the palette slots light up (their lights entries light actors too), then thunder. Needs a sky with flash textures. | Distant, Flash slots, Sky slot, First palette slot |
 | **Lava glow** | A flickering coloured light from below on actors, and 4 slots cross-fading at random. | Colour, Strength, Speed, Cross-fade 4 slots |
 | **Caustics** | 4 slots take turns, fading one into the next: light rippling under water. | First slot, Speed |
-| **Triggered slot** | The slot follows the actors that switch it: **Light switch**, **Cave Crystal** (below). | Slot |
+| **Triggered slot** | The slot follows the actors that switch it: **Light switch**, **Cave Crystal**, an electric water's **Drive a light slot** (below). | Slot |
+| **Timed switch** | The slot is Base - Swing while off, Base + Swing while on: on for On time, off for Off time, fading over Switch time. The electric water's timer: with the same times and offset it switches in step with an electric water (see [Custom actors › Electric water](custom-actors.md#electric-water)). Beacons, lights by electric water. | Slot, Base, Swing (±), On time (s), Off time (s) (0: always on), Switch time (s), Offset (s) |
 | **Fog by camera pitch** | Looking up, the fog moves toward a colour and clears, like Boggy Swamp. | Colour, Colour amount, Clearing |
 | **Fog breathing** | The fog start / end slowly go in and out. | Nearest, Farthest, Period, Shape |
 
 **Active hours** (every effect): the effect only runs from **Start** to **End** (game hours, over midnight if End
 is earlier), fading in and out over **Fade** hours. Defaults 19 to 7, 1 hour: a night-only effect.
 
-A slot's strength is kept between 0 and 2. An effect whose slots go past slot 7 stops the export.
+A slot's strength is kept between 0 and 2. **Flicker**, **Pulse** and **Timed switch** show a grey line **Slot goes a → b**: the range
+the slot really goes through, with a note when a part below 0 or above 2 is held there. An effect whose slots go past slot 7 stops the export.
 
 ## Switchable lights
 
@@ -111,8 +113,11 @@ A slot's strength is kept between 0 and 2. An effect whose slots go past slot 7 
      **Glow colour** (X: back to white), **Self glow strength** (above 1 it glows extra bright),
      **Darken far actors** (every actor of the level stays dark unless near a lit crystal: **Dark level**,
      **Reach full / end**) and linked **Actor Lights** turned on while it is lit.
+   - An **electric water** custom actor with **Drive a light slot**: the slot is on while the water is (see
+     [Custom actors › Electric water](custom-actors.md#electric-water)).
 
-With several switches or crystals on one slot, the lit one nearest the camera wins. **Level › Settings ›
+With several switches, crystals or electric waters on one slot, the lit one nearest the camera wins (Level ›
+Settings › Visuals warns when they drive it differently). **Level › Settings ›
 Visuals** shows a red warning when a Light switch or crystal's slot isn't a Triggered slot of the level's
 function: it won't light.
 

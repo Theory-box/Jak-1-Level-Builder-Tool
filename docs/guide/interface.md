@@ -45,7 +45,7 @@ A level is a top-level collection in the Outliner (① in the Outliner screensho
 | Collection | What goes in it |
 |---|---|
 | **Geometry** ② | The level's 3D model: every mesh in here and in its sub-collections is exported as the level's `.glb`. **Move to Geometry** and **Sort & Clean** put loose meshes in **Geometry** itself. |
-| **Spawnables** ③ | Actors, sorted by type: **Enemies** (bosses too), **Platforms**, **Props & Objects**, **NPCs**, **Pickups**. |
+| **Spawnables** ③ | Actors, sorted by their **Spawn Objects** category: **Enemies** (bosses too), **Platforms**, **Props & Objects**, **NPCs**, **Pickups**, **Interactive Objects**, **Obstacles**, **Buttons and Doors**, **Visuals**, **Effects**. Types levels place by the dozen get a folder inside: **Pickups › Crates**, **Pickups › Money**, **Pickups › Eco** (eco and health), **Effects › Particles** (particle spawners). Actor types the add-on doesn't know (your own GOAL types, custom actors) go to **Custom Types**; camera animation actors go to **Cameras**. |
 | **Waypoints** ④ | The waypoint empties of actors' paths, and launchers' destinations (`DEST_`). |
 | **Paths** | Curves used as paths. |
 | **Spawns** ⑤ | Checkpoints and their spawn cameras. |
