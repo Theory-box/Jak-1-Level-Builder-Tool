@@ -18,6 +18,12 @@ In "Object controls" a new sub menu for renaming many actors at once.
 
 ---
 
+## Exporting a single level re-order in files
+When exporting a single level in a project with multiple levels, it put moves that level's info from `load-boundary-data` and `level-info` on top of other levels and re-order things, which is not ideal as it keeps reordering stuff and showing changes in git when no "real" change was made.
+Doing an export all levels put stuff back in their intended spot. It'd be ideal if exporting a single level wasn't moving it as such. 
+
+---
+
 ## Proximity to base level load-boundary check
 Level audit that warns when custom levels are crossing/near base game load boundaries.
 Can use both the level's boundary sphere and proximity to checkpoints. If either of those are within 50 meters of an existing base game level load boundary, the audit should give a warning. The warning would tell you which checkpoint is closest to a load boundary or if a load boundary is simply touching of the b-sphere.
