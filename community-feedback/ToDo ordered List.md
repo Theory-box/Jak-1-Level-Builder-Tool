@@ -4,6 +4,20 @@ Once a feature is part of a release, it'll get removed from here.
 
 ---
 
+## Actor rename and links
+### Actor rename breaks link
+At the moment, renaming an actor break links as other actors will keep the link with the old name. Renaming an actor should rename it in all its links too.
+### Where this actor is linked
+Inside of an actors "entity links", at the bottom, under "other links", there should be another collaspible menu when an actor is being referenced elsewhere "Actor linked on X entities". Opening up it would show the list of the actors or other entities that use this actor in its links, with a button to select them. Same way you can see what is connected to a path, volume or nav-mesh. 
+### Rename tools
+In "Object controls" a new sub menu for renaming many actors at once.
+- `Select All actors` Button that select all actors in the level
+- `Auto Rename` This would rename all selected actors automatically by removing any extra things in their name other than `ACTOR_<etype>_` and add the numbers the same way they'd get added if you were adding an actor of that type (counting up from existing ones.)
+- `Find and replace` a Find and replace feature for every selected actors, not counting `ACTOR_<etype>_`, only what's after. With a toggle for regular expressions.
+- `Rename single actor` Option to rename a single actor, the active one if multiple are selected, ignoring `ACTOR_<etype>_` like other renaming options.
+
+---
+
 ## Proximity to base level load-boundary check
 Level audit that warns when custom levels are crossing/near base game load boundaries.
 Can use both the level's boundary sphere and proximity to checkpoints. If either of those are within 50 meters of an existing base game level load boundary, the audit should give a warning. The warning would tell you which checkpoint is closest to a load boundary or if a load boundary is simply touching of the b-sphere.
