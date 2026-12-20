@@ -75,23 +75,17 @@ def _cam_rot(rows):
 
 # ── Checkpoints ──────────────────────────────────────────────────────────────
 
-def _level_choice(o, attr, custom_attr, lev, src_level, none_value):
-    """Set a level picker: the file's own level -> "self", a project level ->
-    itself, another level -> custom + its name, #f -> none_value."""
+def _level_choice(o, attr, lev, src_level, none_value, allow_self=True):
+    """Set a level field (og_cp_level0 ...: level_pick.py): the file's own
+    level -> "self" (allow_self: not checkpoint level 1, which has no "self"),
+    #f -> none_value, any other level -> its name."""
     if lev is None:
-        setattr(o, attr, none_value)
-        return
-    if lev == src_level:
-        try:
-            setattr(o, attr, "self")
-            return
-        except TypeError:                       # no "self" in this picker (level 1)
-            pass
-    try:
-        setattr(o, attr, lev)
-    except TypeError:
-        setattr(o, attr, "custom")
-        setattr(o, custom_attr, lev)
+        v = none_value
+    elif lev == src_level and allow_self:
+        v = "self"
+    else:
+        v = lev
+    setattr(o, attr, v)
 
 
 LAST_CHECKPOINTS = {}    # continue-point name -> object name of the last checkpoint import
@@ -183,8 +177,8 @@ def _import_continue_points(ctx, entries):
         _link_object_to_sub_collection(ctx.scene, o, *_COL_PATH_SPAWNS)
         bpy.context.view_layer.update()
         # resident levels
-        _level_choice(o, "og_cp_lev0", "og_cp_lev0_custom", _sym(sf.get("lev0")), src_level, "self")
-        _level_choice(o, "og_cp_lev1", "og_cp_lev1_custom", _sym(sf.get("lev1")), src_level, "none")
+        _level_choice(o, "og_cp_level0", _sym(sf.get("lev0")), src_level, "self")
+        _level_choice(o, "og_cp_level1", _sym(sf.get("lev1")), src_level, "none", allow_self=False)
         for k in ("disp0", "disp1"):
             d = _sym(sf.get(k))
             setattr(o, "og_cp_" + k, d if d in ("display", "special") else "off")
@@ -238,13 +232,13 @@ def _lb_dir(o, d, form, src_level):
     p = f"og_lb_{d}"
     def lev(i, attr):
         v = _sym(args[i]) if i < len(args) else None
-        _level_choice(o, f"{p}_{attr}", f"{p}_{attr}_custom", v, src_level, "none")
+        _level_choice(o, f"{p}_{attr}", v, src_level, "none")
     if cmd == "load":
         setattr(o, p + "_cmd", "load")
-        lev(0, "lev0"); lev(1, "lev1")
+        lev(0, "level0"); lev(1, "level1")
     elif cmd == "display":
         setattr(o, p + "_cmd", "display")
-        lev(0, "lev0")
+        lev(0, "level0")
         m = _sym(args[1]) if len(args) > 1 else None
         setattr(o, p + "_disp", m if m in ("display", "display-no-wait") else "off")
     elif cmd == "vis":
@@ -252,7 +246,7 @@ def _lb_dir(o, d, form, src_level):
         setattr(o, p + "_name", _sym(args[0]) or "" if args else "")
     elif cmd == "force-vis":
         setattr(o, p + "_cmd", "force-vis")
-        lev(0, "lev0")
+        lev(0, "level0")
     elif cmd == "checkpt":
         setattr(o, p + "_cmd", "checkpt")
         setattr(o, p + "_name", str(args[0]).strip('"') if args else "")

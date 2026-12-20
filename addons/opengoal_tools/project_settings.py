@@ -23,32 +23,26 @@ from bpy.props import StringProperty, PointerProperty
 _TAG = ";; og-level-tools project"
 
 
+_KEEP: list = []     # (the last list: Blender reads the strings after the call)
+
+
 def _checkpoint_names(self, ctx, edit_text):
-    """Search list: this .blend's checkpoints, then the game's (level-info.gc)."""
-    out = []
-    from .collections import _all_level_collections, spawn_uid
-    for col in _all_level_collections(ctx.scene):
-        for o in col.all_objects:
-            if o.type == "EMPTY" and o.name.startswith("CHECKPOINT_") and not o.name.endswith("_CAM"):
-                out.append((f"{col.name}-{spawn_uid(o)}", f"{col.name} (this .blend)"))
-    out += [(n, "game") for n in vanilla_checkpoints()]
-    t = edit_text.lower()
-    return [(n, d) for n, d in out if t in n.lower()] if t else out
-
-
-_VANILLA: list = []
+    """Search list: this .blend's checkpoints, the other .blends' (og-project.jsonc), the installed custom
+    levels', the game's (level-info.gc). Typed text filters (name or description); the whole list when the
+    text is one of the names (the dropdown just opened on a set field)."""
+    from .level_pick import checkpoint_rows
+    out = checkpoint_rows(ctx.scene)
+    t = (edit_text or "").strip().lower()
+    if t and not any(n.lower() == t for n, _d in out):
+        out = [(n, d) for n, d in out if t in n.lower() or t in d.lower()]
+    _KEEP[:] = out
+    return out
 
 
 def vanilla_checkpoints():
-    """Continue-point names of the game's level-info.gc (read once)."""
-    if not _VANILLA:
-        try:
-            from .export import _goal_src
-            txt = (_goal_src() / "engine" / "level" / "level-info.gc").read_text(encoding="utf-8", errors="replace")
-            _VANILLA[:] = re.findall(r"'continue-point\s+:name \"([^\"]+)\"", txt)
-        except Exception:
-            pass
-    return _VANILLA
+    """Continue-point names of the game's levels (level-info.gc before the custom levels; cached by mtime)."""
+    from .level_pick import _sources
+    return _sources()["game_cps"]
 
 
 class OGProjectSettings(bpy.types.PropertyGroup):

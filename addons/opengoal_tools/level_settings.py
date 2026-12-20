@@ -14,6 +14,7 @@ from bpy.props import (StringProperty, BoolProperty, IntProperty, FloatProperty,
 
 from . import db as _db
 from .properties import OGCommandRow
+from .level_pick import level_search as _level_search
 
 # vanilla level-info.gc values
 MOOD_FUNCS = ("citadel", "darkcave", "default", "finalboss", "firecanyon", "jungle", "jungleb",
@@ -48,7 +49,9 @@ class OGLevelSettings(bpy.types.PropertyGroup):
     mood_custom: StringProperty(name="Mood", default="",
                                 description="Mood symbol, e.g. *village1-mood* (or just village1)")
     sky_custom: StringProperty(name="Sky", default="",
-                               description="Level whose sky is used, as the .jsonc \"sky\" (e.g. village1)")
+                               search=_level_search("sky_custom", "sky"), search_options={"SUGGESTION"},
+                               description="Level whose sky is used, as the .jsonc \"sky\" (e.g. village1). "
+                                           "The list: the known levels; any text works")
     mood_func: EnumProperty(name="Mood Function", items=MOOD_FUNC_ITEMS, default="AUTO",
                             description="update-mood-* function run every frame for the mood")
     mood_func_custom: StringProperty(name="Function", default="", description="e.g. update-mood-village1")

@@ -592,18 +592,14 @@ def collect_cameras(scene):
 
     return camera_actors, trigger_actors
 
-def _cp_level_value(o, enum_attr, custom_attr):
-    """Resolve a checkpoint level slot to its stored value.
+def _cp_level_value(o, attr, custom_attr=None):
+    """Resolve a checkpoint / load boundary level slot: "self" / "none" / a
+    level symbol (typed text lowercased, dashed; blank -> "none").
 
-    Returns "self" / "none" / a project level name, OR — when the dropdown is
-    set to "custom" — the user-typed level symbol (lowercased, dashed). An empty
-    custom string falls back to "none".
-    """
-    val = str(getattr(o, enum_attr, "") or "")
-    if val == "custom":
-        s = str(getattr(o, custom_attr, "") or "").strip().lower().replace(" ", "-")
-        return s or "none"
-    return val
+    attr: the level text field (og_cp_level0 ...: level_pick.py); an old enum
+    name (og_cp_lev0 ...) is read through its text field (custom_attr unused)."""
+    from ..level_pick import pick_value, LEGACY
+    return pick_value(o, LEGACY.get(attr, attr))
 
 
 from ..properties import command_list_value
@@ -722,9 +718,9 @@ def collect_spawns(scene):
             # Continue-point level/display settings (feature/load-boundaries-checkpoints).
             # Enum values are identifier strings ("self"/"none"/<level name>);
             # resolved to GOAL symbols in _make_continues, which knows the level name.
-            "cp_lev0":          _cp_level_value(o, "og_cp_lev0", "og_cp_lev0_custom"),
+            "cp_lev0":          _cp_level_value(o, "og_cp_level0"),
             "cp_disp0":         str(getattr(o, "og_cp_disp0", "display") or "display"),
-            "cp_lev1":          _cp_level_value(o, "og_cp_lev1", "og_cp_lev1_custom"),
+            "cp_lev1":          _cp_level_value(o, "og_cp_level1"),
             "cp_disp1":         str(getattr(o, "og_cp_disp1", "off") or "off"),
             "cp_vis_nick":      str(getattr(o, "og_cp_vis_nick", "") or "").strip(),
             "cp_flags":         _cp_flags(o),
@@ -808,13 +804,13 @@ def collect_load_boundaries(scene):
             "bot":          round(bot, 4),
             "points":       points,
             "fwd_cmd":      str(getattr(o, "og_lb_fwd_cmd", "none") or "none"),
-            "fwd_lev0":     _cp_level_value(o, "og_lb_fwd_lev0", "og_lb_fwd_lev0_custom"),
-            "fwd_lev1":     _cp_level_value(o, "og_lb_fwd_lev1", "og_lb_fwd_lev1_custom"),
+            "fwd_lev0":     _cp_level_value(o, "og_lb_fwd_level0"),
+            "fwd_lev1":     _cp_level_value(o, "og_lb_fwd_level1"),
             "fwd_disp":     str(getattr(o, "og_lb_fwd_disp", "display") or "display"),
             "fwd_name":     str(getattr(o, "og_lb_fwd_name", "") or "").strip(),
             "bwd_cmd":      str(getattr(o, "og_lb_bwd_cmd", "none") or "none"),
-            "bwd_lev0":     _cp_level_value(o, "og_lb_bwd_lev0", "og_lb_bwd_lev0_custom"),
-            "bwd_lev1":     _cp_level_value(o, "og_lb_bwd_lev1", "og_lb_bwd_lev1_custom"),
+            "bwd_lev0":     _cp_level_value(o, "og_lb_bwd_level0"),
+            "bwd_lev1":     _cp_level_value(o, "og_lb_bwd_level1"),
             "bwd_disp":     str(getattr(o, "og_lb_bwd_disp", "display") or "display"),
             "bwd_name":     str(getattr(o, "og_lb_bwd_name", "") or "").strip(),
         })

@@ -142,6 +142,7 @@ from . import level_rename as _level_rename
 from . import nav_ui as _nav_ui
 from . import link_utils as _link_utils
 from . import goal_import as _goal_import
+from . import level_pick as _level_pick
 
 from .utils import _preview_collections, _load_previews, _unload_previews
 from . import model_preview as _mp
@@ -215,13 +216,27 @@ classes = (
 )
 
 def _lb_name_search(prefix):
-    """Load boundary Continue field: this .blend's and the game's checkpoints (any text still works)."""
+    """Load boundary Name field (any text still works): checkpt -> the checkpoints (this .blend's, the
+    project's, the game's), vis -> the vis nicknames (level in parentheses)."""
+    nicks = _level_pick.nick_search(prefix + "_name")
+
     def search(self, ctx, edit_text):
-        if getattr(self, prefix + "_cmd", "") != "checkpt":
+        cmd = getattr(self, prefix + "_cmd", "")
+        if cmd == "vis":
+            return nicks(self, ctx, edit_text)
+        if cmd != "checkpt":
             return []
         from .project_settings import _checkpoint_names
         return _checkpoint_names(self, ctx, edit_text)
     return search
+
+
+def _level_field(prop, name, kind, description):
+    """A level text field (level_pick.py): suggestions, any text; reads the old enum until set."""
+    return bpy.props.StringProperty(
+        name=name, get=_level_pick.getter(prop), set=_level_pick.setter(prop),
+        search=_level_pick.level_search(prop, kind), search_options={"SUGGESTION"},
+        description=description)
 
 
 def register():
@@ -426,28 +441,41 @@ def register():
                     "set-continue! choose it)")
     # Note: EnumProperty with a dynamic items callback can't take default= —
     # the first item ("self" / "none") is the effective default.
+    # og_cp_lev0 / lev1 (+ _custom): the old pickers, kept for older files and
+    # scripts (setting one sets og_cp_level0 / 1 to its value); the panel and
+    # the export use the text fields og_cp_level0 / 1 (level_pick.py).
+    _lu = _level_pick.legacy_update
     bpy.types.Object.og_cp_lev0  = bpy.props.EnumProperty(
-        name="Load Level 0", items=_cp_lev0_items,
+        name="Load Level 0 (old)", items=_cp_lev0_items, update=_lu("og_cp_level0"),
         description="Primary level kept resident when respawning here")
     bpy.types.Object.og_cp_disp0 = bpy.props.EnumProperty(
         name="Display 0", items=CP_DISP_ITEMS, default="display",
         description="Display mode for slot 0")
     bpy.types.Object.og_cp_lev1  = bpy.props.EnumProperty(
-        name="Load Level 1", items=_cp_lev1_items,
+        name="Load Level 1 (old)", items=_cp_lev1_items, update=_lu("og_cp_level1"),
         description="Optional second resident level (e.g. an adjacent level)")
     bpy.types.Object.og_cp_lev0_custom = bpy.props.StringProperty(
-        name="Level 0 Name", default="",
+        name="Level 0 Name (old)", default="", update=_lu("og_cp_level0"),
         description="Custom level symbol for slot 0 (used when Load Level 0 = Custom)")
     bpy.types.Object.og_cp_lev1_custom = bpy.props.StringProperty(
-        name="Level 1 Name", default="",
+        name="Level 1 Name (old)", default="", update=_lu("og_cp_level1"),
         description="Custom level symbol for slot 1 (used when Load Level 1 = Custom)")
+    bpy.types.Object.og_cp_level0 = _level_field(
+        "og_cp_level0", "Load Level 0", "cp0",
+        "Primary level kept resident when respawning here: self (this checkpoint's level), a level name "
+        "(the list: this .blend's, the project's, the game's) or any typed level symbol")
+    bpy.types.Object.og_cp_level1 = _level_field(
+        "og_cp_level1", "Load Level 1", "cp1",
+        "Optional second resident level (e.g. an adjacent level): none, a level name or any typed level symbol")
     bpy.types.Object.og_cp_disp1 = bpy.props.EnumProperty(
         name="Display 1", items=CP_DISP_ITEMS, default="off",
         description="Display mode for slot 1")
     bpy.types.Object.og_cp_vis_nick = bpy.props.StringProperty(
         name="Vis Nickname", default="",
+        search=_level_pick.nick_search("og_cp_vis_nick"), search_options={"SUGGESTION"},
         description="Vis nick set on respawn (blank = this level's nickname). "
-                    "Used for music/menu context, not only visibility data")
+                    "Used for music/menu context, not only visibility data. "
+                    "The list: the known nicknames (their level in parentheses); any text works")
     from . import db as _cdb
     _flags = [(f["id"], f["label"], f["desc"], 1 << i) for i, f in enumerate(_cdb.continue_flags())]
     bpy.types.Object.og_cp_flags = bpy.props.EnumProperty(
@@ -494,35 +522,48 @@ def register():
     bpy.types.Object.og_lb_fwd_cmd  = bpy.props.EnumProperty(
         name="Forward", items=LB_CMD_ITEMS, default="none",
         update=_bviz.lb_command_update)
+    # og_lb_<dir>_lev0 / lev1 (+ _custom): the old pickers (like og_cp_lev0); the
+    # panel and the export use the text fields og_lb_<dir>_level0 / 1.
     bpy.types.Object.og_lb_fwd_lev0 = bpy.props.EnumProperty(
-        name="Fwd Level 0", items=_lb_level_items)
+        name="Fwd Level 0 (old)", items=_lb_level_items, update=_lu("og_lb_fwd_level0"))
     bpy.types.Object.og_lb_fwd_lev1 = bpy.props.EnumProperty(
-        name="Fwd Level 1", items=_lb_level_items)
+        name="Fwd Level 1 (old)", items=_lb_level_items, update=_lu("og_lb_fwd_level1"))
     for _d in ("fwd", "bwd"):
         for _i in (0, 1):
             setattr(bpy.types.Object, f"og_lb_{_d}_lev{_i}_custom", bpy.props.StringProperty(
-                name=f"Level {_i} Name", default="",
+                name=f"Level {_i} Name (old)", default="", update=_lu(f"og_lb_{_d}_level{_i}"),
                 description=f"Level symbol for level {_i} (used when it's set to Custom)"))
     bpy.types.Object.og_lb_fwd_disp = bpy.props.EnumProperty(
         name="Fwd Display", items=LB_DISP_ITEMS, default="display",
         update=_bviz.lb_command_update)
     bpy.types.Object.og_lb_fwd_name = bpy.props.StringProperty(
         name="Fwd Name", default="", search=_lb_name_search("og_lb_fwd"), search_options={"SUGGESTION"},
-        description="continue-name (checkpt: this .blend's and the game's checkpoints, or type any) or vis nick (vis)")
+        description="continue-name (checkpt: this .blend's, the project's and the game's checkpoints) or vis "
+                    "nick (vis: the known nicknames, their level in parentheses); any text works")
     # Backward command (crossing against the plane normal).
     bpy.types.Object.og_lb_bwd_cmd  = bpy.props.EnumProperty(
         name="Backward", items=LB_CMD_ITEMS, default="none",
         update=_bviz.lb_command_update)
     bpy.types.Object.og_lb_bwd_lev0 = bpy.props.EnumProperty(
-        name="Bwd Level 0", items=_lb_level_items)
+        name="Bwd Level 0 (old)", items=_lb_level_items, update=_lu("og_lb_bwd_level0"))
     bpy.types.Object.og_lb_bwd_lev1 = bpy.props.EnumProperty(
-        name="Bwd Level 1", items=_lb_level_items)
+        name="Bwd Level 1 (old)", items=_lb_level_items, update=_lu("og_lb_bwd_level1"))
+    # the text fields after every old key: code copying the properties in their order (Convert Entities:
+    # object_tools._copy_rna_props) sets an old one first (its update sets the text from the old pair), then
+    # the text field (the source's own text wins)
+    for _d in ("fwd", "bwd"):
+        for _i in (0, 1):
+            setattr(bpy.types.Object, f"og_lb_{_d}_level{_i}", _level_field(
+                f"og_lb_{_d}_level{_i}", f"{_d.capitalize()} Level {_i}", "lb",
+                f"Level {_i} of the command: none (#f), self (this boundary's level), a level name (the list: "
+                "this .blend's, the project's, the game's) or any typed level symbol"))
     bpy.types.Object.og_lb_bwd_disp = bpy.props.EnumProperty(
         name="Bwd Display", items=LB_DISP_ITEMS, default="display",
         update=_bviz.lb_command_update)
     bpy.types.Object.og_lb_bwd_name = bpy.props.StringProperty(
         name="Bwd Name", default="", search=_lb_name_search("og_lb_bwd"), search_options={"SUGGESTION"},
-        description="continue-name (checkpt: this .blend's and the game's checkpoints, or type any) or vis nick (vis)")
+        description="continue-name (checkpt: this .blend's, the project's and the game's checkpoints) or vis "
+                    "nick (vis: the known nicknames, their level in parentheses); any text works")
 
     # Unified spawn picker — register the load_post handler so freshly-loaded
     # blend files get their spawn list populated. The initial population for
@@ -532,6 +573,7 @@ def register():
     _spawn_register_handlers()
     from .panels.tools import register_db_handlers
     register_db_handlers()
+    _level_pick.register()           # (a file's old level picks -> the text fields, on load)
 
     def _deferred_populate_spawn_lists():
         try:
@@ -549,6 +591,7 @@ def register():
 def unregister():
     from .panels.tools import unregister_db_handlers
     unregister_db_handlers()
+    _level_pick.unregister()
     _spawn_unregister_handlers()
     _unload_previews()
     _mp.unregister_handler()
@@ -621,6 +664,7 @@ def unregister():
               "og_lb_fwd_cmd","og_lb_fwd_lev0","og_lb_fwd_lev1","og_lb_fwd_disp","og_lb_fwd_name",
               "og_lb_bwd_cmd","og_lb_bwd_lev0","og_lb_bwd_lev1","og_lb_bwd_disp","og_lb_bwd_name",
               "og_lb_fwd_lev0_custom","og_lb_fwd_lev1_custom","og_lb_bwd_lev0_custom","og_lb_bwd_lev1_custom",
+              *_level_pick.FIELDS,
               "og_waypoint_sources","og_waypoint_sources_index", "og_movie_pos", "og_bc_lurkers",
               "og_path_mode", "og_path_lump", "og_path_keyframe", "og_extra_paths",
               "og_path_knots_manual", "og_path_knots", "og_path_knots_index", "og_path_knots_open",

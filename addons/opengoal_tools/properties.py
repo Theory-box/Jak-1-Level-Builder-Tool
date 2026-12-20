@@ -42,6 +42,9 @@ from .collections import (
 # disp0/disp1 control whether each is displayed. On death the respawn is a
 # teleport that bypasses load boundaries entirely, so it relies solely on these
 # values to reconstruct the resident-level set.
+# The level enums below are the old pickers: kept registered (older files and
+# scripts), no longer drawn; the text fields og_cp_level0 ... (level_pick.py)
+# read them until set.
 
 CP_DISP_ITEMS = [
     ("display", "Display",         "Loaded and rendered"),
@@ -93,6 +96,7 @@ LB_DISP_ITEMS = [
     ("off",             "Off",              "Stop displaying (#f)"),
 ]
 
+@keep_items
 def _lb_level_items(self, context):
     # Boundary command level args: none / this level / any project level.
     return [("none", "(None)", "No level (#f)"),
