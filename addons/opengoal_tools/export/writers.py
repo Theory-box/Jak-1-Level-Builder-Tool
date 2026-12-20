@@ -66,7 +66,20 @@ def level_info_re(name):
     """A level's own level-info.gc entry: its (define <name> ...) up to its (cons! *level-load-list* '<name>),
     never running into another define (so 'foo' doesn't match 'foo-b' or eat the entries between them)."""
     n = re.escape(name)
-    return re.compile(rf"\n\(define {n}\s(?:(?!\n\(define ).)*?\n\(cons! \*level-load-list\* '{n}\)\n", re.DOTALL)
+    return re.compile(rf"\n\(define {n}\s(?:(?!\n\(define ).)*?\n\(cons! \*level-load-list\* '{n}\)[ \t]*(?:\n|\Z)",
+                      re.DOTALL)                       # (\Z: the file's last entry without a newline after it)
+
+def place_level_info(txt, name, block):
+    """level-info.gc text with level `name`'s entry set to block: replaced where it is (a single level's export
+    doesn't move it above the others; copies an older version piled up further down go), a new level's after
+    the ;;;;; CUSTOM LEVELS marker."""
+    m = level_info_re(name).search(txt)
+    if m:
+        return txt[:m.start()] + block + level_info_re(name).sub("", txt[m.end():])
+    marker = ";;;;; CUSTOM LEVELS"
+    return (txt.replace(marker, marker + block, 1) if marker in txt
+            else txt + "\n;;;;; CUSTOM LEVELS\n" + block)
+
 
 def _effective_nick(scene, name):
     """Resolve the active level's vis-nick: explicit override if set, else auto-derived from name.
@@ -975,14 +988,11 @@ def patch_level_info(name, spawns, scene=None):
             else:                                    # old settings, new checkpoints
                 _new_c = _cont.search(block).group(0)
                 block = _cont.sub(lambda m: _new_c, _old.group(0), count=1)
-    txt = level_info_re(name).sub("", txt)
     _bad = goal_balanced(block)
     if _bad:
         raise RuntimeError(f"level-info.gc entry of '{name}' not written: {_bad} (Level Settings: load commands, "
                            "checkpoint commands / flags, ocean / mood names you typed)")
-    marker = ";;;;; CUSTOM LEVELS"
-    new_txt = (txt.replace(marker, marker+block, 1) if marker in txt
-               else txt + "\n;;;;; CUSTOM LEVELS\n" + block)
+    new_txt = place_level_info(txt, name, block)
     write_if_changed(p, new_txt, wrote="Patched level-info.gc", skipped="Skipped level-info.gc (unchanged)")
 
 
@@ -1103,8 +1113,11 @@ def patch_load_boundaries(name, boundaries, scene=None):
 
     begin = _LB_BEGIN.format(n=name)
     end   = _LB_END.format(n=name)
-    # Strip any existing block for this level (+ blank lines older versions piled up).
-    txt = strip_lb_block(txt, name)
+    _pat = re.compile(rf"\n*{re.escape(begin)}.*?{re.escape(end)}[ \t]*(?:\n|$)", re.DOTALL)
+    _m = _pat.search(txt) if boundaries else None
+    # Strip any existing block for this level (+ blank lines older versions piled up); an existing block is
+    # replaced where it is (a single level's export doesn't move it below the others), a new one is appended.
+    head, tail = (txt[:_m.start()], _pat.sub("\n", txt[_m.end():])) if _m else (strip_lb_block(txt, name), None)
 
     if boundaries:
         entries = "\n        ".join(_make_static_boundary(b, name) for b in boundaries)
@@ -1121,7 +1134,14 @@ def patch_load_boundaries(name, boundaries, scene=None):
         if _bad:
             raise RuntimeError(f"load-boundary-data.gc block of '{name}' not written: {_bad} (load boundary "
                                "commands / flags you typed)")
-        txt = txt.rstrip() + "\n" + block
+        if tail is None:
+            txt = head.rstrip() + "\n" + block
+        else:
+            txt = head.rstrip("\n") + "\n" + block + tail.lstrip("\n")
+            txt = re.sub(r"\n{3,}(?=;; ===== OG CUSTOM BOUNDARIES: )", "\n\n", txt)
+            txt = re.sub(r"(;; ===== END OG CUSTOM BOUNDARIES: [^\n]*\n)(?=[^\n])", r"\1\n", txt)
+    else:
+        txt = head
 
     write_if_changed(p, txt, wrote=f"Patched load-boundary-data.gc ({len(boundaries)} boundaries for {name})",
                      skipped="Skipped load-boundary-data.gc (unchanged)")
