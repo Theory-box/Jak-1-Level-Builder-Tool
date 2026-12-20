@@ -9,6 +9,7 @@ at first):
 - [Frame, Duplicate, Delete](#frame-duplicate-and-delete)
 - [The selection summary](#the-selection-summary) (① in the screenshot)
 - [Set to Floor](#set-to-floor)
+- [Rename Actors](#rename-actors)
 - [Vertex Colors](#vertex-colors) (② and ③ in the screenshot)
 - [UV Tools](#uv-tools) (④ in the screenshot)
 - [Distribute Along Curve](#distribute-along-curve)
@@ -93,6 +94,24 @@ some objects, they stay put and their names are reported.
 | **Align to floor** | off | Tilts the object so its up axis follows the ground's slope (it keeps its turn). **Distance** is then measured along the slope's up direction. |
 | **Meshes** | Lowest vertex | For meshes only: **Lowest vertex** puts their lowest point on the ground, **Origin** puts their origin there (like empties and actors). |
 | **Set N to Floor** | | Does it. N is the number of selected objects (previews not counted). |
+
+## Rename Actors
+
+Renames many actors at once. Every tool only changes the part **after** `ACTOR_<type>_` (`ACTOR_babak_` stays),
+and the links follow: entity links, volume links and fields pointing at a renamed actor get its new name, and its
+waypoints, preview, path curves and movie positions are renamed with it (see
+[Renaming a linked actor](actors.md#renaming-a-linked-actor)). Ctrl+Z undoes a rename.
+
+| Button | What it does |
+|---|---|
+| **Select All Actors** | Selects every actor of the active level, and only them (waypoints, previews and other objects are deselected). |
+| **Auto Rename N** | Renames the N selected actors `ACTOR_<type>_<number>`, as if you had just spawned them: anything else in their names goes. Per type, in name order (`_2` before `_10`), counting up from the number of that type's other actors in the level, then the next free number. Select every actor of a type to number them 0, 1, 2 ... A type whose actors use 4-digit numbers (older platforms: `0003`) keeps them. |
+| **Find and Replace** | **Find** / **Replace** in the selected actors' names (after `ACTOR_<type>_`). **Regular expression** on: Find is a Python regular expression and Replace can use `\1` ... for its groups. The box shows the first 5 changes (`old  →  new`); **Replace in N** does it. |
+| **Rename `<actor>`…** | Renames the active actor (or the only selected one): a dialog shows `ACTOR_<type>_` and a field for the rest. |
+
+A new name may only use **lowercase letters, digits and `-`**, like the game's own names. A rename is refused, with
+the reason in red (in the box, or in the message bar), when a name would be empty, use other characters (`A`,
+spaces, `.001` ...), be the name of another object, or be given to two of the selected actors.
 
 ## Vertex Colors
 

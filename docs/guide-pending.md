@@ -11,3 +11,4 @@ them below. When the release is made: merge `claude/guide-next`, check this list
 
 | Feature | Guide pages | Screenshots | On guide-next |
 |---|---|---|---|
+| Actor rename and links: links follow renames, "Actor linked on N entities", Object Controls › Rename Actors (branch `claude/actor-rename-links`) | actors.md (Entity Links: Actor linked on N entities, Renaming a linked actor; Object Controls tools), object-controls.md (Rename Actors) | none retaken yet (object-controls.png doesn't show the Rename Actors sub-panel) | yes (not committed yet) |

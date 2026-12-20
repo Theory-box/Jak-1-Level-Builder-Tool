@@ -182,6 +182,28 @@ message bar warns that the others weren't linked). The link gets a fold like the
 `"my-target-actor": ["string", "<actor name>", ...]`. A name the actor already has as a link is refused; a custom
 lump row with the same name replaces it at export.
 
+**Actor linked on N entities** (collapsed, at the very bottom; only shown when something links to this actor) lists
+the actors and volumes whose links point at it: one row per link, with the link's name (`alt-actor`, `volume` ...)
+and a magnifier that selects and frames that object. The arrow button in its header selects all of them at once.
+It works like the "Used by" lists of a path curve or a nav-mesh.
+
+### Renaming a linked actor
+
+Links store the actor's name, and they **follow a rename**: rename an actor with F2, in the Outliner, or with the
+[Rename Actors](object-controls.md#rename-actors) tools, and every entity link, volume link and field that pointed
+at the old name points at the new one. The same goes for cameras (their `_ALIGN`, `_PIVOT`, `_LOOKAT` helpers),
+checkpoints (their `_CAM`), nav-meshes and helper empties such as a launcher's `DEST_` or a camera's look-at
+target.
+
+What is named after the actor is renamed with it: its waypoints (`<actor>_wp_00` ...), its preview, its path curves
+(`PATH_<actor>_path`) and its movie positions (`MOVIEPOS_<actor>_00`). [Custom Lumps](#custom-lumps) rows that
+contain the actor's old game name (`<nick>-babak-1`, as a whole word) get the new one. GOAL code in Blender text
+blocks is **not** changed: the message bar says which text mentions the old name, so you can edit it yourself.
+
+Renaming `ACTOR_babak_1` to `ACTOR_hopper_1` doesn't turn it into a hopper, and a name without `ACTOR_<type>_` is
+no longer exported as an actor: the links still follow, but you get a warning (also shown in red at the top of its
+Entity Links panel).
+
 ## Options
 
 **Actor Settings › Options** holds the actor's option flags (the `options` lump, from the game's `fact-h.gc`): for example **Has power cell** (drops a cell when killed), **Wrap phase** (for platforms) or **Vent blocked**.
@@ -263,6 +285,8 @@ Only pickups (orbs, scout flies, ...) and props (actors that only play an idle a
 - **Duplicating and deleting.** Shift+D / X or **Duplicate** / **Delete** give copies proper names (`ACTOR_babak_3`) and their own preview, and deleting cleans up previews, helpers and volume links. See [Frame, Duplicate and Delete](object-controls.md#frame-duplicate-and-delete).
 - **Convert Entities** turns the selected actors (or empties, or any objects) into another actor type in place, keeping what still applies. See [Convert Entities](object-controls.md#convert-entities).
 - **Set to Floor** drops the selected objects onto the ground below them. See [Set to Floor](object-controls.md#set-to-floor).
+- **Rename Actors** selects every actor of the level, renumbers the selected ones like new spawns, finds and replaces
+  in their names, or renames one; links follow. See [Rename Actors](object-controls.md#rename-actors).
 - **Distribute Along Curve** places the selected objects along a curve. See [Distribute Along Curve](object-controls.md#distribute-along-curve).
 - **Export Selected Definitions** writes the selected actors, cameras, checkpoints and load boundaries as the level files would, to paste elsewhere. See [Export Selected Definitions](object-controls.md#export-selected-definitions).
 
