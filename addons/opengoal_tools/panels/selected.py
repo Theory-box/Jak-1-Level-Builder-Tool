@@ -924,12 +924,18 @@ def _draw_actor_links(layout, obj, scene, etype):
     """
     # slots with "show-in" are drawn by that actor's own panel (battlecontroller)
     from ..data import _object_link_slots, custom_link_slots
+    from ..actor_rename import note_for
+    note = note_for(obj.name)            # (an F2 rename that changed the type part / dropped ACTOR_)
+    if note:
+        r = layout.row(); r.alert = True
+        r.label(text=note, icon="ERROR")
     slots = [s for s in _object_link_slots(obj, etype) if not _db.link_slot(etype, s[0], s[1]).get("show-in")]
     custom = {k for k, _m in custom_link_slots(obj)} - {s[0] for s in _actor_link_slots(etype)}
     if not slots:
         layout.label(text="No entity link slots for this actor type.", icon="INFO")
         op = layout.operator("og.add_custom_link", text="Add custom link", icon="ADD")
         op.source_name = obj.name
+        _draw_used_by(layout, obj, scene)
         return
 
     # Gather the currently shift-selected ACTOR_ empties (excluding this one)
@@ -1002,6 +1008,31 @@ def _draw_actor_links(layout, obj, scene, etype):
             _draw_key(box, lkey)
         op = box.operator("og.add_custom_link", text="Add custom link", icon="ADD")
         op.source_name = obj.name
+    _draw_used_by(layout, obj, scene)
+
+
+def _draw_used_by(layout, obj, scene):
+    """"Actor linked on N entities" (collapsed, only when something links to it): the actors / volumes /
+    fields pointing at this actor, a button to select each, Select all in the header. A cached lookup
+    (actor_rename.referrers: one scan per edit)."""
+    from ..actor_rename import referrers
+    from ..object_tools import _natural
+    refs = referrers(scene).get(obj.name)
+    if not refs:
+        return
+    srcs = sorted({r[0] for r in refs}, key=_natural)
+    hd, body = layout.panel("og_link_used_by", default_closed=True)
+    hd.label(text=f"Actor linked on {len(srcs)} entit{'y' if len(srcs) == 1 else 'ies'}", icon="LINKED")
+    op = hd.operator("og.select_objects", text="", icon="RESTRICT_SELECT_OFF")
+    op.names = "\n".join(srcs)
+    if body is None:
+        return
+    col = body.column(align=True)
+    for src, kind, detail in sorted(refs, key=lambda r: (_natural(r[0]), r[2])):
+        r = col.row(align=True)
+        r.label(text=f"{src}  ({detail or kind})",          # (the link / field name, or "volume")
+                icon="MESH_CUBE" if kind == "volume" else "LINKED")
+        r.operator("og.select_and_frame", text="", icon="VIEWZOOM").obj_name = src
 
 
 def _link_target_etype(o):

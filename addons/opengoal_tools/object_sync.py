@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from .collections import free_object_name
 from .export.paths import log
+from .actor_rename import note_name
 import re
 
 import bpy
@@ -94,6 +95,7 @@ def _on_added(objs):
         if new is None:
             continue
         o.name = new
+        note_name(o)                 # (its own name: not a rename for the links to follow)
         renamed.setdefault(base, new)
         if new.startswith("ACTOR_"):
             _ensure_preview(o)
@@ -102,6 +104,7 @@ def _on_added(objs):
         owner = o.parent.name if o.parent is not None and o.parent.name in renamed.values() else renamed.get(base[:-len(suf)])
         if owner and (owner + suf) not in bpy.data.objects:
             o.name = owner + suf
+            note_name(o)
             src = bpy.data.objects.get(owner)
             if suf == "_LOOKAT" and src is not None and src.get("og_cam_look_at"):
                 src["og_cam_look_at"] = o.name

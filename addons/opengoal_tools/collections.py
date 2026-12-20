@@ -203,6 +203,20 @@ def free_object_name(prefix, n=0, width=0):
     return f"{prefix}{n:0{width}d}"
 
 
+def next_actor_name(scene, etype, n=None, taken=(), freed=(), width=0):
+    """The name a new actor of etype gets: ACTOR_<etype>_<n>, n from the number of the level's actors of that
+    type (n=None; waypoints not counted), then the first number no object uses. taken: names already handed
+    out (Auto Rename), freed: names about to be given up (they count as free). width: zero padding (the old
+    platform names, 0003)."""
+    if n is None:
+        n = sum(1 for o in _level_objects(scene) if actor_etype(o) == etype)
+    while True:
+        name = f"ACTOR_{etype}_{n:0{width}d}"
+        if name not in taken and (name in freed or name not in bpy.data.objects):
+            return name
+        n += 1
+
+
 def spawn_uid(o):
     """Checkpoint name of a CHECKPOINT_ empty: the object name after the
     prefix, without a leading "<level vis-nick>_" (objects are named
@@ -728,19 +742,17 @@ def renick_checkpoints(col, old_nick):
     if not old_nick or new == old_nick:
         return 0
     pre_o, pre_n = f"CHECKPOINT_{old_nick}_", f"CHECKPOINT_{new}_"
-    n = 0
-    from .object_tools import _repoint
+    moves = {}
     for o in list(col.all_objects):
-        if not o.name.startswith(pre_o):
-            continue
+        if not o.name.startswith(pre_o) or o.name.endswith("_CAM"):
+            continue                            # (the _CAM anchors follow their checkpoint)
         want = pre_n + o.name[len(pre_o):]
         if want in bpy.data.objects:            # (taken: left as it is)
             continue
-        old = o.name
-        o.name = want
-        _repoint(old, o.name)
-        n += 1
-    return n
+        moves[o] = want
+    from .actor_rename import rename_objects
+    done, _w = rename_objects(moves)            # (links, _CAM anchors and the other name references follow)
+    return sum(1 for v in done.values() if v.startswith(pre_n))
 
 
 def _vis_nick_in_use(scene, nick, exclude_col=None):
