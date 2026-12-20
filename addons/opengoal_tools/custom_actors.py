@@ -531,9 +531,16 @@ def _rename_collections(a):
         if ch.name.startswith(old + "."):
             ch.name = n + ch.name[len(old):]
     c.name = n
+    # the placed actors: their links / waypoints / previews follow (actor_rename); then anything else left with
+    # the old prefix (a deleted actor's waypoints ...)
+    from .actor_rename import rename_objects
+    from .collections import is_actor
+    pre = f"ACTOR_{old}_"
+    rename_objects({o: f"ACTOR_{n}_" + o.name[len(pre):] for o in bpy.data.objects
+                    if o.library is None and is_actor(o) and o.name.startswith(pre)})
     for o in bpy.data.objects:
-        if o.name.startswith(f"ACTOR_{old}_"):
-            o.name = f"ACTOR_{n}_" + o.name[len(f"ACTOR_{old}_"):]
+        if o.name.startswith(pre):
+            o.name = f"ACTOR_{n}_" + o.name[len(pre):]
 
 
 def _armature_poll(self, ob):

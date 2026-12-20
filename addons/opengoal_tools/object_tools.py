@@ -10,6 +10,7 @@ from mathutils import Vector, Matrix
 from . import vc_effects as _vc_effects
 from . import uv_tools as _uv_tools
 from . import path_curves as _path_curves
+from . import actor_rename as _actor_rename
 
 _SKIP_PREFIXES = ("VOL_", "LOADBND_")       # not ground
 
@@ -380,15 +381,10 @@ def _copy_rna_props(src, new):
 
 def _repoint(old, new):
     """Links / name references to `old` point at `new` (volume links, actor
-    links, string properties holding the name)."""
-    for o in bpy.data.objects:
-        for coll in ("og_vol_links", "og_actor_links"):
-            for e in getattr(o, coll, ()):
-                if getattr(e, "target_name", None) == old:
-                    e.target_name = new
-        for k in list(o.keys()):
-            if isinstance(o[k], str) and o[k] == old:
-                o[k] = new
+    links, string properties holding the name, custom lump rows; its helpers,
+    waypoints, path curves and movie positions take the new name: actor_rename)."""
+    from .actor_rename import apply_renames
+    apply_renames({old: new})
 
 
 CONVERT_MODES = [("ACTORS", "Actors only", "Convert the selected actors"),
@@ -487,7 +483,7 @@ still apply are kept, previews updated. "All objects" deletes the converted mesh
                 # mode, lump rows ...) copied as properties; the plain custom ones below
                 rna = _copy_rna_props(src, new)
                 keep = {k: _plain(src[k]) for k in src.keys()
-                        if k != "_RNA_UI" and not k.startswith("og_preview") and k not in rna}
+                        if k not in ("_RNA_UI", _actor_rename.STAMP) and not k.startswith("og_preview") and k not in rna}
                 for k, v in keep.items():
                     try:
                         new[k] = v
@@ -564,6 +560,7 @@ them (with the art groups / code the actors need): to the clipboard and the file
     def execute(self, ctx):
         import os
         from .export.selected_defs import build
+        _actor_rename.check(push=False)      # (a rename not followed yet: links written with the new names)
         s = ctx.scene.og_export_defs
         text, counts = build(ctx.scene, ctx.evaluated_depsgraph_get(), list(ctx.selected_objects),
                              {"comments": s.comments, "format": s.format, "trailing_comma": s.trailing_comma,
@@ -761,7 +758,7 @@ CLASSES = (OGFloorSettings, OG_OT_SetToFloor, OGDistributeSettings, OG_OT_Distri
            OG_OT_EditDistributeCurve, OGConvertSettings, OG_OT_PickConvertTarget, OG_OT_ConvertEntities,
            OGExportDefsSettings, OG_OT_ExportSelectedDefs, OGCopyLightSettings, OG_OT_CopyLighting, OG_OT_CopyAlpha, OG_OT_DeleteColorAttribute, OG_OT_ColorLayersToByte,
            *_vc_effects.CLASSES, *_uv_tools.CLASSES,
-           *_path_curves.CLASSES)
+           *_path_curves.CLASSES, *_actor_rename.CLASSES)
 
 
 def register_props():
@@ -772,6 +769,7 @@ def register_props():
     bpy.types.Scene.og_convert = PointerProperty(type=OGConvertSettings)
     bpy.types.Scene.og_export_defs = PointerProperty(type=OGExportDefsSettings)
     bpy.types.Scene.og_copy_light = PointerProperty(type=OGCopyLightSettings)
+    bpy.types.Scene.og_rename = PointerProperty(type=_actor_rename.OGRenameSettings)
     subscribe()
     if _resubscribe not in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.append(_resubscribe)       # msgbus subscriptions are cleared on file load
@@ -783,6 +781,6 @@ def unregister_props():
     bpy.msgbus.clear_by_owner(_MSGBUS_OWNER)
     if _resubscribe in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(_resubscribe)
-    for p in ("og_floor", "og_distribute", "og_convert", "og_export_defs", "og_copy_light"):
+    for p in ("og_floor", "og_distribute", "og_convert", "og_export_defs", "og_copy_light", "og_rename"):
         if hasattr(bpy.types.Scene, p):
             delattr(bpy.types.Scene, p)

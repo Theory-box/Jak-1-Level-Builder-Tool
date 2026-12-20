@@ -199,6 +199,50 @@ class OG_PT_SetToFloor(Panel):
         r.label(text="Ignores volumes, nav-meshes, previews and the selection", icon="INFO")
 
 
+class OG_PT_RenameActors(Panel):
+    bl_label = "Rename Actors"
+    bl_idname = "OG_PT_rename_actors"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "OpenGOAL"
+    bl_parent_id = "OG_PT_object_controls"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, ctx):
+        from ..actor_rename import selected_actors, single_target, split_actor, _cached_find_replace
+        layout = self.layout
+        layout.operator("og.select_all_actors", text="Select All Actors", icon="RESTRICT_SELECT_OFF")
+        acts = selected_actors(ctx)
+        n = len(acts)
+        layout.operator("og.actor_auto_rename", text=f"Auto Rename {n}" if n else "Auto Rename", icon="SORTALPHA")
+        # Find and replace: the selected actors' names after ACTOR_<type>_, with the first changes shown
+        s = ctx.scene.og_rename
+        box = layout.box()
+        box.label(text="Find and Replace", icon="VIEWZOOM")
+        col = box.column(align=True)
+        col.prop(s, "find")
+        col.prop(s, "replace")
+        box.prop(s, "use_regex")
+        plan, err = _cached_find_replace(ctx, acts) if s.find and acts else ([], "")
+        if err:
+            r = box.row(); r.alert = True
+            r.label(text=err, icon="ERROR")
+        elif plan:
+            pv = box.column(align=True); pv.scale_y = 0.8
+            for old, new in plan[:5]:
+                pv.label(text=f"{split_actor(old)[1]}  →  {split_actor(new)[1]}", icon="RIGHTARROW_THIN")
+            if len(plan) > 5:
+                pv.label(text=f"… +{len(plan) - 5} more")
+        r = box.row()
+        r.enabled = bool(plan) and not err
+        r.operator("og.actor_find_replace", text=f"Replace in {len(plan)}" if plan else "Replace", icon="FILE_REFRESH")
+        one = single_target(ctx)
+        layout.operator("og.actor_rename_single", icon="GREASEPENCIL",
+                        text=f"Rename {one.name}…" if one is not None else "Rename Single Actor…")
+        h = layout.row(); h.enabled = False; h.scale_y = 0.7
+        h.label(text="Only the part after ACTOR_<type>_; links follow", icon="INFO")
+
+
 class OG_PT_VertexColors(Panel):
     bl_label = "Vertex Colors"
     bl_idname = "OG_PT_vertex_colors"
@@ -519,6 +563,6 @@ class OG_PT_ExportDefinitions(Panel):
 
 
 CLASSES = (OG_OT_SelectionFilter, OG_OT_DuplicateSelection, OG_OT_DeleteSelection, OG_PT_ObjectControls,
-           OG_PT_SetToFloor, OG_PT_VertexColors, OG_PT_CopyLighting, OG_PT_CopyAlpha, OG_PT_DeleteColorAttribute, OG_PT_ColorLayersToByte,
+           OG_PT_SetToFloor, OG_PT_RenameActors, OG_PT_VertexColors, OG_PT_CopyLighting, OG_PT_CopyAlpha, OG_PT_DeleteColorAttribute, OG_PT_ColorLayersToByte,
            OG_PT_ApplyEffect, *_EFFECT_PANELS, OG_PT_EffectsAfterBake,
            OG_PT_UVTools, OG_PT_UVFitFaces, OG_PT_UVCubeProject, OG_PT_UVRandomize, OG_PT_DistributeAlongCurve, OG_PT_ConvertEntities, OG_PT_ExportDefinitions)

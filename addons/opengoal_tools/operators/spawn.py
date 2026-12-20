@@ -62,26 +62,20 @@ def _cp_name_get(self):
 
 
 def _cp_name_set(self, value):
-    """Rename the checkpoint: the object, its _CAM anchor and volume links."""
+    """Rename the checkpoint: the object, its _CAM anchor, volume links (and the other name references:
+    actor_rename)."""
     from ..collections import spawn_uid
     name = _cp_clean(value)
     if not name or not self.name.startswith("CHECKPOINT_") or name == spawn_uid(self):
         return
     old = self.name
-    rest = old[len("CHECKPOINT_"):]
     uid = spawn_uid(self)
     prefix = old[:len(old) - len(uid)] if uid and old.endswith(uid) else "CHECKPOINT_"
     new = prefix + name
     if new in bpy.data.objects:
         return
-    self.name = new
-    cam = bpy.data.objects.get(old + "_CAM")
-    if cam is not None:
-        cam.name = new + "_CAM"
-    for o in bpy.data.objects:            # volume links point at the object name
-        for e in getattr(o, "og_vol_links", ()):
-            if e.target_name == old:
-                e.target_name = new
+    from ..actor_rename import rename_objects
+    rename_objects({self: new})
 
 
 class OG_OT_ToggleContinueFlag(Operator):
@@ -246,14 +240,13 @@ def make_actor(ctx, etype, location, name=None, variant=None, variant_sub=None, 
     default values, every field's default, field drivers and the model
     preview. name: the uid part (<n>); taken -> <name>-1, -2 ... Used by
     Add Entity and the GOAL file import."""
-    from ..collections import free_object_name
+    from ..collections import free_object_name, next_actor_name
     info = ENTITY_DEFS.get(etype, {})
     if name:
         base = f"ACTOR_{etype}_{name}"
         o_name = base if base not in bpy.data.objects else free_object_name(base + "-", 1)
     else:
-        n = len([o for o in _level_objects(ctx.scene) if o.name.startswith(f"ACTOR_{etype}_")])
-        o_name = free_object_name(f"ACTOR_{etype}_", n)
+        o_name = next_actor_name(ctx.scene, etype)
     o = bpy.data.objects.new(o_name, None)
     o.empty_display_type = info.get("shape", "SPHERE")
     o.location = location
@@ -999,9 +992,8 @@ mesh you can reshape. Uses the shared volume system, so any convex mesh works
         pre_sel = list(ctx.selected_objects)
 
         # 1) The water-vol actor empty (like any other actor).
-        from ..collections import free_object_name
-        n = len([o for o in _level_objects(scene) if o.name.startswith(f"ACTOR_{etype}_")])
-        actor_name = free_object_name(f"ACTOR_{etype}_", n)
+        from ..collections import next_actor_name
+        actor_name = next_actor_name(scene, etype)
         _object_mode(ctx)
         bpy.ops.object.empty_add(type="PLAIN_AXES", location=cur)
         actor = ctx.active_object
@@ -1096,15 +1088,15 @@ class OG_OT_SpawnPlatform(Operator):
         etype = ctx.scene.og_props.platform_type
         einfo = ENTITY_DEFS.get(etype, {})
 
-        # Use count of existing same-type actors as uid, matching OG_OT_SpawnEntity pattern
-        n   = len([o for o in _level_objects(ctx.scene) if o.name.startswith(f"ACTOR_{etype}_")])
-        uid = f"{n:04d}"
+        # numbered like OG_OT_SpawnEntity (collections.next_actor_name), 4 digits
+        from ..collections import next_actor_name
+        o_name = next_actor_name(ctx.scene, etype, width=4)
 
         _object_mode(ctx)
         bpy.ops.object.empty_add(type=einfo.get("shape", "SPHERE"),
                                  location=ctx.scene.cursor.location)
         o = ctx.active_object
-        o.name               = f"ACTOR_{etype}_{uid}"
+        o.name               = o_name
         o.show_name          = True
         o.empty_display_size = _db.empty_size(etype) or 0.5
         o.color              = _db.actor_color(etype)

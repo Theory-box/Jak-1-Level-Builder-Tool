@@ -67,6 +67,15 @@ class glTF2ExportUserExtension:
     def __init__(self):
         pass
 
+    def gather_node_hook(self, gltf2_node, blender_object, export_settings):
+        # the add-on's hidden name stamp (actor_rename.STAMP: links follow renames) isn't level data: not in the
+        # GLB's extras (Export Extras is on for the level's collision / visibility properties)
+        ex = getattr(gltf2_node, "extras", None)
+        if isinstance(ex, dict) and "_og_name" in ex:
+            del ex["_og_name"]
+            if not ex:
+                gltf2_node.extras = None
+
     def gather_mesh_hook(self, gltf2_mesh, blender_mesh, blender_object, vertex_groups, modifiers, materials,
                          export_settings):
         if gltf2_mesh is None or not (ACTIVE["on"] or _all_exports()):

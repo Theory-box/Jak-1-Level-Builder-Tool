@@ -833,6 +833,8 @@ def write_level_files(name, scene, depsgraph=None, state=None, navmesh=True):
         raise RuntimeError("File name clash: " + "; ".join(_stems[:3]))
     from . import project_file as _pf0
     _pf0.adopt_renamed(scene)          # (this .blend's sections under a former name: their files go first)             # Level > Project Settings (game-info / save / pckernel lines)
+    from .actor_rename import check as _rename_check
+    _rename_check(push=False)          # (a rename not followed yet: its links follow before the orphans are cleaned)
     _clean_orphaned_vol_links(scene)
     _export_particles(scene)
     actors    = collect_actors(scene, depsgraph)

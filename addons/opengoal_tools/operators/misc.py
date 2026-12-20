@@ -48,6 +48,25 @@ class OG_OT_SelectAndFrame(Operator):
         frame_selected(ctx)
         return {"FINISHED"}
 
+class OG_OT_SelectObjects(Operator):
+    """Select these objects (only them; the first one becomes active)"""
+    bl_idname = "og.select_objects"
+    bl_label  = "Select All"
+    og_ui_only = True               # (a selection change: required.track_operators rechecks nothing)
+
+    names: bpy.props.StringProperty(options={"SKIP_SAVE"})       # one per line
+
+    def execute(self, ctx):
+        vl = ctx.view_layer.objects
+        objs = [o for o in (ctx.scene.objects.get(n) for n in self.names.splitlines() if n)
+                if o is not None and o.name in vl]
+        if not objs:
+            self.report({"WARNING"}, "None of them is in this view layer")
+            return {"CANCELLED"}
+        select_only(objs, ctx)
+        return {"FINISHED"}
+
+
 class OG_OT_DeleteObject(Operator):
     """Delete an object by name, also cleaning up any linked volumes."""
     bl_idname = "og.delete_object"
@@ -334,6 +353,7 @@ def _draw_mat(self, ctx):
 # ─── Classes to register ───────────────────────────────────────────────────
 CLASSES = (
     OG_OT_SelectAndFrame,
+    OG_OT_SelectObjects,
     OG_OT_DeleteObject,
     OG_OT_DeleteSelected,
     OG_OT_SetCamProp,
