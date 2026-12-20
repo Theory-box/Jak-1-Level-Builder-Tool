@@ -169,6 +169,32 @@ def _pov_missing(o, et):
     return out
 
 
+def _cell_missing(o, et):
+    """A cell animation choice that needs something: a custom one not picked / not a Cell animation actor's,
+    a Cell animation actor not linked."""
+    from . import cell as _cell
+    if not _cell.has_choices(et):
+        return []
+    out = []
+    get = lambda k, d=None: o.get(k, d)
+    cat = None
+    for f in _cell.fields_of(et):
+        if _cell._active(o, f):
+            n, an, _g = _cell.picked(get, f["key"])
+            cat = _cell.catalogue() if cat is None else cat
+            if not (n and an):
+                out.append({"panel": "custom-fields", "key": f["key"], "label": "cell animation not picked",
+                            "type": "req_field"})
+            elif an not in (cat.get(n) or {}).get("anims", []):
+                out.append({"panel": "custom-fields", "key": f["key"],
+                            "label": f"cell animation {n}: {an} (no such Cell animation custom actor / animation)",
+                            "type": "req_field"})
+    if _cell.choice_needs_link(o, et) is not None and not _actor_get_link(o, "cell-actor", 0):
+        out.append({"panel": "links", "key": "cell-actor", "slot": 0,
+                    "label": "cell-actor (Cell animation actor to play)", "type": "req_link"})
+    return out
+
+
 _LOOKUP: dict = {}        # {"scene": scene, "map": {name: object}} while a level check runs
 
 
@@ -223,6 +249,7 @@ def missing(o, scene=None, banks=None):
             out.append({"panel": "links", "key": lkey, "slot": sidx, "label": f"{lkey} ({label})" if label != lkey else lkey,
                         "type": "req_link"})
     out += _pov_missing(o, et)
+    out += _cell_missing(o, et)
     nm = _scene_obj(scene, o.get("og_navmesh_link", "") or "")
     if nm is not None:                                # the linked nav-mesh's problems
         from .export.navmesh import nav_issues

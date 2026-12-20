@@ -500,6 +500,9 @@ def _draw_field(layout, obj, field, actor_info=None):
     elif ftype == "pov_camera":
         from .. import pov as _pov
         _pov.draw(layout, obj, field)
+    elif ftype == "cell_anim":
+        from .. import cell as _cell
+        _cell.draw(layout, obj, field)
     elif ftype == "mood_slot":
         from ..moods import mood_slot_label
         row = layout.row(align=True)

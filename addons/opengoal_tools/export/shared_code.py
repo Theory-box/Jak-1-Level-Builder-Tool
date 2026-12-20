@@ -105,8 +105,11 @@ def object_code(scene, o):
     r = _ed.resolve(o, etype)
     if r is not None:
         from .. import pov as _pov
+        from .. import cell as _cell
         if _pov.library_needed([o]):
             out.append("lt-pov-play.o")
+        if _cell.library_needed([o]):
+            out.append("lt-cell-play.o")
         if _ed.place(scene, r) == "shared":
             out.append(f"lt-{r['stem']}.o")
     return out
@@ -375,7 +378,8 @@ def deps(name):
     from ..data import ETYPE_CODE
     from pathlib import Path
     etypes = r["edits"] or [r.get("file_stem", r["stem"])]
-    return list(dict.fromkeys(["process-drawable"] + [Path(o).stem for e in etypes for o in ETYPE_CODE.get(e, [])]))
+    return list(dict.fromkeys(["process-drawable"] + [Path(o).stem for e in etypes for o in ETYPE_CODE.get(e, [])]
+                              + list(r.get("deps") or [])))
 
 
 def movable(name):

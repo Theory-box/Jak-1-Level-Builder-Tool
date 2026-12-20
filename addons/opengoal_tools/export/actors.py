@@ -639,6 +639,9 @@ def collect_actors(scene, depsgraph=None):
         # the library isn't built for it then)
         if _edrec is not None and _pov.library_needed([o]):
             out[-1]["extra_code"] = list(out[-1].get("extra_code") or []) + ["lt-pov-play.o"]
+        from .. import cell as _cell                 # (its cell animation choice: lt-cell-play, the same way)
+        if _edrec is not None and _cell.library_needed([o]):
+            out[-1]["extra_code"] = list(out[-1].get("extra_code") or []) + ["lt-cell-play.o"]
         from .. import distribute as _dist
         if _dist.enabled(o, etype):   # copies spread along the path (sync phase)
             _copies = _dist.entities(o, out[-1])

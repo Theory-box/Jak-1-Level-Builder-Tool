@@ -129,6 +129,7 @@ from . import pov as _pov_mod
 from . import moods as _moods
 from . import oceans as _oceans
 from . import custom_actors as _custom_actors
+from . import cell as _cell_mod
 from . import particles as _particles
 from . import particles_ui as _particles_ui
 from . import particles_preview as _particles_preview
@@ -201,6 +202,7 @@ classes = (
     # the Actors tab's before the Particles tab's (registered first, and the Particles panels' orders start above
     # the Actors': particles_ui.TAB_ORDER)
     *_custom_actors.CLASSES,
+    *_cell_mod.CLASSES,              # (its panel: the Actors tab's template panel, Cell animation)
     *_particles.CLASSES,
     *_particles_ui.CLASSES,          # the OpenGOAL Particles tab
     *_particles_preview.CLASSES,     # its Preview panel (Play / Pause / Stop)

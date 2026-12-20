@@ -8,10 +8,17 @@
 ;;     cell appears at the last ring and flies 2 m above the ring's movie-pos. The
 ;;     vanilla animations end at a fixed rolling spot (far, below the ring),
 ;;     so with a movie-pos the cell flies there after them too.
+;;     3 a custom cell animation (lt-cell-play: cell-sg / cell-movie / cell-ag / cell-end
+;;     lumps) from the last ring's position / rotation (its quat: the add-on writes the
+;;     last ring's yaw), 4 the linked Cell animation actor (cell-actor) plays its own with
+;;     this task; an uncollected cell comes back where it ended (cell-end) on a reload.
 ;;   - the rolling-only hint dialogue is left out (the fail stinger stays).
 (define-extern lt-pov-play-start (function vector int handle :behavior process-drawable))
 (define-extern lt-pov-play-mode (function entity-actor int))
 (define-extern lt-pov-play-busy? (function handle symbol))
+(define-extern lt-cell-play-start (function int game-task handle :behavior process-drawable))
+(define-extern lt-cell-play-busy? (function handle symbol))
+(define-extern lt-cell-play-end-pos (function entity-actor int vector symbol))
 
 (deftype __TYPE__ (race-ring)
   ((color     vector :inline)
@@ -412,6 +419,15 @@
                 ((and (last-ring? self) (= (-> self cell-anim) 2))
                  (lt-pov-play-start (-> self root trans) (lt-pov-play-mode (-> self entity)))   ;; its Camera
                  (__TYPE__-fly-cell))
+                ((and (last-ring? self) (>= (-> self cell-anim) 3))
+                 ;; a custom cell animation (3) / the Cell animation actor (4); its Camera: a shot too
+                 (if (nonzero? (lt-pov-play-mode (-> self entity)))
+                     (lt-pov-play-start (-> self root trans) (lt-pov-play-mode (-> self entity))))
+                 (let ((h (lt-cell-play-start (+ (-> self cell-anim) -2) (-> self entity extra perm task))))
+                   (if (handle->process h)
+                       (while (lt-cell-play-busy? h)
+                         (suspend))
+                       (__TYPE__-fly-cell))))           ;; (nothing to play: the cell flies, as None)
                 ((last-ring? self)
                  ;; its Camera (Actor Settings): 0 the animation's own camera, else none / a shot
                  (if (nonzero? (lt-pov-play-mode (-> self entity)))
@@ -534,6 +550,9 @@
      ;; the cell was earned but not collected: put it back where it ended up
      (let ((s5-2 (new 'stack-no-clear 'vector)))
        (cond
+         ((>= (-> this cell-anim) 3)                ;; where the cell animation left it (none known: as None)
+          (if (not (lt-cell-play-end-pos (-> this entity) (+ (-> this cell-anim) -2) s5-2))
+              (__TYPE__-cell-pos this s5-2)))
          ((or (= (-> this cell-anim) 2) (res-lump-struct (-> this entity) 'movie-pos vector)) (__TYPE__-cell-pos this s5-2))
          (else
           (logclear! (-> this draw status) (draw-status hidden))

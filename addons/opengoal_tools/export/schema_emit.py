@@ -141,6 +141,17 @@ def emit_schema_lumps(get, fields, etype=None, choice_tables=None):
                 from .. import pov as _pov
                 direct.update(_pov.lumps(*_pov.picked(get, f["key"])))
             continue
+        # ── Cell animation fields (type "cell_anim"): cell-sg / cell-movie / cell-ag / cell-end / cell-flags ──
+        if f.get("type") == "cell_anim":
+            vi = f.get("visible_if") or {}
+            def _cvis(k, v):
+                d = next((x.get("default") for x in fields if x.get("key") == k), None)
+                cur = get(k, d)
+                return cur in v if isinstance(v, list) else cur == v
+            if all(_cvis(k, v) for k, v in vi.items()):
+                from .. import cell as _cell
+                direct.update(_cell.lumps_of(get, f["key"]))
+            continue
         # "export_if_visible": only written while its visible_if holds
         # (e.g. the Sunken on / off water fields for those looks only).
         if f.get("export_if_visible") and f.get("visible_if"):

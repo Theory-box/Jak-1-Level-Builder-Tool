@@ -4,25 +4,41 @@
 ;; No vanilla abort planes or fixed end banner. Returning through the start gate
 ;; restarts; an aborted event cancels. Missing task/finish disables it safely.
 ;; Beating the record closes need-reminder. Optional direct-cell spawns at the
-;; finish, uses movie-pos, and restores an uncollected reward after reload.
+;; finish, uses movie-pos, and restores an uncollected reward after reload. With a Cell
+;; animation (cell-mode, lt-cell-play) the direct cell comes with it instead: a custom one
+;; plays from the start gate (its position / rotation), a Cell animation actor where it is
+;; (e.g. at the finish); an uncollected one comes back where it ended.
 ;; edits: gorge-start
+(define-extern lt-cell-play-start (function int game-task handle :behavior process-drawable))
+(define-extern lt-cell-play-mode (function entity-actor int))
+(define-extern lt-cell-play-respawn (function process-drawable int game-task handle))
+(define-extern lt-cell-play-cell (function handle handle))
 
 (deftype __TYPE__ (gorge-start) ((reward handle))
   (:states __TYPE__-gorge-start-idle __TYPE__-gorge-start-race-aborted
            __TYPE__-gorge-start-race-finished __TYPE__-gorge-start-racing
            __TYPE__-gorge-start-ready __TYPE__-disabled))
 
-(defbehavior __TYPE__-reward __TYPE__ ()
+(defbehavior __TYPE__-reward __TYPE__ ((finished symbol))
+  "The direct cell (finished: the race was just won; else a reload). Its Cell animation (cell-mode)
+gives it when it has one; reward: the cell (kept when a new race starts)."
   (when (and (nonzero? (res-lump-value (-> self entity) 'direct-cell uint128))
              (logtest? (-> self entity extra perm status) (entity-perm-status complete))
              (not (task-complete? *game-info* (-> self entity extra perm task)))
              (not (handle->process (-> self reward))))
-    (let ((pos (new 'stack-no-clear 'vector)))
-      (set! (-> pos quad) (-> (res-lump-struct (-> self entity) 'finish-pos vector) quad))
-      (set! (-> pos w) 1.0)
-      (set! (-> self reward) (ppointer->handle
-        (birth-pickup-at-point pos (pickup-type fuel-cell)
-          (the float (-> self entity extra perm task)) #f self (the-as fact-info #f))))))
+    (let ((mode (lt-cell-play-mode (-> self entity)))
+          (task (-> self entity extra perm task)))
+      (if (nonzero? mode)
+          (set! (-> self reward) (if finished
+                                     (lt-cell-play-cell (lt-cell-play-start mode task))
+                                     (lt-cell-play-respawn self mode task)))))
+    (when (not (handle->process (-> self reward)))
+      (let ((pos (new 'stack-no-clear 'vector)))
+        (set! (-> pos quad) (-> (res-lump-struct (-> self entity) 'finish-pos vector) quad))
+        (set! (-> pos w) 1.0)
+        (set! (-> self reward) (ppointer->handle
+          (birth-pickup-at-point pos (pickup-type fuel-cell)
+            (the float (-> self entity extra perm task)) #f self (the-as fact-info #f)))))))
   (none))
 
 (defstate __TYPE__-disabled (__TYPE__)
@@ -94,7 +110,7 @@
       (when (race-time-less-than (-> self this-time) (-> self record-time))
         (process-entity-status! self (entity-perm-status complete) #t))
       (gorge-start-draw-time #t #t)
-      (__TYPE__-reward)
+      (__TYPE__-reward #t)
       (suspend)
       (set-time! (-> self state-time))
       (until (time-elapsed? (-> self state-time) (seconds 3))
@@ -185,7 +201,7 @@
     (go __TYPE__-disabled))
   (set! (-> this tasks) (get-task-control (-> this entity extra perm task)))
   (set! (-> this reward) (the-as handle #f))
-  (__TYPE__-reward)
+  (__TYPE__-reward #f)
   (set! (-> this start-banner) (the-as handle #f))
   (set! (-> this end-banner) (the-as handle #f))
   (set! (-> this timer-pos-offset) 100)

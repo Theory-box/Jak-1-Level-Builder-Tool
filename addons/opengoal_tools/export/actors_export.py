@@ -493,7 +493,7 @@ def export_actor(scene, a, glb_only=False):
         return ""
     err = _export_one(scene, a, glb_only)
     if not err and not CA.is_view(a):
-        _drop_old_art(a, [CA.clean(a.name)])
+        _drop_old_art(a, CA.art_names(a) if a.template == "cell" else [CA.clean(a.name)])
     return err
 
 
@@ -539,7 +539,8 @@ def _export_one(scene, a, glb_only=False, checked=False):
     gone = [o.name for o in objs if o.name not in scene.objects]
     if gone:
         return f"'{gone[0]}' is not in the scene '{scene.name}': link it to export"
-    if a.template != "camera" and not any(o.type == "MESH" and o.data and len(o.data.polygons) for o in objs):
+    if a.template not in ("camera", "cell") and not any(o.type == "MESH" and o.data and len(o.data.polygons)
+                                                        for o in objs):
         return "no mesh with faces in the Model collection: nothing to export"
     if not CA.is_view(a):                                 # (a variant's: the actor's list, synced once)
         CA.sync_anims(a)
@@ -642,9 +643,14 @@ def _export_one(scene, a, glb_only=False, checked=False):
         return f"Blender's glTF exporter wrote no geometry for {name}: {why}; see Blender's console (Window > Toggle System Console)"
     data, joints, sj = post_process(data, anims, CA.bone_fix_on(scene), coll_bones,
                                     [(b, c) for _o, b, c, _r in sph], extras)
+    # a Cell animation's parent animations: <name>-<name>-<anim> (the cell's: fuel-cell-<name>-<anim>, cell.py)
+    pre = f"{name}-{name}-" if a.template == "cell" else ""
+    if pre:
+        from .. import cell as _cell
+        data = _cell.rename_glb_animations(data, pre)
     js_out, _bb = _chunks(data)
     got = [x.get("name") for x in js_out.get("animations", [])]
-    want = [anim_name(t) for t in anims]
+    want = [pre + anim_name(t) for t in anims]
     if got != want:                                       # the code's animation indices follow `want`
         missing = [w for w in want if w not in got]
         return (f"animation(s) {', '.join(missing) or '(order)'} not exported (a muted or empty NLA track, "
@@ -668,6 +674,11 @@ def _export_one(scene, a, glb_only=False, checked=False):
         bones = {js_out["nodes"][j].get("name"): s for s, j in enumerate(skin.get("joints", []))}
         a.coll_data = json.dumps({"sig": sig, "prims": prims, "bones": bones, "main": main})
         register(name, gen_mesh=gen_mesh, bucket=CA.render_bucket(a))
+    if a.template == "cell":                              # its second art group: the cell's animations
+        from .. import cell as _cell
+        err = _cell.export_cell(scene, a, glb_only)
+        if err:
+            return err
     if not glb_only and not CA.is_view(a):                # (variants: the actor's code once, after them)
         write_always(scene, a)
     return ""
@@ -692,17 +703,21 @@ def _camera_stub(scene, a, objs):
     from mathutils import Vector
     from .. import custom_actors as CA
     arm = a.armature
-    if a.template != "camera" or arm is None or CA.CAM_BONE not in arm.data.bones:
+    if a.template not in ("camera", "cell") or arm is None or not len(arm.data.bones):
+        return None
+    if a.template == "camera" and CA.CAM_BONE not in arm.data.bones:
         return None
     if any(o.type == "MESH" and any(m.type == "ARMATURE" and m.object == arm for m in o.modifiers) for o in objs):
         return None
-    h = arm.data.bones[CA.CAM_BONE].head_local
+    # (a Cell animation's parent rig: on its camera bone, else its root)
+    bone = CA.CAM_BONE if CA.CAM_BONE in arm.data.bones else arm.data.bones[0].name
+    h = arm.data.bones[bone].head_local
     me = bpy.data.meshes.new("og-camera-stub")
     me.from_pydata([h, h + Vector((0.001, 0, 0)), h + Vector((0, 0.001, 0))], [], [(0, 1, 2)])
     ob = bpy.data.objects.new("og-camera-stub", me)
     scene.collection.objects.link(ob)
     ob.parent = arm
-    ob.vertex_groups.new(name=CA.CAM_BONE).add([0, 1, 2], 1.0, "REPLACE")
+    ob.vertex_groups.new(name=bone).add([0, 1, 2], 1.0, "REPLACE")
     ob.modifiers.new("Armature", "ARMATURE").object = arm
     return ob
 
@@ -746,10 +761,12 @@ WATER_BUCKET = 2    # build-actor :texture-bucket: the level's water bucket (dra
 # (the bucket an actor gets: custom_actors.render_bucket)
 
 
-def register(name, gen_mesh=False, bucket=None):
+def register(name, gen_mesh=False, bucket=None, master=None):
     """Its (build-actor ...) line in game.gp (replaced if the options changed). bucket: :texture-bucket (its render
-    bucket: custom_actors.render_bucket; None: build-actor's default 0)."""
-    opts = (" :gen-mesh #t" if gen_mesh else "") + (f" :texture-bucket {bucket}" if bucket is not None else "")
+    bucket: custom_actors.render_bucket; None: build-actor's default 0). master: :master-art-group (the art group
+    its animations are linked into: a Cell animation's cell, "fuel-cell")."""
+    opts = ((" :gen-mesh #t" if gen_mesh else "") + (f" :texture-bucket {bucket}" if bucket is not None else "")
+            + (f' :master-art-group "{master}"' if master else ""))
     line = f'(build-actor "{name}"{opts}) {_TAG}'
     gp = _game_gp()
     try:
@@ -2652,6 +2669,10 @@ def level_models(scene, objs):
     for g in pov.level_groups(objs):                 # Camera animations the level's actors play
         if g in names and g not in out:
             out.append(g)
+    from .. import cell
+    for g in cell.level_groups(objs):                # Cell animations (their two art groups: level_art)
+        if g in names and g not in out:
+            out.append(g)
     return out
 
 
@@ -2674,6 +2695,8 @@ def level_art(scene, objs):
         vs = CA.variant_names(a) if a is not None else []
         if not vs:
             out.append(n)
+            if a is not None and a.template == "cell":
+                out.append(f"{n}-cell")               # (the cell's animations: linked into fuel-cell-ag)
             continue
         picked = {CA.placed_variant(a, o) for o in used.get(n, ())}
         if not picked or n in released:                # (no entity: the first variant)
