@@ -4,7 +4,7 @@ Once a feature is part of a release, it'll get removed from here.
 
 ---
 
-## Actor rename and links
+## Actor rename and links (in main)
 ### Actor rename breaks link
 At the moment, renaming an actor break links as other actors will keep the link with the old name. Renaming an actor should rename it in all its links too.
 ### Where this actor is linked
@@ -18,7 +18,7 @@ In "Object controls" a new sub menu for renaming many actors at once.
 
 ---
 
-## Exporting a single level re-order in files
+## Exporting a single level re-order in files (in main)
 When exporting a single level in a project with multiple levels, it put moves that level's info from `load-boundary-data` and `level-info` on top of other levels and re-order things, which is not ideal as it keeps reordering stuff and showing changes in git when no "real" change was made.
 Doing an export all levels put stuff back in their intended spot. It'd be ideal if exporting a single level wasn't moving it as such. 
 
@@ -31,9 +31,15 @@ Also put that warning in the warning filter in the settings with the other ones 
 
 ---
 
-## level and vis-nick picker
+## level and vis-nick picker (in progress)
 Whenever you have to select a vis or level name. It should list every existing vis and level from the base game plus the ones existing in the blend file as well as using the main project file to also include ones that exists in other blend file or have been manually added. But also always still have the option to manually enter a custom string.
 Displayed vis names in the list should have full level name in parenthesis next to it as some might not be obvious.
+
+---
+
+## LF/CRLF line endings
+In github desktop on my main project I have a warning on some, but not all, files that says `This file uses 'LF' line endings, but Git is configured to convert them to 'CRLF' the next time the file is checked out.`
+What is that issue exactly about and should it be resolved within the addon? Maybe a setting to choose between the modes which default to the ones that jak-project/mod-base uses would be helpful to avoid this issue.
 
 ---
 
