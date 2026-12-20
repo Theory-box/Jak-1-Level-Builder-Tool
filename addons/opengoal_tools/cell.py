@@ -5,17 +5,18 @@ actor's cell animation and what a level needs to play one.
 How the game plays them (collectables.gc fuel-cell-init-as-clone, generic-obs.gc clone-anim,
 joint.gc joint-control-remap!): a parent process plays an animation <ag>-<key> and the cell (a
 fuel-cell clone) plays fuel-cell-<key> from the fuel-cell art group at the same frame, from the
-parent's position / rotation. The template's two rigs:
-  - the parent rig (the actor's armature, art group <name>): a still 'root' bone and an optional
-    'camera' bone (Make Camera Rig): the shot while it plays. Its animations are exported as
-    <name>-<name>-<track>.
-  - the cell rig (<name>-cell-rig, the actor's Cell collection): the fuel cell's own skeleton
-    (prejoint, main, piece1-4, orbit, orbitEND, camera) at the game's bind pose; animate main (the
-    cell) / prejoint. Its Open / close value (custom property og_cell_open, keyable: 0 closed .. 1
-    open) slides the 4 shell pieces away from the centre (drivers). Exported as the second glb
-    <name>-cell (build-actor :master-art-group "fuel-cell"), animations fuel-cell-<name>-<track>:
-    the game links them into the fuel-cell art group's free slots while one plays (lt-cell-play).
-Both rigs need the same tracks (Sync Cell Tracks) of the same frames.
+parent's position / rotation. The template has ONE rig (the actor's armature, Make Cell Rig): a still
+'root' bone, an optional 'camera' bone under it (Make Camera Rig: the shot while it plays) and the fuel
+cell's own skeleton (prejoint, main, piece1-4, orbit, orbitEND and its 'camera' joint, named cell-camera
+in Blender) at the game's bind pose. The user animates main (the cell), the rig's Open / close value
+(custom property og_cell_open, keyable: 0 closed .. 1 open; drivers slide the 4 shell pieces away from
+the centre) and the camera bone; each NLA track is an animation. The export splits it in two glbs:
+  - <name> (the parent): root + camera only, animations <name>-<name>-<track>;
+  - <name>-cell (build-actor :master-art-group "fuel-cell"): the 9 cell joints in the fuel cell's order
+    (cell-camera back to 'camera'), animations fuel-cell-<name>-<track>, the open / close baked: the
+    game links them into the fuel-cell art group's free slots while one plays (lt-cell-play).
+Both are glTF exports of the same rig and tracks (the other bones taken out of each glb: keep_joints), so
+their animations are the same frames.
 
 A field of type "cell_anim" (DB) stores on the object:
     <key>_actor   the Cell animation custom actor's name
@@ -37,13 +38,24 @@ from bpy.props import EnumProperty, FloatProperty, StringProperty
 
 from . import db as _db
 
-ROOT_BONE = "root"                 # the parent rig's still first bone (as the Camera animation rig's)
-OPEN_PROP = "og_cell_open"         # the cell rig's Open / close value (0 closed .. 1 open)
+ROOT_BONE = "root"                 # the rig's still parent bone (as the Camera animation rig's)
+SHOT_BONE = "camera"               # the shot (custom_actors.CAM_BONE, Make Camera Rig): the parent glb's 'camera'
+OPEN_PROP = "og_cell_open"         # the rig's Open / close value (0 closed .. 1 open)
 OPEN_DIST = 0.2                    # m each shell piece slides at 1 (open)
 BONE_LEN = 0.1
 CELL_JOINTS = ("prejoint", "main", "piece1", "piece2", "piece3", "piece4", "orbit", "orbitEND", "camera")
+CELL_CAM = "cell-camera"           # the fuel cell's own 'camera' joint in the rig (the shot has the name 'camera')
+GAME_NAME = {CELL_CAM: "camera"}   # rig bone -> the cell glb's joint name
+
+
+def _bone(joint):
+    return CELL_CAM if joint == "camera" else joint
+
+
+CELL_BONES = tuple(_bone(j) for j in CELL_JOINTS)              # the rig's cell bones, in the fuel cell's order
 CELL_PARENT = {"prejoint": None, "main": "prejoint", "piece1": "main", "piece2": "main", "piece3": "main",
-               "piece4": "main", "orbit": "prejoint", "orbitEND": "orbit", "camera": "prejoint"}
+               "piece4": "main", "orbit": "prejoint", "orbitEND": "orbit", CELL_CAM: "prejoint"}
+PARENT_BONES = (ROOT_BONE, SHOT_BONE)                          # the parent glb's joints
 PIECES = ("piece1", "piece2", "piece3", "piece4")
 MASTER = "fuel-cell"
 _ID3 = ((1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0))
@@ -70,9 +82,10 @@ def _axes():
 
 def game_bind(name):
     """The joint's rest matrix (world, game axes, metres): the inverse of its bind pose. A GOAL bind pose
-    is row-vector (p' = p R + t): its rotation rows are the joint's world rotation, its place -R t."""
+    is row-vector (p' = p R + t): its rotation rows are the joint's world rotation, its place -R t. name: the
+    joint's or its rig bone's."""
     from mathutils import Matrix, Vector
-    rows, t = _IBM.get(name, (_ID3, (0.0, 0.0, 0.0)))
+    rows, t = _IBM.get(GAME_NAME.get(name, name), (_ID3, (0.0, 0.0, 0.0)))
     r = Matrix(rows).to_quaternion().to_matrix()           # (orthonormal again: the rows are 4 decimals)
     w = r.to_4x4()
     w.translation = -(r @ Vector(t)) / 4096.0
@@ -84,7 +97,13 @@ def bind_bl(name):
     (its local = C rest) and keeps the children parent-relative, so prejoint exports as identity and every
     joint's local is the game's bind local (the cell's own skeleton the animations are played on); C^-1
     stands the rig up in Blender."""
-    return _axes().inverted() @ game_bind(name)
+    m = _BIND.get(name)
+    if m is None:
+        m = _BIND[name] = _axes().inverted() @ game_bind(name)
+    return m.copy()
+
+
+_BIND: dict = {}
 
 
 def open_offset(name):
@@ -408,7 +427,14 @@ class OG_OT_CellPick(bpy.types.Operator):
 # ── the rigs ────────────────────────────────────────────────────────────────
 
 def cell_rig(a):
+    """The second rig of the first (two-rig) version (dev branch): Make Cell Rig merges it away. None normally."""
     r = getattr(a, "cell_rig", None)
+    return r if r is not None and r.type == "ARMATURE" else None
+
+
+def rig(a):
+    """The actor's one rig (its armature), or None."""
+    r = a.armature if a is not None else None
     return r if r is not None and r.type == "ARMATURE" else None
 
 
@@ -443,11 +469,21 @@ def _edit_bones(ctx, arm, fn):
     return ""
 
 
-def _cell_bones(eb):
+def _rig_bones(eb):
+    """root (still, no parent), the shot camera kept (under root), the fuel cell's bones at the game's bind pose;
+    any other bone removed (neither glb would have it)."""
     for b in list(eb):
-        if b.name not in CELL_JOINTS:       # (the game's skeleton only: its animations are played on it)
+        if b.name not in CELL_BONES and b.name not in PARENT_BONES:
             eb.remove(b)
-    for name in CELL_JOINTS:
+    r = eb.get(ROOT_BONE)
+    if r is None:
+        r = eb.new(ROOT_BONE)
+        r.head, r.tail, r.roll = (0, 0, 0), (0, 0.25, 0), 0.0
+    r.parent = None
+    cam = eb.get(SHOT_BONE)
+    if cam is not None and cam.parent is None:
+        cam.parent = r
+    for name in CELL_BONES:
         b = eb.get(name)
         if b is None:
             b = eb.new(name)
@@ -456,21 +492,33 @@ def _cell_bones(eb):
         b.length = BONE_LEN
         b.use_connect = False
         b.use_deform = True
-    for name in CELL_JOINTS:
+    for name in CELL_BONES:
         p = CELL_PARENT[name]
         eb[name].parent = eb[p] if p else None
 
 
-def rig_ok(rig):
-    """The cell rig has the fuel cell's joints, parented as the game's."""
-    if rig is None:
+def _close(m, w, tol=1e-3):
+    return all(abs(x - y) < tol for rx, ry in zip(m, w) for x, y in zip(rx, ry))
+
+
+def rig_ok(arm):
+    """The rig has root (no parent), the fuel cell's bones parented as the game's at its bind pose, no other bone
+    than the shot camera."""
+    if arm is None or arm.type != "ARMATURE":
         return False
-    bones = rig.data.bones
-    for n in CELL_JOINTS:
+    bones = arm.data.bones
+    r = bones.get(ROOT_BONE)
+    if r is None or r.parent is not None:
+        return False
+    for n in CELL_BONES:
         b = bones.get(n)
-        if b is None or (b.parent.name if b.parent else None) != CELL_PARENT[n]:
+        if b is None or (b.parent.name if b.parent else None) != CELL_PARENT[n] or not _close(b.matrix_local, bind_bl(n)):
             return False
-    return len(bones) == len(CELL_JOINTS)
+    return all(b.name in CELL_BONES or b.name in PARENT_BONES for b in bones)
+
+
+def has_cell_bones(arm):
+    return arm is not None and arm.type == "ARMATURE" and all(n in arm.data.bones for n in CELL_BONES)
 
 
 def set_open_drivers(rig):
@@ -530,83 +578,83 @@ def make_proxy(rig, coll, name):
 
 
 def cell_meshes(a):
-    """The meshes of the actor's Cell collection skinned to its cell rig (exported with it: the skin)."""
+    """The meshes of the actor's Cell collection skinned to its rig (only to see the cell move in Blender: the
+    game draws its own fuel cell)."""
     from .custom_actors import sub
-    rig = cell_rig(a)
+    arm = rig(a)
     c = sub(a, "Cell")
-    if rig is None or c is None:
+    if arm is None or c is None:
         return []
     return sorted((o for o in c.all_objects if o.type == "MESH"
-                   and any(m.type == "ARMATURE" and m.object == rig for m in o.modifiers)), key=lambda o: o.name)
+                   and any(m.type == "ARMATURE" and m.object == arm for m in o.modifiers)), key=lambda o: o.name)
+
+
+def _merge_old(a, arm):
+    """A two-rig actor (the first dev version): its cell rig's meshes go to the one rig (its proxy dropped: a new
+    one is made), its tracks' actions kept (fake user: pickable in Animations, the bone names are the same), the
+    cell rig deleted."""
+    from . import custom_actors as CA
+    old = cell_rig(a)
+    a.cell_rig = None
+    if old is None or old == arm:
+        return
+    ad = old.animation_data
+    for t in (ad.nla_tracks if ad else ()):
+        for s in t.strips:
+            if s.action is not None:
+                s.action.use_fake_user = True
+    if ad is not None and ad.action is not None:
+        ad.action.use_fake_user = True
+    c = CA.sub(a, "Cell")
+    for o in list(c.all_objects) if c is not None else []:
+        mods = [m for m in o.modifiers if m.type == "ARMATURE" and m.object == old] if o.type == "MESH" else []
+        if not mods:
+            continue
+        if "cell-proxy" in o.name:
+            me = o.data
+            bpy.data.objects.remove(o)
+            if me is not None and me.users == 0:
+                bpy.data.meshes.remove(me)
+            continue
+        for m in mods:
+            m.object = arm
+    for o in list(old.children):
+        mw = o.matrix_world.copy()
+        o.parent = arm if o.type == "MESH" else None
+        o.matrix_world = mw
+    data = old.data
+    bpy.data.objects.remove(old)
+    if data is not None and data.users == 0:
+        bpy.data.armatures.remove(data)
 
 
 def make_rigs(ctx, a):
-    """The parent rig (root; keeps a camera bone) and the cell rig; returns an error text or ''."""
+    """The actor's one rig: root, the fuel cell's bones (the shot camera kept: Make Camera Rig adds it), the Open /
+    close drivers, a rough cell to see it. Returns an error text or ''."""
     from . import custom_actors as CA
     if a.armature is not None and a.armature.type != "ARMATURE":
         return f"'{a.armature.name}' isn't an armature"
     n = CA.clean(a.name) or "cell"
     model = CA.sub(a, "Model", create=True)
-    par = a.armature
-    if par is None:
-        par = bpy.data.objects.new(f"{n}-rig", bpy.data.armatures.new(f"{n}-rig"))
-        model.objects.link(par)
-        par.location = ctx.scene.cursor.location
-        a.armature = par
-    if par.data.bones.get(ROOT_BONE) is None and not len(par.data.bones):
-        def _root(eb):
-            r = eb.new(ROOT_BONE)
-            r.head, r.tail, r.roll = (0, 0, 0), (0, 0.25, 0), 0.0
-        err = _edit_bones(ctx, par, _root)
+    arm = a.armature
+    if arm is None:
+        arm = bpy.data.objects.new(f"{n}-rig", bpy.data.armatures.new(f"{n}-rig"))
+        model.objects.link(arm)
+        arm.location = ctx.scene.cursor.location
+        arm.show_in_front = True
+        a.armature = arm
+    if not rig_ok(arm):
+        err = _edit_bones(ctx, arm, _rig_bones)
         if err:
             return err
+    set_open_drivers(arm)
     cc = CA.sub(a, "Cell", create=True)
-    rig = cell_rig(a)
-    if rig is None:
-        rig = bpy.data.objects.new(f"{n}-cell-rig", bpy.data.armatures.new(f"{n}-cell-rig"))
-        cc.objects.link(rig)
-        rig.parent = par                      # (the parent rig's space: both play from the actor's place)
-        rig.show_in_front = True
-        a.cell_rig = rig
-    if not rig_ok(rig):
-        err = _edit_bones(ctx, rig, _cell_bones)
-        if err:
-            return err
-    set_open_drivers(rig)
+    if getattr(a, "cell_rig", None) is not None:
+        _merge_old(a, arm)
     if not cell_meshes(a):
-        make_proxy(rig, cc, f"{n}-cell-proxy")
+        make_proxy(arm, cc, f"{n}-cell-proxy")
     CA.sync_anims(a)
     return ""
-
-
-def _rest_keys(arm, act, bone, frames, prop=None):
-    """Key the bone at rest (and the property at 0) in act at the frames (act assigned meanwhile)."""
-    ad = arm.animation_data or arm.animation_data_create()
-    tweak = ad.use_tweak_mode
-    if tweak:
-        ad.use_tweak_mode = False
-    old, slot = ad.action, getattr(ad, "action_slot", None)
-    ad.action = act
-    try:
-        pb = arm.pose.bones[bone]
-        keep = (pb.location.copy(), pb.rotation_quaternion.copy(), pb.rotation_mode)
-        pb.location = (0, 0, 0)
-        pb.rotation_mode = "QUATERNION"
-        pb.rotation_quaternion = (1, 0, 0, 0)
-        val = arm.get(prop) if prop else None
-        for f in frames:
-            pb.keyframe_insert("location", frame=f)
-            pb.keyframe_insert("rotation_quaternion", frame=f)
-            if prop:
-                arm[prop] = 0.0
-                arm.keyframe_insert(f'["{prop}"]', frame=f)
-        pb.location, pb.rotation_quaternion, pb.rotation_mode = keep[0], keep[1], keep[2]
-        if prop and val is not None:
-            arm[prop] = val
-    finally:
-        ad.action = old
-        if old is not None and slot is not None and getattr(ad, "action_slot", slot) != slot:
-            ad.action_slot = slot
 
 
 def _tracks(arm):
@@ -614,39 +662,17 @@ def _tracks(arm):
     return {t.name: t for t in ad.nla_tracks} if ad else {}
 
 
-def sync_tracks(a):
-    """Each rig gets the other's tracks it lacks (same name, same frames: the bone still, the shell closed).
-    Returns the names added ([parent's], [cell's])."""
-    from . import custom_actors as CA
-    par, rig = a.armature, cell_rig(a)
-    if par is None or rig is None:
-        return [], []
-    pt, ct = _tracks(par), _tracks(rig)
-    added = ([], [])
-    for src, dst, bone, prop, out in ((ct, par, ROOT_BONE if ROOT_BONE in par.data.bones else None, None, added[0]),
-                                      (pt, rig, "prejoint", OPEN_PROP, added[1])):
-        have = _tracks(dst)
-        if bone is None and dst.data.bones:
-            bone = dst.data.bones[0].name
-        for name, t in src.items():
-            if name in have or bone is None or not t.strips:
-                continue
-            f0, f1 = CA.track_range(t)
-            act = bpy.data.actions.new(f"{dst.name}-{name}")
-            _rest_keys(dst, act, bone, sorted({f0, f1}), prop)
-            ad = dst.animation_data or dst.animation_data_create()
-            nt = ad.nla_tracks.new()
-            nt.name = name
-            nt.strips.new(act.name, int(f0), act)
-            out.append(nt.name)
-    CA.sync_anims(a)
-    return added
+def _keyed(t, pred):
+    """A track's strips key a data path pred(path) is true of."""
+    from .custom_actors import fcurves
+    return any(pred(fc.data_path) for s in t.strips if s.action is not None
+               for fc in fcurves(s.action, getattr(s, "action_slot", None)))
 
 
 def open_at_end(a, track):
-    """The Open / close value at the cell track's last frame (None: not keyed)."""
+    """The Open / close value at the track's last frame (None: not keyed)."""
     from .custom_actors import fcurves
-    t = _tracks(cell_rig(a)).get(track)
+    t = _tracks(rig(a)).get(track)
     if t is None or not t.strips:
         return None
     s = max(t.strips, key=lambda x: x.frame_end)
@@ -661,33 +687,37 @@ def checks(a):
     """[(text, red)] of a Cell animation custom actor."""
     from . import custom_actors as CA
     out = []
-    par, rig = a.armature, cell_rig(a)
-    if par is None or rig is None:
-        return [("needs its rigs: Make Cell Rig", True)]
-    if not rig_ok(rig):
-        out.append((f"the cell rig '{rig.name}' isn't the fuel cell's skeleton ({', '.join(CELL_JOINTS)}): "
-                    "Repair Cell Rig", True))
-    if CA.CAM_BONE in par.data.bones and par.data.bones[CA.CAM_BONE].parent is None:
-        out.append(("the 'camera' bone needs a parent bone (Make Camera Rig repairs it)", True))
+    arm = rig(a)
+    if cell_rig(a) is not None:
+        return [(f"made with two rigs (an older test version): press Make Cell Rig again (one rig: "
+                 f"'{cell_rig(a).name}' is merged into it)", True)]
+    if arm is None or not has_cell_bones(arm):
+        return [("needs its rig: Make Cell Rig", True)]
+    if not rig_ok(arm):
+        extra = [b.name for b in arm.data.bones if b.name not in CELL_BONES and b.name not in PARENT_BONES]
+        out.append((f"the rig '{arm.name}' isn't root + the fuel cell's bones at the game's rest pose"
+                    + (f" (extra bone(s) {', '.join(extra[:3])}: neither art group has them)" if extra else "")
+                    + ": Repair Cell Rig", True))
+    if SHOT_BONE in arm.data.bones and (arm.data.bones[SHOT_BONE].parent is None
+                                        or arm.data.bones[SHOT_BONE].parent.name != ROOT_BONE):
+        out.append(("the 'camera' bone (the shot) needs 'root' as its parent (Make Camera Rig repairs it)", True))
     inc = CA.export_tracks(a)
     if not inc:
-        out.append(("no animation: make the cell's tracks (NLA) on the cell rig, then Sync Cell Tracks", True))
-    pt, ct = _tracks(par), _tracks(rig)
+        out.append(("no animation: key the rig's 'main' bone (the cell) and push the action to an NLA track "
+                    "(each track is an animation)", True))
+    tr = _tracks(arm)
     for name in inc:
-        t, c = pt.get(name), ct.get(name)
-        if c is None:
-            out.append((f"'{name}': the cell rig has no such track (Sync Cell Tracks)", True))
-            continue
-        if t is not None and c.strips and t.strips and CA.track_range(t) != CA.track_range(c):
-            r0, r1 = CA.track_range(t), CA.track_range(c)
-            out.append((f"'{name}': the parent rig's track is frames {r0[0]:g}-{r0[1]:g}, the cell rig's "
-                        f"{r1[0]:g}-{r1[1]:g}: the same frames needed", True))
+        t = tr.get(name)
+        if t is None or not t.strips:
+            continue                                # (the Animations list's own checks)
+        f0, f1 = CA.track_range(t)
+        if f1 - f0 < 1.0:
+            out.append((f"'{name}' is {f1 - f0 + 1:g} frame: an animation needs 2 frames or more", True))
+        if not _keyed(t, lambda p: any(p.startswith(f'pose.bones["{b}"]') for b in ("main", "prejoint"))):
+            out.append((f"'{name}' doesn't move the cell (no keys on 'main'): it stays at the actor", False))
         v = open_at_end(a, name)
         if v is not None and v > 0.01:
             out.append((f"'{name}' ends with the shell open: the cell closes it at once when it lands", False))
-    extra = [n for n in ct if n not in pt]
-    if extra:
-        out.append((f"cell rig track(s) {', '.join(extra)} not on the parent rig (Sync Cell Tracks)", False))
     n = CA.clean(a.name)
     if n and cell_art(n) in CA.game_names():
         out.append((f"the game already has '{cell_art(n)}': pick another name", True))
@@ -738,15 +768,26 @@ def reorder_joints(js, binb, order):
     return []
 
 
-def fill_channels(js, binb):
+def _anim_input(js, anim):
+    """An animation's time accessor (the longest of its samplers'), or None."""
+    s = anim.get("samplers") or []
+    return max((x["input"] for x in s), key=lambda i: js["accessors"][i]["count"]) if s else None
+
+
+def fill_channels(js, binb, inputs=None):
     """Every joint animated in every animation (its rest values held where the exporter left a channel out:
-    build-actor would put it at the origin)."""
+    build-actor would put it at the origin). inputs: {animation index: time accessor} for animations that may have
+    no sampler left."""
     joints = js["skins"][0]["joints"]
-    for anim in js.get("animations", []):
-        if not anim.get("samplers"):
+    for ai, anim in enumerate(js.get("animations", [])):
+        inp = _anim_input(js, anim)
+        if inp is None:
+            inp = (inputs or {}).get(ai)
+        if inp is None:
             continue
+        anim.setdefault("samplers", [])
+        anim.setdefault("channels", [])
         have = {(c["target"].get("node"), c["target"].get("path")) for c in anim["channels"]}
-        inp = max((s["input"] for s in anim["samplers"]), key=lambda i: js["accessors"][i]["count"])
         n = js["accessors"][inp]["count"]
         for j in joints:
             node = js["nodes"][j]
@@ -763,6 +804,124 @@ def fill_channels(js, binb):
                                         "type": typ})
                 anim["samplers"].append({"input": inp, "output": len(js["accessors"]) - 1, "interpolation": "LINEAR"})
                 anim["channels"].append({"sampler": len(anim["samplers"]) - 1, "target": {"node": j, "path": path}})
+
+
+def _weights(js, binb, ai):
+    """[(w0, w1, w2, w3)] of a WEIGHTS_n accessor (only compared with 0: no normalisation)."""
+    acc, bv, st = _view(js, ai)
+    size, fmt = {5121: (1, "B"), 5123: (2, "H"), 5126: (4, "f")}[acc["componentType"]]
+    stride = bv.get("byteStride", 4 * size)
+    return [struct.unpack_from("<4" + fmt, binb, st + k * stride) for k in range(acc["count"])]
+
+
+def keep_joints(js, binb, keep, rename=None):
+    """Only the skin's joints named in keep stay (the one rig split into the parent's / the cell's glb): the others'
+    nodes, inverse bind matrices and animation channels go, the meshes' joint indices follow, every kept joint
+    animated in every animation (rest values where none). rename: {node name: new name} after. Returns an error
+    text or ''."""
+    from .export.actors_export import unnest_from_joints
+    unnest_from_joints(js)                     # (objects on a bone out of the joints first)
+    nodes = js["nodes"]
+    skin = js["skins"][0]
+    old = list(skin["joints"])
+    kept = [j for j in old if nodes[j].get("name") in keep]
+    gone = set(old) - set(kept)
+    parent = {c: i for i, n in enumerate(nodes) for c in n.get("children", [])}
+    for j in kept:
+        p = parent.get(j)
+        if p in gone:
+            return f"the bone '{nodes[j].get('name')}' is under '{nodes[p].get('name')}', which isn't in this art group"
+    pos = {s: kept.index(j) for s, j in enumerate(old) if j in kept}
+    # the meshes' joint indices (a weight on a removed joint: that mesh can't be split)
+    done = set()
+    for mesh in js.get("meshes", []):
+        for p in mesh["primitives"]:
+            for key, ai in p["attributes"].items():
+                if not key.startswith("JOINTS_") or ai in done:
+                    continue
+                done.add(ai)
+                wi = p["attributes"].get("WEIGHTS_" + key[len("JOINTS_"):])
+                wts = _weights(js, binb, wi) if wi is not None else None
+                acc, bv, st = _view(js, ai)
+                size, fmt = {5121: (1, "B"), 5123: (2, "H")}[acc["componentType"]]
+                stride = bv.get("byteStride", 4 * size)
+                for k in range(acc["count"]):
+                    for c in range(4):
+                        o = st + k * stride + c * size
+                        v = struct.unpack_from("<" + fmt, binb, o)[0]
+                        if v in pos:
+                            struct.pack_into("<" + fmt, binb, o, pos[v])
+                        elif wts is None or wts[k][c] > 0:
+                            return (f"the mesh '{mesh.get('name', '?')}' is weighted to the bone "
+                                    f"'{nodes[old[v]].get('name') if v < len(old) else v}', which isn't in this art group")
+                        else:
+                            struct.pack_into("<" + fmt, binb, o, 0)
+    if "inverseBindMatrices" in skin:
+        acc, _bv, st = _view(js, skin["inverseBindMatrices"])
+        blocks = b"".join(bytes(binb[st + 64 * s:st + 64 * (s + 1)]) for s, j in enumerate(old) if j in kept)
+        binb += b"\0" * (-len(binb) % 4)
+        off = len(binb)
+        binb += blocks
+        js["bufferViews"].append({"buffer": 0, "byteOffset": off, "byteLength": len(blocks)})
+        js["accessors"].append({"bufferView": len(js["bufferViews"]) - 1, "componentType": 5126, "count": len(kept),
+                                "type": "MAT4"})
+        skin["inverseBindMatrices"] = len(js["accessors"]) - 1
+    skin["joints"] = kept
+    if skin.get("skeleton") in gone:
+        del skin["skeleton"]
+    # animations: the removed joints' channels out, the samplers compacted (time kept for fill_channels)
+    inputs = {}
+    for ai, an in enumerate(js.get("animations", [])):
+        inp = _anim_input(js, an)
+        if inp is not None:
+            inputs[ai] = inp
+        ch = [c for c in an.get("channels", []) if c.get("target", {}).get("node") not in gone]
+        used = sorted({c["sampler"] for c in ch})
+        m = {s: i for i, s in enumerate(used)}
+        an["samplers"] = [an["samplers"][s] for s in used]
+        for c in ch:
+            c["sampler"] = m[c["sampler"]]
+        an["channels"] = ch
+    # the removed nodes out of the node list (indices remapped)
+    idx = [i for i in range(len(nodes)) if i not in gone]
+    m = {o: k for k, o in enumerate(idx)}
+    js["nodes"] = [nodes[i] for i in idx]
+    for n in js["nodes"]:
+        if "children" in n:
+            n["children"] = [m[c] for c in n["children"] if c in m]
+            if not n["children"]:
+                del n["children"]
+    for sc_ in js.get("scenes", []):
+        sc_["nodes"] = [m[i] for i in sc_.get("nodes", []) if i in m]
+    for sk in js.get("skins", []):
+        sk["joints"] = [m[j] for j in sk["joints"] if j in m]
+        if "skeleton" in sk:
+            sk["skeleton"] = m[sk["skeleton"]]
+    for an in js.get("animations", []):
+        for c in an["channels"]:
+            if "node" in c.get("target", {}):
+                c["target"]["node"] = m[c["target"]["node"]]
+    for n in js["nodes"]:
+        if rename and n.get("name") in rename:
+            n["name"] = rename[n["name"]]
+    fill_channels(js, binb, inputs)
+    return ""
+
+
+def split_glb(data, keep, rename=None):
+    """(the glb with only the joints named in keep, error)."""
+    from .export.actors_export import _chunks, _pack
+    js, binb = _chunks(data)
+    err = keep_joints(js, binb, keep, rename)
+    if err:
+        return None, err
+    js["buffers"][0]["byteLength"] = len(binb) + (-len(binb) % 4)
+    return _pack(js, binb), ""
+
+
+def parent_glb(data):
+    """The rig's export -> the parent's glb: root + the shot camera."""
+    return split_glb(data, PARENT_BONES)
 
 
 def rename_glb_animations(data, prefix):
@@ -789,27 +948,28 @@ def _stub(scene, rig):
 
 
 def cell_glb(scene, a):
-    """(the cell's glb bytes, error): the cell rig's tracks of the actor's exported animations, the joints in the
-    fuel cell's order, every joint animated, the animations fuel-cell-<name>-<anim>; no bone index fix (the game
-    plays them on its own fuel cell)."""
+    """(the cell's glb bytes, error): the rig's tracks of the actor's exported animations with only the cell's
+    bones (cell-camera named 'camera'), the joints in the fuel cell's order, every joint animated, the open / close
+    baked (the drivers sampled), the animations fuel-cell-<name>-<anim>; no bone index fix (the game plays them on
+    its own fuel cell, which it draws: no mesh but a 1 mm stub for the skin)."""
     import os
     import tempfile
     from . import custom_actors as CA
     from .export import actors_export as X
-    rig = cell_rig(a)
+    arm = rig(a)
     n = CA.clean(a.name)
-    if rig is None or not rig_ok(rig):
-        return None, "the cell rig is missing or isn't the fuel cell's skeleton (Make Cell Rig)"
+    if arm is None or not rig_ok(arm):
+        return None, "the rig is missing or isn't root + the fuel cell's skeleton (Make Cell Rig)"
     tracks = CA.export_tracks(a)
-    ad = rig.animation_data
-    have = _tracks(rig)
+    ad = arm.animation_data
+    have = _tracks(arm)
     miss = [t for t in tracks if t not in have]
     if miss:
-        return None, f"the cell rig has no track {', '.join(miss)} (Sync Cell Tracks)"
+        return None, f"the rig has no track {', '.join(miss)}"
     vl = bpy.context.view_layer
-    objs = [rig] + cell_meshes(a)
-    if any(o.name not in vl.objects for o in objs):
-        return None, f"'{rig.name}' / its meshes are in a collection excluded from the view layer: include it"
+    objs = [arm]
+    if arm.name not in vl.objects:
+        return None, f"'{arm.name}' is in a collection excluded from the view layer: include it"
     undo = []
     data = None
     try:
@@ -820,15 +980,14 @@ def cell_glb(scene, a):
         for t in solo:
             t.is_solo = False
         undo.append(lambda: [setattr(t, "is_solo", True) for t in solo])
-        if len(objs) == 1:
-            st = _stub(scene, rig)
-            objs.append(st)
+        st = _stub(scene, arm)
+        objs.append(st)
 
-            def _drop(st=st):
-                me = st.data
-                bpy.data.objects.remove(st)
-                bpy.data.meshes.remove(me)
-            undo.append(_drop)
+        def _drop(st=st):
+            me = st.data
+            bpy.data.objects.remove(st)
+            bpy.data.meshes.remove(me)
+        undo.append(_drop)
         vl.update()
         fd, tmp = tempfile.mkstemp(suffix=".glb")
         os.close(fd)
@@ -854,7 +1013,9 @@ def cell_glb(scene, a):
     except X.GlbError as e:
         return None, f"Blender's glTF exporter wrote no cell skin: {e}"
     X.order_animations(js, tracks)
-    X.unnest_from_joints(js)
+    err = keep_joints(js, binb, CELL_BONES, GAME_NAME)       # (root / the shot camera: the parent's glb)
+    if err:
+        return None, f"the cell glb: {err}"
     lack = reorder_joints(js, binb, CELL_JOINTS)
     if lack:
         return None, f"the cell glb lacks the joint(s) {', '.join(lack)}"
@@ -863,7 +1024,7 @@ def cell_glb(scene, a):
     want = [X.anim_name(t) for t in tracks]
     if got != want:
         return None, (f"cell animation(s) {', '.join(w for w in want if w not in got) or '(order)'} not exported "
-                      "(an empty or muted track on the cell rig?)")
+                      "(an empty or muted track?)")
     for an in js["animations"]:
         an["name"] = cell_anim_name(n, an["name"])
     js["buffers"][0]["byteLength"] = len(binb) + (-len(binb) % 4)
@@ -875,9 +1036,9 @@ def measure_ends(scene, a):
     frame and the tracks' solo as they were."""
     from . import custom_actors as CA
     from .export.actors_export import anim_name
-    rig = cell_rig(a)
-    ad = rig.animation_data if rig is not None else None
-    if ad is None or "main" not in rig.pose.bones:
+    arm = rig(a)
+    ad = arm.animation_data if arm is not None else None
+    if ad is None or "main" not in arm.pose.bones:
         return {}
     tr = [(x, ad.nla_tracks.get(x)) for x in CA.export_tracks(a)]
     tr = [(x, t) for x, t in tr if t is not None and t.strips]
@@ -895,7 +1056,7 @@ def measure_ends(scene, a):
             t.is_solo = True
             _f0, f1 = CA.track_range(t)
             scene.frame_set(int(math.floor(f1)), subframe=f1 - math.floor(f1))
-            out[anim_name(x)] = game_point(rig.pose.bones["main"].head)
+            out[anim_name(x)] = game_point(arm.pose.bones["main"].head)
             t.is_solo = False
     finally:
         for t in ad.nla_tracks:
@@ -938,9 +1099,9 @@ def export_cell(scene, a, glb_only=False):
 # ── operators / panel (OpenGOAL Actors tab) ─────────────────────────────────
 
 class OG_OT_CaCellRig(bpy.types.Operator):
-    """Make the cell rig: the fuel cell's skeleton at the game's rest pose (animate main: the cell; its Open /
-    close value slides the shell), a rough cell to see it, and the parent rig (a still root; Make Camera Rig adds
-    the shot's camera)"""
+    """Make the cell rig (the actor's armature): a still root and the fuel cell's skeleton at the game's rest pose
+    (animate main: the cell; its Open / close value slides the shell), a rough cell to see it. Add Camera adds the
+    shot's camera bone to it"""
     bl_idname = "og.ca_cell_rig"
     bl_label = "Make Cell Rig"
     bl_options = {"REGISTER", "UNDO"}
@@ -963,27 +1124,8 @@ class OG_OT_CaCellRig(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class OG_OT_CaCellSync(bpy.types.Operator):
-    """Give each rig the other's tracks it lacks (same name and frames): the cell's animations need their
-    parent's (and the other way round)"""
-    bl_idname = "og.ca_cell_sync"
-    bl_label = "Sync Cell Tracks"
-    bl_options = {"REGISTER", "UNDO"}
-
-    def execute(self, ctx):
-        from .custom_actors import active
-        a = active(ctx.scene)
-        if a is None or cell_rig(a) is None or a.armature is None:
-            self.report({"ERROR"}, "Make Cell Rig first")
-            return {"CANCELLED"}
-        p, c = sync_tracks(a)
-        self.report({"INFO"}, f"Added {len(p)} parent track(s), {len(c)} cell track(s)")
-        return {"FINISHED"}
-
-
 class OG_OT_CaCellKeyOpen(bpy.types.Operator):
-    """Set the shell's Open / close value and key it at this frame (in the cell rig's active action / tweaked
-    track)"""
+    """Set the shell's Open / close value and key it at this frame (in the rig's active action / tweaked track)"""
     bl_idname = "og.ca_cell_key_open"
     bl_label = "Key Open / Close"
     bl_options = {"REGISTER", "UNDO"}
@@ -992,11 +1134,12 @@ class OG_OT_CaCellKeyOpen(bpy.types.Operator):
     def execute(self, ctx):
         from .custom_actors import active
         a = active(ctx.scene)
-        rig = cell_rig(a) if a is not None else None
-        if rig is None:
+        arm = rig(a)
+        if arm is None or OPEN_PROP not in arm.keys():
+            self.report({"ERROR"}, "Make Cell Rig first")
             return {"CANCELLED"}
-        rig[OPEN_PROP] = float(self.value)
-        rig.keyframe_insert(f'["{OPEN_PROP}"]')
+        arm[OPEN_PROP] = float(self.value)
+        arm.keyframe_insert(f'["{OPEN_PROP}"]')
         return {"FINISHED"}
 
 
@@ -1020,25 +1163,29 @@ class OG_PT_CaCell(_tab(), bpy.types.Panel):
         from . import custom_actors as CA
         a = CA.active(ctx.scene)
         l = self.layout
-        rig = cell_rig(a)
-        l.operator("og.ca_cell_rig", icon="ARMATURE_DATA",
-                   text="Make Cell Rig" if rig is None or not rig_ok(rig) else "Repair Cell Rig")
+        arm = rig(a)
+        made = has_cell_bones(arm) and cell_rig(a) is None
+        l.operator("og.ca_cell_rig", icon="ARMATURE_DATA", text="Repair Cell Rig" if made else "Make Cell Rig")
+        if not made:
+            return
         pb = CA.camera_bone(a)
         l.operator("og.ca_camera_rig", icon="OUTLINER_OB_CAMERA",
                    text="Add Camera (Make Camera Rig)" if pb is None else "Repair Camera Rig")
-        if rig is not None:
-            r = l.row(align=True)
-            if OPEN_PROP in rig.keys():
-                r.prop(rig, f'["{OPEN_PROP}"]', text="Open / close", slider=True)
-            r.operator("og.ca_cell_key_open", text="", icon="KEYFRAME").value = float(rig.get(OPEN_PROP, 1.0))
-            l.operator("og.ca_cell_sync", icon="FILE_REFRESH")
+        r = l.row(align=True)
+        if OPEN_PROP in arm.keys():
+            r.prop(arm, f'["{OPEN_PROP}"]', text="Open / close", slider=True)
+        r.operator("og.ca_cell_key_open", text="", icon="KEYFRAME").value = float(arm.get(OPEN_PROP, 1.0))
         g = l.column(); g.enabled = False; g.scale_y = 0.7
-        g.label(text="Animate the cell rig's 'main' bone (the cell); each NLA track", icon="INFO")
-        g.label(text="is an animation, the parent rig's track of that name its camera", icon="BLANK1")
-        g.label(text="Open / close: 0 closed .. 1 open (the shell's pieces slide out)", icon="BLANK1")
-        g.label(text="Plays from the giving actor (or a Cell animation actor):", icon="BLANK1")
-        g.label(text="the rigs' origin; the cell stays where 'main' ends", icon="BLANK1")
+        g.label(text=f"Animate the one rig '{arm.name}' (Pose Mode):", icon="INFO")
+        g.label(text="  'main': the cell's path (move / turn it)", icon="BLANK1")
+        g.label(text="  Open / close (key it above): 0 closed .. 1 open", icon="BLANK1")
+        g.label(text="  'camera' (Add Camera): the shot while it plays" if pb is not None
+                else "  no camera: the game's camera stays (Add Camera)", icon="BLANK1")
+        g.label(text="  root, prejoint, the pieces, orbit, cell-camera: leave them", icon="BLANK1")
+        g.label(text="Each NLA track of the rig is an animation (Animations panel)", icon="BLANK1")
+        g.label(text="Plays from the giving actor (or a Cell animation actor);", icon="BLANK1")
+        g.label(text="the cell stays where 'main' ends", icon="BLANK1")
         g.label(text=f"Pick '{CA.clean(a.name)}' in an actor's Cell animation", icon="BLANK1")
 
 
-CLASSES = (OG_OT_CellPick, OG_OT_CaCellRig, OG_OT_CaCellSync, OG_OT_CaCellKeyOpen, OG_PT_CaCell)
+CLASSES = (OG_OT_CellPick, OG_OT_CaCellRig, OG_OT_CaCellKeyOpen, OG_PT_CaCell)

@@ -641,6 +641,11 @@ def _export_one(scene, a, glb_only=False, checked=False):
     why = _missing_geometry(data, expect)
     if why:
         return f"Blender's glTF exporter wrote no geometry for {name}: {why}; see Blender's console (Window > Toggle System Console)"
+    if a.template == "cell":                              # the one rig: the parent's joints only (root, camera)
+        from .. import cell as _cell
+        data, why = _cell.parent_glb(data)
+        if why:
+            return f"{name}: {why}"
     data, joints, sj = post_process(data, anims, CA.bone_fix_on(scene), coll_bones,
                                     [(b, c) for _o, b, c, _r in sph], extras)
     # a Cell animation's parent animations: <name>-<name>-<anim> (the cell's: fuel-cell-<name>-<anim>, cell.py)
@@ -709,8 +714,13 @@ def _camera_stub(scene, a, objs):
         return None
     if any(o.type == "MESH" and any(m.type == "ARMATURE" and m.object == arm for m in o.modifiers) for o in objs):
         return None
-    # (a Cell animation's parent rig: on its camera bone, else its root)
-    bone = CA.CAM_BONE if CA.CAM_BONE in arm.data.bones else arm.data.bones[0].name
+    # (a Cell animation's rig: on its camera bone, else its root: the parent glb's joints)
+    if CA.CAM_BONE in arm.data.bones:
+        bone = CA.CAM_BONE
+    elif a.template == "cell" and "root" in arm.data.bones:
+        bone = "root"
+    else:
+        bone = arm.data.bones[0].name
     h = arm.data.bones[bone].head_local
     me = bpy.data.meshes.new("og-camera-stub")
     me.from_pydata([h, h + Vector((0.001, 0, 0)), h + Vector((0, 0.001, 0))], [], [(0, 1, 2)])

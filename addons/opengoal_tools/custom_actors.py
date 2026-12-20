@@ -7,8 +7,9 @@ export (export/actors_export.py) writes custom_assets/jak1/models/custom_levels/
 its custom_models and its <name>-ag.go in the .gd. Templates: Art group (no code: the game's
 viewer process shows it playing its first animation), Basic actor (generated code), Camera
 animation (a 'camera' bone: pickable in the pov-camera choices, pov.py; a level that plays it
-loads it like a placed one), Cell animation (cell.py: a parent rig + the fuel cell's rig, two art groups
-<name> and <name>-cell; pickable in the actors' cell animation choices).
+loads it like a placed one), Cell animation (cell.py: one rig with root, the shot camera and the fuel
+cell's bones, split by the export into two art groups <name> and <name>-cell; pickable in the actors'
+cell animation choices).
 
 OpenGOAL v0.3.6+ binds each vertex to the bone before its own (PR #4371): the export counters it
 on the exported file (Bone index fix, Build Settings).
@@ -850,8 +851,8 @@ class OGCustomActor(bpy.types.PropertyGroup):
     armature: PointerProperty(type=bpy.types.Object, name="Armature", poll=_armature_poll,
                               description="The skeleton (none: one fixed joint)")
     cell_rig: PointerProperty(type=bpy.types.Object, name="Cell rig", poll=_armature_poll,
-                              description="Cell animation template: the fuel cell's skeleton (Make Cell Rig), exported "
-                                          "as the <name>-cell art group")
+                              description="Cell animation template, first (two-rig) dev version only: its second rig, "
+                                          "merged into the armature by Make Cell Rig (cell.py)")
     anims: CollectionProperty(type=OGCustomActorAnim)
     anim_index: IntProperty()
     use_variants: BoolProperty(name="Use variants", default=False, update=_use_variants_changed,
@@ -1998,7 +1999,10 @@ def _body_checks(scene, a):
             acts = ([(ad.action, getattr(ad, "action_slot", None))] if ad and ad.action else []) + [
                 (s.action, getattr(s, "action_slot", None)) for t in (ad.nla_tracks if ad else ())
                 for s in t.strips if s.action]
-            if any(not fc.data_path.startswith("pose.") for act, slot in acts for fc in fcurves(act, slot)):
+            # (a Cell animation's rig keys its Open / close value: the drivers bake it into the cell's glb)
+            free = {'["og_cell_open"]'} if a.template == "cell" and o == arm else set()
+            if any(not fc.data_path.startswith("pose.") and fc.data_path not in free
+                   for act, slot in acts for fc in fcurves(act, slot)):
                 out.append((f"'{o.name}' itself is animated: only bones may be (the build crashes)", True))
                 break
         if not [x for x in a.anims if x.include] and a.template not in ("camera", "water", "cell"):
