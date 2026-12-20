@@ -104,7 +104,7 @@ letters) and the **Effective Nick**.
 | **Mood Function** | The update-mood function run every frame. **Same as mood** (default), a vanilla one, or **Custom**; the button next to it picks one of this .blend's mood functions. Warnings under it: a slot used both by the mood's time of day and an effect, or a Light switch / Cave Crystal slot the function doesn't drive. |
 | **Ocean** | The ocean drawn with the level: **None** (default; a neighbour level's ocean still shows), **Village 1**, **Village 2**, **Sunken**, **Custom** (the button next to it picks one of this file's ocean maps) or **Hidden** (no ocean in this level, not even a neighbour's). Warnings under it: no water volume, level past the ocean grid, map missing. See [Oceans](oceans.md). |
 | **Sun Fade** | How much of the sun is drawn (0 to 1). |
-| **Sky** | The vanilla level whose sky is drawn. **None (no sky)** for caves and interiors. **Custom**: type a level name. |
+| **Sky** | The vanilla level whose sky is drawn. **None (no sky)** for caves and interiors. **Custom**: type a level name, or pick one from the field's list of known levels (this .blend's, the project's, the installed and the game's, as for [Respawn Loads](level-flow.md#respawn-loads)). |
 | **Texture Remap** | The vanilla level whose texture remap table and texture pages the level uses. Things drawn with the game's generic textures need it: Flut Flut eyes, water, dark eco pools, dying enemies. Use **None** for a level loaded at the same time as another custom level (two loaded levels sharing one crash). See [Geometry](geometry.md#textures). |
 | **Edit Mood** / **Make a Custom Mood** | Your own fog and actor light: **Edit Mood** opens the level's custom mood in the Moods panel; **Make a Custom Mood** copies the level's current mood (same look) and uses it. See [Moods](moods.md). A file that used the old **Override Mood Fog** shows **Convert to a Custom Mood** (same look). |
 
@@ -182,7 +182,8 @@ vanilla value if you had set one before).
 | **Quit To Menu Checkpoint** | Where **Quit** in the pause menu goes | `title-start` the title screen |
 | **Discord RPC Status** | The text Discord shows while playing your mod | "Playing Jak and Daxter: The Precursor Legacy™" |
 
-The checkpoint fields suggest this .blend's checkpoints (`<level>-<name>`) and the game's. The boot modes of Build &
+The checkpoint fields suggest this .blend's checkpoints (`<level>-<name>`), the other .blends' of the project (as they
+were last exported: the project file keeps them), the installed custom levels' and the game's. The boot modes of Build &
 Play are explained in [Build & Play](build-and-play.md).
 
 ### The project file
