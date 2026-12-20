@@ -43,6 +43,25 @@ What is that issue exactly about and should it be resolved within the addon? May
 
 ---
 
+## Sort & Clean collection options
+Right of the ´Sort & Clean´ button in `Level/collection` Have another button to change settings for the Sort & clean:
+- `Geometry` Checkbox, on by default. If off, ignores geometry while sorting & cleaning.
+- `Spawns` Same for checkpoints 
+- `Triggers` Same for triggers 
+- `Spawnable` Same for spawnable
+- `Preview mesh` Same for Preview mesh
+- `Waypoints` Same for waypoints/curves
+- `Cameras` Same for cameras 
+- `Paths` Same for paths 
+- `NavMeshes` Same for NavMesh 
+- And any other category I might be forgetting
+- `Don't sort from disabled collections` Checkbox, on by default. If on, the sort & clean doesn't touch objects that are inside of disabled for export collections
+- `Don't sort into disabled collections` Checkbox, off by default. If on, the sort & clean doesn't place objects that  inside of disabled for export collections
+  - `preview mesh` collection is set to being disabled for export by default at the moment, which is a relic from before the level geometry had its own export. This isn't needed anymore and with those settings, would mean preview mesh might not get sorted and cleaned. So preview mesh can be removed from the "disable export" by default unless that has some other impact I'm not aware?
+- `Objects outside of levels` off by default, if on, the sort & clean will also take objects that are not part of any level in the blend file. This should have a warning when turned on because people might have a lot of things outside of their levels they don't want to be sorted inside of the level.
+
+---
+
 ## Custom Cell animations
 Lot of actors have cell animations that come out at the end. Being able to create custom one of those would be pretty nice. I'm guessing they work in a similar way to pov-camera animations. It could be added in a similar way to those as a custom actor template. There should also be ways to open/close the cell as a lot of those animation do so. I'm unaware of how they works specifically so there'll need to be a bit of research. 
 Once these are made, they should become available for actors that have a choice of cell animations. Such as race-rings and others, the same way custom pov-camera animations are.
