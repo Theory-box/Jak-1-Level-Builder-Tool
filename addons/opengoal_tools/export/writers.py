@@ -66,7 +66,8 @@ def level_info_re(name):
     """A level's own level-info.gc entry: its (define <name> ...) up to its (cons! *level-load-list* '<name>),
     never running into another define (so 'foo' doesn't match 'foo-b' or eat the entries between them)."""
     n = re.escape(name)
-    return re.compile(rf"\n\(define {n}\s(?:(?!\n\(define ).)*?\n\(cons! \*level-load-list\* '{n}\)\n", re.DOTALL)
+    return re.compile(rf"\n\(define {n}\s(?:(?!\n\(define ).)*?\n\(cons! \*level-load-list\* '{n}\)[ \t]*(?:\n|\Z)",
+                      re.DOTALL)                       # (\Z: the file's last entry without a newline after it)
 
 def place_level_info(txt, name, block):
     """level-info.gc text with level `name`'s entry set to block: replaced where it is (a single level's export
