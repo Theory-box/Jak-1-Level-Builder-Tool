@@ -205,11 +205,11 @@ def _links(objs):
             for d in ("fwd", "bwd"):
                 b[f"{d}_cmd"] = str(getattr(o, f"og_lb_{d}_cmd", "none") or "none")
                 for i in (0, 1):
-                    b[f"{d}_lev{i}"] = _cp_level_value(o, f"og_lb_{d}_lev{i}", f"og_lb_{d}_lev{i}_custom")
+                    b[f"{d}_lev{i}"] = _cp_level_value(o, f"og_lb_{d}_level{i}")
             bs.append(b)
         elif o.type == "EMPTY" and o.name.startswith("CHECKPOINT_") and not o.name.endswith("_CAM"):
-            sp.append({"cp_lev0": _cp_level_value(o, "og_cp_lev0", "og_cp_lev0_custom"),
-                       "cp_lev1": _cp_level_value(o, "og_cp_lev1", "og_cp_lev1_custom")})
+            sp.append({"cp_lev0": _cp_level_value(o, "og_cp_level0"),
+                       "cp_lev1": _cp_level_value(o, "og_cp_level1")})
     return bs, sp
 
 

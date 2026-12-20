@@ -188,7 +188,9 @@ class OG_PT_LevelSettings(Panel):
             body.prop(s, "sun_fade", slider=True)
             body.prop(props, "sky_source")
             if props.sky_source == "custom":
-                body.prop(s, "sky_custom")
+                body.prop(s, "sky_custom")              # (a list of the known levels, any text: level_pick.py)
+                from ..level_pick import draw_note
+                draw_note(body, ctx.scene, s, "sky_custom")
             body.prop(props, "texture_source")
             hint = body.column(); hint.enabled = False; hint.scale_y = 0.7
             hint.label(text="Texture remap: Flut Flut eyes, water, dark eco pools,", icon="INFO")

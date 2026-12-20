@@ -254,19 +254,20 @@ def _draw_continue_settings(layout, sel, scene):
     death. lev0/lev1 = up to two resident levels; disp0/disp1 = displayed or
     load-only.
     """
+    from ..level_pick import draw_note, PLACEHOLDER
     box = layout.box()
     box.label(text="Respawn Loads", icon="FILE_REFRESH")
+    # level text fields: a list of the known levels, any text works (level_pick.py)
     row = box.row(align=True)
-    row.prop(sel, "og_cp_lev0", text="")
+    row.prop(sel, "og_cp_level0", text="", placeholder=PLACEHOLDER["cp0"])
     row.prop(sel, "og_cp_disp0", text="")
-    if sel.og_cp_lev0 == "custom":
-        box.prop(sel, "og_cp_lev0_custom", text="Name 0")
+    draw_note(box, scene, sel, "og_cp_level0")
     row = box.row(align=True)
-    row.prop(sel, "og_cp_lev1", text="")
+    row.prop(sel, "og_cp_level1", text="", placeholder=PLACEHOLDER["cp1"])
     row.prop(sel, "og_cp_disp1", text="")
-    if sel.og_cp_lev1 == "custom":
-        box.prop(sel, "og_cp_lev1_custom", text="Name 1")
-    box.prop(sel, "og_cp_vis_nick")
+    draw_note(box, scene, sel, "og_cp_level1")
+    box.prop(sel, "og_cp_vis_nick", placeholder="this level's nickname")
+    draw_note(box, scene, sel, "og_cp_vis_nick", nick=True)
 
     # Advanced — collapsible subpanel (layout.panel is Blender 4.1+).
     if hasattr(layout, "panel"):
@@ -355,24 +356,27 @@ def _draw_selected_load_boundary(layout, sel, scene):
     hint = box.row(); hint.enabled = False
     hint.label(text="Edge/polyline = wall · flat face + Closed = area", icon="INFO")
 
+    from ..level_pick import draw_note, PLACEHOLDER
+
     def _dir(title, prefix):
         b = layout.box()
         b.label(text=title)
         b.prop(sel, prefix + "_cmd", text="")
         cmd = getattr(sel, prefix + "_cmd", "none")
+        # level text fields: a list of the known levels, any text works (level_pick.py)
         if cmd in ("load", "display", "force-vis"):
-            b.prop(sel, prefix + "_lev0", text="Level 0")
-            if getattr(sel, prefix + "_lev0") == "custom":
-                b.prop(sel, prefix + "_lev0_custom", text="Name 0")
+            b.prop(sel, prefix + "_level0", text="Level 0", placeholder=PLACEHOLDER["lb"])
+            draw_note(b, scene, sel, prefix + "_level0")
         if cmd == "load":
-            b.prop(sel, prefix + "_lev1", text="Level 1")
-            if getattr(sel, prefix + "_lev1") == "custom":
-                b.prop(sel, prefix + "_lev1_custom", text="Name 1")
+            b.prop(sel, prefix + "_level1", text="Level 1", placeholder=PLACEHOLDER["lb"])
+            draw_note(b, scene, sel, prefix + "_level1")
         if cmd == "display":
             b.prop(sel, prefix + "_disp", text="Mode")
-        if cmd in ("vis", "checkpt"):
-            b.prop(sel, prefix + "_name",
-                   text="Nick" if cmd == "vis" else "Continue")
+        if cmd == "vis":
+            b.prop(sel, prefix + "_name", text="Nick", placeholder="this level's nickname")
+            draw_note(b, scene, sel, prefix + "_name", nick=True)
+        elif cmd == "checkpt":
+            b.prop(sel, prefix + "_name", text="Continue")
     _dir("Forward (wall: cross +normal · area: going down)", "og_lb_fwd")
     _dir("Backward (wall: cross -normal · area: going up)",  "og_lb_bwd")
     hint = layout.column(align=True); hint.enabled = False
