@@ -113,3 +113,7 @@ Questions and feedback: the [OpenGOAL Discord](https://discord.gg/VZbXMHXzTv).
 - Planned work: [`community-feedback/ToDo ordered List.md`](community-feedback/ToDo%20ordered%20List.md).
 
 **Made by** [Theory-box](https://github.com/Theory-box) and [Kuitar5](https://github.com/Kuitar5).
+
+## License
+
+[ISC](LICENSE), the same license as the [OpenGOAL project](https://github.com/open-goal/jak-project).
