@@ -569,7 +569,42 @@ def _old_nav_cases(txt):
             out.append(cur)
         elif cur is not None:
             cur[2].append(line)
-    return [(lv, aid, "\n".join(lines)) for lv, aid, lines in out]
+    out = [(lv, aid, _cut_case("\n".join(lines))) for lv, aid, lines in out]
+    return [x for x in out if x[2]]
+
+
+def _cut_case(text):
+    """A kept case up to where its own parentheses close (; comments, strings and #| |# skipped). An entity.gc
+    an older version left with two blocks (the first without its END marker) had the second block's header
+    (BEGIN comment, defun, case) swallowed into the last case: kept as is, every build wrote it back and GOALC
+    stopped on two lt-aid-nav-setup. Unclosed: dropped (logged)."""
+    depth, i, n, started = 0, 0, len(text), False
+    while i < n:
+        c = text[i]
+        if c == ";":
+            j = text.find("\n", i)
+            i = n if j < 0 else j
+            continue
+        if text.startswith("#|", i):
+            j = text.find("|#", i + 2)
+            i = n if j < 0 else j + 2
+            continue
+        if c == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            i = j + 1
+            continue
+        if c == "(":
+            depth += 1
+            started = True
+        elif c == ")":
+            depth -= 1
+            if started and depth == 0:
+                return text[:i + 1]
+        i += 1
+    log("[navmesh] WARNING: an old entity.gc nav-mesh case wasn't closed: dropped")
+    return ""
 
 
 def patch_entity_gc(navmesh_actors, scene=None, levels=None):

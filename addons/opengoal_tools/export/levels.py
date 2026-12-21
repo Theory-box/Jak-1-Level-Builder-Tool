@@ -46,6 +46,25 @@ def _in_game_gd(f):
         return True
 
 
+def _ag_in_game(g):
+    """An actor's own art group left out of its level: only the vanilla GAME.CGO ones (their skeleton groups
+    find them in the default level) and the add-on's moved shared files. An art group a mod's game.gd loads
+    (mod-base keeps the flutflut / zoomer loaded) still goes in the level: initialize-skeleton looks the art
+    group up in the actor's own level (process-drawable.gc) unless its skeleton group is texture-level 2, so
+    without a copy there the flutflut calls loado(flut-saddle-ag) and crashes ('dummy-19 bad')."""
+    from .shared_code import moved
+    if g in moved():
+        return True
+    if "+0-ag" in g:                         # (linked animations, e.g. eichar-flut+0-ag: linked into their master
+        return _in_game_gd(g)                # art group once, by GAME.CGO; a level copy would link them twice)
+    if g not in GAME_GD_FILES:
+        return False
+    try:
+        return bool(bpy.context.scene.og_props.og_ignore_game_gd)
+    except Exception:
+        return True
+
+
 def needed_ags(actors):
     """Entity-own art groups (the visible mesh/skel for each actor).
 
@@ -62,7 +81,7 @@ def needed_ags(actors):
         vag = a.get("art_group")
         ags = (list(vag) if isinstance(vag, list) else [vag]) if vag else ETYPE_AG.get(a.get("_db_etype") or a["etype"], [])
         for g in ags:
-            if g and g not in seen and not _in_game_gd(g):
+            if g and g not in seen and not _ag_in_game(g):
                 seen.add(g); r.append(g)
     return r
 
