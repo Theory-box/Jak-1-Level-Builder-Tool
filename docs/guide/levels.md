@@ -129,7 +129,7 @@ letters) and the **Effective Nick**.
 | **Part File Name** | The name of the level part file the add-on writes for the level's own particles, in the same folder and listed in the level's `.gd` and `game.gp` (see [Particles](particles.md)). Blank (default): `<level>-part`. Set it when you have your own `<level>-part.gc`, so the add-on never writes over it or deletes it. A name that is another file of the level (`<level>`, `<level>-obs`, `<level>-nav`, the **Object File Name**) or one of the game's files isn't used (a red line says so). When the file the add-on would write exists and it didn't write it, a red line says *wasn't written by the addon: the level's particles overwrite it*. |
 | **Bounding Sphere** | An empty (sphere) whose position and size are the level's bounding sphere. The game uses it to find the level you are nearest to, which blends the mood and sky between levels. Empty: computed from the checkpoints. |
 | **First particle id** / **First particle group id** | Where the level's own particle ids start (race rings, edited actors, this .blend's groups in no part file and the copies of the game's groups, see [Particles](particles.md#ids-and-the-project-file)). **0** (default): a free block above the game's (ids 2969-3583, groups 709-1023, or up to the project's table sizes), the same as at the last export while it stays free. The ranges are kept in the [project file](#the-project-file), so levels of this and other .blends get different ones. A set id that overlaps another level's or is out of range stops the export. |
-| **Base Actor ID** | The first actor ID of the level. Must be different for every custom level (to avoid "ghost" actors). New levels get the highest one + 1000. |
+| **Base Actor ID** | The level's actors get the ids Base Actor ID + 1, + 2 ... Each level needs its own range, above the game's own actors' ids (326-24579): see [Actor ids](#actor-ids). New levels get the next free range of the [project](#the-project-file), 25000 or more. |
 | **Level nick in actor names** | Exported actor names start with the vis nickname (`<nick>-babak-0`) so they can't clash with vanilla actors or other loaded levels. On by default. |
 | **Commands** | **Load Commands** and **Alt Load Commands**: commands run when the level loads, one per row without the brackets (`special "med-res-level-1" #t`). **Priority**: which of two loaded levels is the main one (lower wins; vanilla 100). **Wait For Load**: show the level only when it is fully loaded. |
 | **Always Include** | Adds the content of a text (Text Editor) to the level on every export, for things no actor in the .blend brings. See below. |
@@ -168,6 +168,27 @@ your file:
 1. Type another name in **Object File Name** (for example `my-level-gen`). The add-on writes that file instead.
 2. Add your own file to the build with **Always Include**: its `.o` in `gd` (`"my-level-obs.o"`) and its
    `game.gp` line in `goal_src` (`["levels/my-level/my-level-obs.gc", "process-drawable"]`).
+
+#### Actor ids
+
+The game keeps each actor's saved state (a task done, a crate opened, a collectable picked up) by its actor id, and
+gives it back to any actor with the same id when a level loads. The game's own actors use the ids **326-24579**, and
+village1 / beach load at boot: a custom actor with one of those ids gets that vanilla actor's state (race rings that
+never appear, crates already open, collectables gone ...).
+
+New levels get a Base Actor ID of **25000** or more: the next free range of this .blend and the
+[project file](#the-project-file). Levels made before (the old default was 10000; a level without one counts as
+10000) keep their ids, since save files made with them use them. For such a level:
+
+- the Level Audit, the grey ⚠ count next to **Export & Compile** and **Others** (under **Base Actor ID**) say
+  *Actor ids N..M overlap the game's own actors' ids (326-24579): the game's saved state of those actors (tasks,
+  crates, collectables) can override yours — Move to a free range*;
+- **Move to a free range** (under the warning, and in the ⚠ popup) sets the Base Actor ID to the next free range
+  above 24579 (this .blend's other levels and the project file's are kept clear). It asks first: the actors' ids
+  change, so save files made with the old ids won't match them. Export the level again after.
+
+The warning can be turned off in [Developer Tools › Warning Settings](developer-tools.md#warning-settings)
+(**Actor ids overlap the game's own actors' ids**). Base Actor ID goes up to 1000000.
 
 ## Project Settings
 

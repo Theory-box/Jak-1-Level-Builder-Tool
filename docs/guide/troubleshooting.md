@@ -56,6 +56,7 @@ Nav-mesh fixes are on the [Enemies & nav-meshes](enemies-and-navmesh.md) page.
 | **no nav-mesh: it idles / notices Jak but can't pathfind** | A nav-enemy with no nav-mesh. It doesn't crash, but it can't chase or patrol. | Link a nav-mesh (see [Enemies & nav-meshes](enemies-and-navmesh.md)). |
 | **nav-mesh: N separate parts: enemies can't path from one to another** | The nav-mesh is in pieces that don't share edges. | Join the parts, or use one mesh per area on purpose. |
 | **nav-mesh: N jump area(s) not joining two walkable areas: enemies stop at them** | A jump area should link two walkable areas; this one doesn't. | Connect both sides of the jump area to walkable faces. |
+| **Actor ids N..M overlap the game's own actors' ids (326-24579): …** (the level's line, not an actor's) | The level's **Base Actor ID** gives its actors ids the game's own actors use; the game's saved state of those actors (tasks, crates, collectables) is put on yours. Levels made before 25000 became the default have it. | **Move to a free range** (in the popup or under **Base Actor ID**), then export again ([Levels › Actor ids](levels.md#actor-ids)). Save files made with the old ids won't match the actors. |
 | Actor-specific texts | Some actors have their own soft warnings, written in the database. Examples: **no Flut Flut egg linked: she only appears at her task's need-reward-speech (vanilla)**, **no Bird Lady (Beach) links this egg and Spill cell is off: its cell never comes**. | Do what the text says, or leave it. |
 
 ---
@@ -145,6 +146,7 @@ Run it before you share a level, and when the game crashes and you don't know wh
 | INFO **Particle file … is also used by vanilla …: if both levels are loaded at the same time, unloading one can break the other's particles.** | Only matters if your level is loaded next to that vanilla level. |
 | ERROR **…: This .blend's particles, but no group picked: the level doesn't build with it.** / **…: no part group '…' in this .blend: the level doesn't build with it.** | Pick the Particle Spawner's **Particle group** (see [Particles](particles.md)). |
 | WARNING **Part file '…' is used by levels … and …, which can be loaded together: when one unloads, the other's particles break. Give each level its own part file (recommended), or set the file to Always loaded.** | See [Particles › Part File](particles.md#part-file). The build goes on. |
+| WARNING **Actor ids N..M overlap the game's own actors' ids (326-24579): … (Level > Settings > Others)** | **Move to a free range** under **Base Actor ID** ([Levels › Actor ids](levels.md#actor-ids)). |
 | WARNING **N mesh(es) outside the Geometry collection aren't exported (…). Build & Play > Move to Geometry.** | Click **Move to Geometry** in Build & Play, or move them yourself (see [Geometry](geometry.md)). |
 | ERROR **'…': Top (X m) must be above Bottom (Y m). The boundary wall has zero or inverted height.** | Fix the load boundary's Top / Bottom (see [Volumes & triggers](volumes-and-triggers.md)). |
 | WARNING **Audit check '…' raised an unexpected error: …** | An add-on bug: please report it with the message. |
@@ -158,6 +160,7 @@ Run it before you share a level, and when the game crashes and you don't know wh
 | Level › Settings | **Level index N collides with another level** | Two levels (of this .blend or of another .blend of the [project](levels.md#the-project-file)) have the same **Level Index**. Give each a unique one (100 and up). |
 | Level › Settings | **Nickname '…' collides with another level** | Two levels (also of another .blend of the project) have the same 3-letter vis nickname. Set a unique **Vis Nickname**. |
 | Level › Settings | **'…' already has level files (another .blend?): exporting overwrites them** | Another level with this name was exported before. Rename yours unless you mean to replace it. |
+| Level › Settings › Others | **Actor ids N..M overlap the game's own actors' ids (326-24579)** (red, under **Base Actor ID**) | The game's saved state of its vanilla actors can override yours. **Move to a free range** (asks first: save files made with the old ids won't match) ([Levels › Actor ids](levels.md#actor-ids)). |
 | Level › Settings › Others | **….gc wasn't written by the addon: exporting overwrites it** | The level's object file exists and is yours (or another tool's). Give the add-on's file another **Object File Name** and add yours with Always Include (see [Your own object file](levels.md#your-own-object-file)). |
 | Level › Settings › Others | **….gc is another file of the level: …-obs.gc is used** | **Object File Name** can't be `<level>`, `<level>-part`, `<level>-nav` or the **Part File Name**: pick another name. |
 | Level › Settings › Others | **….gc wasn't written by the addon: the level's particles overwrite it** | The level's part file exists and is yours (or another tool's). Give the add-on's part file another **Part File Name** (see [Levels › Others](levels.md#others)). Without particles of its own the level leaves it alone. |
@@ -335,6 +338,11 @@ A: They need a matching **Texture source** in **Level › Settings › Visuals**
 **Q: Enemies stand around and don't chase me.**  
 A: They need a nav-mesh (grey ⚠ **no nav-mesh**), or their nav-mesh is in separate parts. See
 [Enemies & nav-meshes](enemies-and-navmesh.md).
+
+**Q: Race rings never appear, crates are already open, collectables are gone (in a fresh game too).**  
+A: The level's actor ids are in the game's own range (326-24579), so vanilla actors' saved state is put on yours.
+Click **Move to a free range** under **Level › Settings › Others › Base Actor ID** and export again
+([Levels › Actor ids](levels.md#actor-ids)).
 
 **Q: Launch Game hangs at "Waiting for version...".**  
 A: Raise **Developer Tools › Addon Settings › GK Boot Wait (s)**.

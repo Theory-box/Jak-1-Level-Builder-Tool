@@ -204,6 +204,7 @@ level. The settings are saved in the .blend.
 | **Ocean map not found / not exported** | red |
 | **Ocean: no water volume** | grey |
 | **Ocean: level past the ocean grid** | grey |
+| **Actor ids overlap the game's own actors' ids** | grey |
 
 The red (required) types are shown in red, marked *(required)*: ignoring them hides problems that can crash the
 game or break the build. What each warning means: [Troubleshooting](troubleshooting.md#warning-counts-red-and-grey-).
