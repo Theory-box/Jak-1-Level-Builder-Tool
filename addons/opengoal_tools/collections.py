@@ -843,7 +843,10 @@ def _get_base_id_live(self):
 def _set_base_id_live(self, value):
     col = _active_level_col(bpy.context.scene) if bpy.context else None
     if col is not None:
-        col["og_base_id"] = max(1000, min(60000, int(value)))
+        from .actor_ids import BASE_ID_MIN, BASE_ID_MAX
+        col["og_base_id"] = max(BASE_ID_MIN, min(BASE_ID_MAX, int(value)))
+        from .required import mark_dirty
+        mark_dirty()                # (the level's actor id warning)
 
 
 def _get_level_index_live(self):

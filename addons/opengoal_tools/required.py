@@ -46,6 +46,8 @@ WARNING_TYPES = (
     ("ocean_map", "Ocean map not found / not exported", True),
     ("ocean_no_water", "Ocean: no water volume", False),
     ("ocean_past_grid", "Ocean: level past the ocean grid", False),
+    # Level settings > Others > Base Actor ID (actor_ids.py)
+    ("aid_vanilla", "Actor ids overlap the game's own actors' ids", False),
 )
 
 
@@ -517,11 +519,16 @@ class OG_OT_RequiredLevelPopup(bpy.types.Operator):
             layout.label(text="Soft warnings: these work, but do less than they could", icon="ERROR")
             for name, items in by_actor.items():
                 box = layout.box()
-                op = box.row().operator("og.select_and_frame", text=name, icon="RESTRICT_SELECT_OFF")
-                op.obj_name = name
+                if any(m.get("level") for m in items):           # (level-wide: no object to select)
+                    box.label(text=name, icon="OUTLINER_COLLECTION")
+                else:
+                    op = box.row().operator("og.select_and_frame", text=name, icon="RESTRICT_SELECT_OFF")
+                    op.obj_name = name
                 col = box.column(align=True); col.scale_y = 0.8
                 for m in items:
                     col.label(text=m["label"], icon="DOT")
+                    if m.get("type") == "aid_vanilla":
+                        box.operator("og.level_move_aid_range", text="Move to a free range", icon="FORWARD")
             return
         layout.label(text="Click an actor to select it; its header warning fills the fields in", icon="INFO")
         for name, items in by_actor.items():
@@ -594,6 +601,15 @@ def _rebuild(scene):
         s = soft(o, scene, banks, senders, linked)
         if s:
             sres[o.name] = s
+    # level-wide: its actor ids in the game's own range (actor_ids.py)
+    from .collections import _active_level_col
+    from . import actor_ids as _aid
+    col = _active_level_col(scene)
+    n = sum(1 for o in objs if actor_etype(o))
+    text = _aid.level_warning(scene, col, n)
+    if text:
+        sres[_aid.level_key(col)] = [{"panel": "level", "type": _aid.WARNING_TYPE, "level": True, "label": text,
+                                      "range": _aid.id_range(_aid.base_id(col), n)}]
     _CACHE["by_actor"] = res
     _CACHE["soft"] = sres
     _CACHE["names"] = {o.name for o in objs}

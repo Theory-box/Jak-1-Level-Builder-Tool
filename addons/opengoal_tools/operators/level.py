@@ -20,6 +20,7 @@ from ..collections import (
 )
 from ..export import log, remove_level
 from .. import model_preview as _mp
+from ..actor_ids import NEW_LEVEL_BASE_MIN, BASE_ID_MIN, BASE_ID_MAX, next_free_base
 import re as _re
 
 from .misc import _flava_items_for_active
@@ -68,14 +69,6 @@ def _project_owner(scene, name):
         return _others_safe(scene)["levels"].get(name, ("",))[0]
     except Exception:
         return ""
-
-
-def _project_max_base():
-    try:
-        from ..project_file import _others_safe
-        return max([b for b, _n, _l in _others_safe(None)["aids"]] or [0])
-    except Exception:
-        return 0
 
 
 def _vanilla_level_names():
@@ -144,6 +137,11 @@ def _init_level_col(ctx, col, name, base_id, index, nick, texture_source):
     _set_blender_active_collection(ctx, col)
 
 
+_BASE_ID_DESC = ("First actor id - 1 (the level's actors: + 1, + 2 ...). Unique per level, above the game's own actors' "
+                 "ids (326-24579): the game's saved state of an actor with the same id overrides yours. Suggested: "
+                 "the next free range of the project")
+
+
 class OG_OT_CreateLevel(Operator):
     """Create a new level collection with default settings."""
     bl_idname   = "og.create_level"
@@ -152,8 +150,8 @@ class OG_OT_CreateLevel(Operator):
 
     level_name: StringProperty(name="Level Name", default="my-level",
                                description="Name for the new level (lowercase, dashes)")
-    base_id:    IntProperty(name="Base Actor ID", default=10000, min=1000, max=60000,
-                            description="Starting actor ID — must be unique per level")
+    base_id:    IntProperty(name="Base Actor ID", default=NEW_LEVEL_BASE_MIN, min=BASE_ID_MIN, max=BASE_ID_MAX,
+                            description=_BASE_ID_DESC)
     level_index: IntProperty(name="Level Index", default=100, min=1, max=10000,
                              description="Unique level-load-info :index. Must not collide with vanilla or other custom levels. Safe range: 100+")
     vis_nick:   StringProperty(name="Vis Nickname", default="",
@@ -163,16 +161,18 @@ class OG_OT_CreateLevel(Operator):
                                              "Level Settings). Use 'None' for levels streamed alongside another custom level")
 
     def invoke(self, ctx, event):
-        levels = _all_level_collections(ctx.scene)
-        if levels:
-            max_id = max([c.get("og_base_id", 10000) for c in levels] + [_project_max_base()])
-            self.base_id = max_id + 1000
+        if _all_level_collections(ctx.scene):
             self.level_name = "new-level"
+        self.base_id = next_free_base(ctx.scene)
         self.level_index = _next_free_level_index(ctx.scene)
         self.vis_nick = _suggest_unique_vis_nick(ctx.scene, self.level_name)
         return ctx.window_manager.invoke_props_dialog(self)
 
     def execute(self, ctx):
+        if not self.properties.is_property_set("base_id"):
+            self.base_id = next_free_base(ctx.scene)        # (run without its dialog: the next free range too)
+        if not self.properties.is_property_set("level_index"):
+            self.level_index = _next_free_level_index(ctx.scene)   # (and the next free index)
         ok = _validate_level(self, ctx.scene, self.level_name, self.level_index, self.vis_nick)
         if ok is None:
             return {"CANCELLED"}
@@ -198,7 +198,8 @@ class OG_OT_AssignCollectionAsLevel(Operator):
                                description="Existing collection to designate as a level")
     level_name: StringProperty(name="Level Name", default="my-level",
                                description="Level name (max 10 chars, lowercase with dashes)")
-    base_id:    IntProperty(name="Base Actor ID", default=10000, min=1000, max=60000)
+    base_id:    IntProperty(name="Base Actor ID", default=NEW_LEVEL_BASE_MIN, min=BASE_ID_MIN, max=BASE_ID_MAX,
+                            description=_BASE_ID_DESC)
     level_index: IntProperty(name="Level Index", default=100, min=1, max=10000,
                              description="Unique level-load-info :index. Must not collide with vanilla or other custom levels. Safe range: 100+")
     vis_nick:   StringProperty(name="Vis Nickname", default="",
@@ -208,10 +209,7 @@ class OG_OT_AssignCollectionAsLevel(Operator):
                                              "Level Settings). Use 'None' for levels streamed alongside another custom level")
 
     def invoke(self, ctx, event):
-        levels = _all_level_collections(ctx.scene)
-        if levels:
-            max_id = max([c.get("og_base_id", 10000) for c in levels] + [_project_max_base()])
-            self.base_id = max_id + 1000
+        self.base_id = next_free_base(ctx.scene)
         self.level_index = _next_free_level_index(ctx.scene)
         self.vis_nick = _suggest_unique_vis_nick(ctx.scene, self.level_name)
         return ctx.window_manager.invoke_props_dialog(self)
@@ -233,6 +231,8 @@ class OG_OT_AssignCollectionAsLevel(Operator):
             self.report({"ERROR"}, f"Collection '{self.col_name}' not found"); return {"CANCELLED"}
         if col.get("og_is_level", False):
             self.report({"ERROR"}, f"'{self.col_name}' is already a level"); return {"CANCELLED"}
+        if not self.properties.is_property_set("base_id"):
+            self.base_id = next_free_base(ctx.scene)        # (run without its dialog: the next free range too)
 
         ok = _validate_level(self, ctx.scene, self.level_name, self.level_index, self.vis_nick)
         if ok is None:
@@ -471,7 +471,8 @@ class OG_OT_EditLevel(Operator):
     bl_options  = {"REGISTER", "UNDO"}
 
     level_name:   StringProperty(name="Level Name", default="")
-    base_id:      IntProperty(name="Base Actor ID", default=10000, min=1000, max=60000)
+    base_id:      IntProperty(name="Base Actor ID", default=10000, min=BASE_ID_MIN, max=BASE_ID_MAX,
+                              description=_BASE_ID_DESC)   # (invoke: the level's own; a level without one: 10000)
     level_index:  IntProperty(name="Level Index", default=100, min=1, max=10000,
                               description="Unique level-load-info :index. Must not collide with vanilla or other custom levels. Safe range: 100+")
     vis_nick:     StringProperty(name="Vis Nickname", default="",
@@ -515,6 +516,47 @@ class OG_OT_EditLevel(Operator):
         # Update active_level reference since collection name changed
         ctx.scene.og_props.active_level = col.name
         self.report({"INFO"}, f"Level updated: '{name}' (ID {self.base_id}, index {self.level_index}, nick '{nick_clean}')")
+        return {"FINISHED"}
+
+
+class OG_OT_LevelMoveAidRange(Operator):
+    """Give the level's actors ids above the game's own (326-24579): its Base Actor ID becomes the next free range
+    of the project (this .blend's other levels, the project file's). The actors' ids change: save files made with the
+    old ids won't match them"""
+    bl_idname   = "og.level_move_aid_range"
+    bl_label    = "Move to a Free Range"
+    bl_options  = {"REGISTER", "UNDO"}
+
+    col_name: StringProperty(name="Level", description="The level collection (empty: the active level)")
+
+    def _col(self, ctx):
+        if self.col_name:
+            return next((c for c in _all_level_collections(ctx.scene) if c.name == self.col_name), None)
+        return _active_level_col(ctx.scene)
+
+    def invoke(self, ctx, event):
+        from ..actor_ids import base_id, actor_count, id_range
+        col = self._col(ctx)
+        if col is None:
+            self.report({"ERROR"}, "No level"); return {"CANCELLED"}
+        n = actor_count(col)
+        lo, hi = id_range(base_id(col), n)
+        nlo, nhi = id_range(next_free_base(ctx.scene, exclude=col), n)
+        return ctx.window_manager.invoke_confirm(
+            self, event, title="Move Actor Ids", confirm_text="Move",
+            message=f"'{level_name(col)}': actor ids {lo}..{hi} become {nlo}..{nhi}. The actors' ids change: save "
+                    f"files made with the old ids won't match these actors (their saved tasks, opened crates, "
+                    f"collectables start fresh). Export the level again after")
+
+    def execute(self, ctx):
+        from ..actor_ids import base_id
+        col = self._col(ctx)
+        if col is None:
+            self.report({"ERROR"}, "No level"); return {"CANCELLED"}
+        old = base_id(col)
+        col["og_base_id"] = new = next_free_base(ctx.scene, exclude=col)
+        self.report({"INFO"}, f"'{level_name(col)}': Base Actor ID {old} -> {new} (export the level again)")
+        log(f"[collections] {level_name(col)}: base_id {old} -> {new} (Move to a free range)")
         return {"FINISHED"}
 
 class OG_OT_SetMusicZoneBank(bpy.types.Operator):
@@ -840,6 +882,7 @@ CLASSES = (
     OG_OT_ToggleCollectionNoExport,
     OG_OT_SelectLevelCollection,
     OG_OT_EditLevel,
+    OG_OT_LevelMoveAidRange,
     OG_OT_SetMusicZoneBank,
     OG_OT_SetMusicZoneFlava,
     OG_OT_RemoveLevel,

@@ -285,6 +285,8 @@ class OG_PT_LevelSettings(Panel):
                 hint = body.row(); hint.enabled = False; hint.scale_y = 0.7
                 hint.label(text="No sphere: computed from the checkpoints", icon="INFO")
             body.prop(props, "base_id")
+            from ..actor_ids import draw_note as _draw_aid_note
+            _draw_aid_note(body, ctx.scene, col)            # (ids in the game's own range: + Move to a free range)
             body.prop(props, "actor_name_nick")
             ch, cb = body.panel("og_lvl_commands", default_closed=True)
             ch.label(text="Commands", icon="CONSOLE")
