@@ -842,9 +842,11 @@ class OGProperties(PropertyGroup):
         ),
         default="",
     )
-    base_id:     IntProperty(name="Base Actor ID", default=10000, min=1000, max=60000,
+    base_id:     IntProperty(name="Base Actor ID", default=10000, min=1000, max=1000000,   # (actor_ids.BASE_ID_MIN / MAX)
                              get=_get_base_id_live, set=_set_base_id_live,
-                             description="Starting actor ID for this level. Must be unique across all custom levels to avoid ghost entity spawns.")
+                             description="Starting actor ID for this level (its actors: + 1, + 2 ...). Must be unique "
+                                         "across all custom levels and above the game's own actors' ids (326-24579): "
+                                         "the game's saved state of an actor with the same id overrides yours")
     level_index: IntProperty(name="Level Index", default=100, min=1, max=10000,
                              get=_get_level_index_live, set=_set_level_index_live,
                              description="Unique level-load-info :index value. Must not collide with vanilla levels or other custom levels. Safe range: 100+.")

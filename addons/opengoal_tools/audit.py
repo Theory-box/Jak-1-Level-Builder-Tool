@@ -592,7 +592,17 @@ def check_soft_warnings(scene):
             for o in _actor_objs(scene) for m in soft(o, scene)]
 
 
+def check_actor_id_range(scene):
+    """The level's actor ids (Base Actor ID + 1 ...) in the game's own range: the game's saved state of those
+    actors overrides the level's (actor_ids.py)."""
+    from .collections import _active_level_col
+    from .actor_ids import level_warning
+    text = level_warning(scene, _active_level_col(scene))
+    return [_issue("WARNING", text + " (Level > Settings > Others)", None)] if text else []
+
+
 _REGISTERED_CHECKS = [
+    check_actor_id_range,
     check_navmesh_links,
     check_soft_warnings,
     check_missing_paths,
