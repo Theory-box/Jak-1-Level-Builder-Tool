@@ -33,31 +33,14 @@ from .paths import (
 def _in_game_gd(f):
     """True if `f` ships in GAME.CGO and the "Ignore game.gd files" toggle is on
     (default). Such files are always loaded, so they never need to go in the
-    level's .gd or .jsonc. The install's game.gd counts too (the add-on's always loaded files, a mod's own); the
-    add-on's shared code moved there (Add-on shared code in GAME.CGO) is never in a level, whatever the toggle."""
-    from .shared_code import install_game_gd, moved
+    level's .gd or .jsonc. The install's game.gd counts only for the add-on's own lines (;; og-level-tools), not a
+    mod's: mod-base keeps the flutflut / zoomer in GAME.CGO, yet a level using them must load their code and art
+    itself (shared_code.addon_game_gd); the add-on's shared code moved there (Add-on shared code in GAME.CGO) is
+    never in a level, whatever the toggle."""
+    from .shared_code import addon_game_gd, moved
     if f in moved():
         return True
-    if f not in GAME_GD_FILES and f not in install_game_gd():
-        return False
-    try:
-        return bool(bpy.context.scene.og_props.og_ignore_game_gd)
-    except Exception:
-        return True
-
-
-def _ag_in_game(g):
-    """An actor's own art group left out of its level: only the vanilla GAME.CGO ones (their skeleton groups
-    find them in the default level) and the add-on's moved shared files. An art group a mod's game.gd loads
-    (mod-base keeps the flutflut / zoomer loaded) still goes in the level: initialize-skeleton looks the art
-    group up in the actor's own level (process-drawable.gc) unless its skeleton group is texture-level 2, so
-    without a copy there the flutflut calls loado(flut-saddle-ag) and crashes ('dummy-19 bad')."""
-    from .shared_code import moved
-    if g in moved():
-        return True
-    if "+0-ag" in g:                         # (linked animations, e.g. eichar-flut+0-ag: linked into their master
-        return _in_game_gd(g)                # art group once, by GAME.CGO; a level copy would link them twice)
-    if g not in GAME_GD_FILES:
+    if f not in GAME_GD_FILES and f not in addon_game_gd():
         return False
     try:
         return bool(bpy.context.scene.og_props.og_ignore_game_gd)
@@ -81,7 +64,7 @@ def needed_ags(actors):
         vag = a.get("art_group")
         ags = (list(vag) if isinstance(vag, list) else [vag]) if vag else ETYPE_AG.get(a.get("_db_etype") or a["etype"], [])
         for g in ags:
-            if g and g not in seen and not _ag_in_game(g):
+            if g and g not in seen and not _in_game_gd(g):
                 seen.add(g); r.append(g)
     return r
 
