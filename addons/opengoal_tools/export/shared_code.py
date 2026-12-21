@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import re
 
-_GD = {"key": None, "v": frozenset(), "moved": frozenset()}
+_GD = {"key": None, "v": frozenset(), "moved": frozenset(), "ours": frozenset()}
 _O_RE = re.compile(r'"([^"\s]+\.[a-z]+)"')
 GD_TAG = ";; og-level-tools shared-code"     # game.gd lines of the add-on's shared code moved to GAME.CGO
 
@@ -36,7 +36,7 @@ def _read_game_gd():
         p = _game_gd_path()
         key = (str(p), p.stat().st_mtime_ns)
     except Exception:
-        _GD.update(key=None, v=frozenset(), moved=frozenset())
+        _GD.update(key=None, v=frozenset(), moved=frozenset(), ours=frozenset())
         return
     if _GD["key"] != key:
         try:
@@ -44,13 +44,23 @@ def _read_game_gd():
         except OSError:
             return
         _GD.update(key=key, v=frozenset(_O_RE.findall(txt)),
-                   moved=frozenset(m for l in txt.splitlines() if GD_TAG in l for m in _O_RE.findall(l)))
+                   moved=frozenset(m for l in txt.splitlines() if GD_TAG in l for m in _O_RE.findall(l)),
+                   ours=frozenset(m for l in txt.splitlines() if ";; og-level-tools" in l for m in _O_RE.findall(l)))
 
 
 def install_game_gd():
     """The files the install's dgos/game.gd lists (cached by its mtime)."""
     _read_game_gd()
     return _GD["v"]
+
+
+def addon_game_gd():
+    """The install's game.gd files the add-on put there (lines tagged ;; og-level-tools: its always loaded files and
+    its shared code). Not a mod's own entries: mod-base keeps the flutflut / zoomer in GAME.CGO, yet a level using
+    them must still load their code and art itself (a level left without them since 2026.12.10 crashed: the
+    flutflut's skeleton looks its art up in its own level)."""
+    _read_game_gd()
+    return _GD["ours"]
 
 
 def moved():
