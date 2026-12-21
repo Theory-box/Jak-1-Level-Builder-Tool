@@ -1,0 +1,231 @@
+;; edits: __library__
+;; place: shared
+;; deps: collectables process-taskable
+;; Custom cell animations for edited actors (a library, not an actor: compiled once as
+;; lt-cell-play.gc and loaded by every level with an actor that uses it). Like the game's
+;; cell movies (race ring, happy plant ...): a parent process plays an animation and the
+;; cell (a fuel-cell clone, collectables.gc fuel-cell-init-as-clone) copies it each frame
+;; (generic-obs.gc clone-anim): the parent's animation <ag>-<key> -> the cell's
+;; fuel-cell-<key>, looked up in the fuel-cell art group (joint.gc joint-control-remap!).
+;; The cell's animations come with the level (art group <name>-cell, built with
+;; :master-art-group "fuel-cell"): linked into fuel-cell-ag's free slots while one plays
+;; (__TYPE__-link, like loader.gc link-art! but into fuel-cell-ag only, once), unlinked after.
+;; An actor's cell animation (lumps on its entity):
+;;   cell-mode   0 none (the actor's own default), 1 its custom animation, 2 a linked
+;;               Cell animation actor (cell-actor) gets 'trigger-cell <task>.
+;;   cell-sg     the custom animation's skeleton group symbol (lt-cell-groups.gc, GAME.CGO)
+;;   cell-movie  the parent animation (<name>-<name>-<track>; not cell-anim: the race ring's own)
+;;   cell-ag     the art group holding the cell's animations (<name>-cell)
+;;   cell-end    where the animation leaves the cell (the cell's main joint at the last
+;;               frame, from the actor's position / rotation): the cell earned and not
+;;               collected comes back there when the level reloads.
+;;   cell-flags  1: given to Jak at the end (else it stays where it lands, collectable).
+;; It plays from the actor's position, turned like it; the cell rig's camera (a 'camera'
+;; joint of the parent) is the shot while it plays, Jak held meanwhile.
+;; The actor calls (lt-cell-play-start mode task) where it gives its cell (mode: its
+;; cell-mode, or its own choice mapped to 1 / 2), then can wait with
+;; (while (lt-cell-play-busy? h) (suspend)).
+
+(deftype __TYPE__-movie (process-drawable)
+  ((cell   handle)
+   (ag     art-group)
+   (flags  uint32)
+   (done?  symbol))
+  (:states __TYPE__-movie-play))
+
+
+(defun __TYPE__-link ((ag art-group) (link? symbol))
+  "The animations of ag into fuel-cell-ag's free slots (link? #t: each once, not when already there) or out of
+   it again (#f: every copy). Not link-art! / unlink-art!: they go over the loaded levels and find the
+   always-loaded fuel-cell-ag through more than one, linking twice and unlinking once (a copy left behind,
+   pointing into a level's memory after it unloads)."
+  (let ((master (art-group-get-by-name *level* "fuel-cell")))
+    (when master
+      (dotimes (i (-> ag length))
+        (let ((e (-> ag data i)))
+          (when (and e (nonzero? e) (type-type? (-> e type) art-joint-anim))
+            (cond
+              (link?
+               (let ((there #f) (free -1))
+                 (dotimes (j (-> master length))
+                   (cond
+                     ((= (-> master data j) e) (set! there #t))
+                     ((and (< free 0) (not (-> master data j))) (set! free j))))
+                 (cond
+                   (there)
+                   ((>= free 0) (set! (-> master data free) e))
+                   (else (format 0 "ERROR: lt-cell-play: no free fuel-cell-ag slot for ~A~%" (-> e name))))))
+              (else
+               (dotimes (j (-> master length))
+                 (if (= (-> master data j) e)
+                     (set! (-> master data j) (the-as art-element #f))))))))))
+    0))
+
+(defun __TYPE__-movie-unlink ((this __TYPE__-movie))
+  "The cell's animations out of fuel-cell-ag again."
+  (when (-> this ag)
+    (__TYPE__-link (-> this ag) #f)
+    (set! (-> this ag) (the-as art-group #f)))
+  0
+  (none))
+
+(defmethod deactivate ((this __TYPE__-movie))
+  (__TYPE__-movie-unlink this)
+  ((method-of-type process-drawable deactivate) this)
+  (none))
+
+(defstate __TYPE__-movie-play (__TYPE__-movie)
+  :event
+    (behavior ((proc process) (argc int) (message symbol) (block event-message-block))
+      (case message
+        (('busy?) (not (-> self done?)))))
+  :code
+    (behavior ()
+      (while (and *target* (not (process-grab? *target*)))
+        (suspend))
+      ;; the shot: the parent's 'camera' joint (none: the normal camera)
+      (let ((j (lookup-art (-> self draw jgeo) "camera" (the-as type #f))))
+        (when j
+          (let ((c (process-spawn othercam self (+ (-> j number) 1) #t #t :to self)))
+            (send-event (ppointer->process c) 'mask (process-mask movie enemy platform projectile)))))
+      (ja-no-eval :group! (ja-group) :num! (seek!) :frame-num 0.0)
+      (until (ja-done? 0)
+        (suspend)
+        (ja :num! (seek!)))
+      ;; the cell stays where its main joint is (collectables.gc fuel-cell-clone-anim)
+      (let ((c (handle->process (-> self cell))))
+        (if c (send-event c 'stop-cloning)))
+      (set! (-> self done?) #t)
+      (suspend)
+      (__TYPE__-movie-unlink self)
+      (while (and *target* (not (process-release? *target*)))
+        (suspend))
+      (when (logtest? (-> self flags) 1)            ;; Give it to Jak
+        (let ((c (handle->process (-> self cell))))
+          (if c (send-event c 'pickup))))
+      (suspend)
+      (suspend)
+      (deactivate self))
+  :post ja-post)
+
+(defbehavior __TYPE__-movie-init-by-other __TYPE__-movie ((pos vector) (quat quaternion) (sg skeleton-group) (anim string) (agn string) (flags uint))
+  (set! (-> self cell) (the-as handle #f))
+  (set! (-> self ag) (the-as art-group #f))
+  (set! (-> self flags) flags)
+  (set! (-> self done?) #f)
+  (logclear! (-> self mask) (process-mask actor-pause movie enemy platform projectile))
+  (set! (-> self root) (new 'process 'trsqv))
+  (set! (-> self root trans quad) (-> pos quad))
+  (quaternion-copy! (-> self root quat) quat)
+  (initialize-skeleton self sg '())
+  (logior! (-> self draw status) (draw-status skip-bones))
+  (logior! (-> self skel status) (janim-status inited))
+  (logior! (-> self skel status) (janim-status spool))   ;; (like pov-camera: othercam follows it)
+  (let ((ag (art-group-get-by-name *level* agn)))
+    (cond
+      (ag (__TYPE__-link ag #t) (set! (-> self ag) ag))
+      (else (format 0 "ERROR: lt-cell-play: art group ~A not loaded (its level's .gd)~%" agn))))
+  (let ((a (lookup-art (-> self draw art-group) anim art-joint-anim)))
+    (when (not a)
+      (format 0 "ERROR: lt-cell-play: no animation ~A~%" anim)
+      (deactivate self))
+    (ja-channel-set! 1)
+    (set! (-> self skel root-channel 0 frame-group) (the-as art-joint-anim a)))
+  (go __TYPE__-movie-play)
+  (none))
+
+(defun __TYPE__-spawn ((parent process-drawable) (e entity-actor) (task game-task))
+  "Play e's custom cell animation (cell-sg / cell-movie / cell-ag lumps) from parent's position /
+rotation: the movie and the cell (task's) are parent's children. Returns the movie's handle, or #f
+(nothing to play)."
+  (let ((sg (res-lump-struct e 'cell-sg symbol))
+        (anim (res-lump-struct e 'cell-movie string))
+        (agn (res-lump-struct e 'cell-ag string)))
+    (cond
+      ((and sg anim agn)
+       (if (!= task (game-task none)) (close-specific-task! task (task-status need-reminder)))
+       (let ((h (ppointer->handle (process-spawn __TYPE__-movie
+                                                 (-> parent root trans)
+                                                 (-> parent root quat)
+                                                 (the-as skeleton-group (-> sg value))
+                                                 anim
+                                                 agn
+                                                 (res-lump-value e 'cell-flags uint)
+                                                 :to parent))))
+         (let ((m (the-as __TYPE__-movie (handle->process h))))
+           (when m
+             (set! (-> m cell)
+                   (ppointer->handle (process-spawn fuel-cell :init fuel-cell-init-as-clone h task :to parent)))))
+         h))
+      (else
+       (format 0 "ERROR: lt-cell-play: ~A has no custom cell animation (cell-sg / cell-movie / cell-ag)~%" (res-lump-struct e 'name string))
+       (the-as handle #f)))))
+
+(defbehavior __TYPE__-start process-drawable ((mode int) (task game-task))
+  "Give the task's cell with a cell animation: mode 1 the actor's custom one (from its position /
+rotation), 2 its linked Cell animation actor (cell-actor) plays its own with this task. Returns a
+handle to wait on (__TYPE__-busy?), or #f: nothing played (the caller gives the cell its own way)."
+  (let ((e (-> self entity)))
+    (case mode
+      ((1) (__TYPE__-spawn self e task))
+      ((2)
+       (let ((a (entity-actor-lookup e 'cell-actor 0)))
+         (cond
+           ((and a (-> a extra process))
+            (send-event (-> a extra process) 'trigger-cell task)
+            (process->handle (-> a extra process)))
+           (else
+            (format 0 "ERROR: lt-cell-play: ~A has no Cell animation actor (cell-actor link)~%" (res-lump-struct e 'name string))
+            (the-as handle #f)))))
+      (else (the-as handle #f)))))
+
+(defun __TYPE__-busy? ((h handle))
+  "The cell animation started by __TYPE__-start is still playing."
+  (let ((p (handle->process h)))
+    (cond
+      ((not p) #f)
+      ((type-type? (-> p type) __TYPE__-movie) (not (-> (the-as __TYPE__-movie p) done?)))
+      (else (if (send-event p 'busy?) #t #f)))))
+
+(defun __TYPE__-mode ((e entity-actor))
+  "The actor's cell-mode (0: none / its own default)."
+  (res-lump-value e 'cell-mode int))
+
+(defun __TYPE__-end-pos ((e entity-actor) (mode int) (out vector))
+  "Where the cell animation left the cell (world, into out): mode 1 e's cell-end from its position /
+rotation, 2 its Cell animation actor's. #f: not known."
+  (let ((src (case mode
+               ((1) e)
+               ((2) (entity-actor-lookup e 'cell-actor 0))
+               (else (the-as entity-actor #f)))))
+    (cond
+      ((not src) #f)
+      (else
+       (let ((v (res-lump-struct src 'cell-end vector)))
+         (cond
+           (v
+            (vector-orient-by-quat! out v (-> src quat))
+            (vector+! out out (-> src extra trans))
+            (set! (-> out w) 1.0)
+            #t)
+           (else #f)))))))
+
+(defun __TYPE__-respawn ((this process-drawable) (mode int) (task game-task))
+  "On a reload with the cell earned and not collected: the task's cell where the cell animation left
+it (a child of this); its handle. #f: no cell animation / end known (the caller puts it back its own
+way)."
+  (let ((pos (new 'stack-no-clear 'vector)))
+    (cond
+      ((and (nonzero? mode)
+            (!= task (game-task none))
+            (not (task-complete? *game-info* task))
+            (__TYPE__-end-pos (-> this entity) mode pos))
+       (ppointer->handle (birth-pickup-at-point pos (pickup-type fuel-cell) (the float task) #f this (the-as fact-info #f))))
+      (else (the-as handle #f)))))
+
+(defun __TYPE__-cell ((h handle))
+  "The cell a movie started by __TYPE__-start plays (else h itself)."
+  (let ((p (handle->process h)))
+    (if (and p (type-type? (-> p type) __TYPE__-movie))
+        (-> (the-as __TYPE__-movie p) cell)
+        h)))

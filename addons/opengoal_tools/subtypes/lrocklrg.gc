@@ -2,7 +2,12 @@
 ;; without the fixed othercam movie or a cloned cell following vanilla joints.
 ;; Task none gives a repeatably placeable rock with saved completion; an assigned
 ;; task gives its cell at movie-pos 0 (else at the fallen rock) and restores an uncollected cell.
+;; Cell animation (cell-mode, lt-cell-play): a custom one / a Cell animation actor gives the cell
+;; instead (an uncollected one comes back where it ended).
 ;; edits: lrocklrg
+(define-extern lt-cell-play-start (function int game-task handle :behavior process-drawable))
+(define-extern lt-cell-play-mode (function entity-actor int))
+(define-extern lt-cell-play-respawn (function process-drawable int game-task handle))
 
 (deftype __TYPE__ (lrocklrg) ())
 
@@ -54,7 +59,8 @@
       (process-entity-status! self (entity-perm-status complete) #t)
       (when (!= (-> self entity extra perm task) (game-task none))
         (close-specific-task! (-> self entity extra perm task) (task-status need-reminder))
-        (__TYPE__-cell self))
+        (if (not (handle->process (lt-cell-play-start (lt-cell-play-mode (-> self entity)) (-> self entity extra perm task))))
+            (__TYPE__-cell self)))
       (set! (-> self draw bounds w) 20480.0)
       (go-virtual fallen))
   :post transform-post)
@@ -93,7 +99,8 @@
           (get-task-status (-> this entity extra perm task)))
     (((task-status invalid)) (go (method-of-object this fallen)))
     (((task-status need-resolution))
-     (__TYPE__-cell this)
+     (if (not (handle->process (lt-cell-play-respawn this (lt-cell-play-mode arg0) (-> this entity extra perm task))))
+         (__TYPE__-cell this))
      (go (method-of-object this fallen)))
     (else (go (method-of-object this idle))))
   (none))

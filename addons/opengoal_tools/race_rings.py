@@ -112,6 +112,25 @@ def _extra_yaw(o):
     return math.radians(float(o.get("og_ring_rot", 0.0)))
 
 
+def cell_yaw(o, pts=None):
+    """The last ring's yaw (game, radians) for a custom cell animation (Cell animation: Custom): by default its
+    facing (the animation's front, Blender -Y / game +Z, along Jak's way through it: rot-y - 90 deg), plus the
+    extra rotation; Follow off: the extra rotation alone. None: the last ring keeps no rotation (vanilla / None
+    animations: as before)."""
+    if str(o.get("og_ring_cell_anim", "purple")) != "custom":
+        return None
+    pts = points(o) if pts is None else pts
+    a = math.radians(float(o.get("og_ring_cell_yaw", 0.0)))
+    if bool(o.get("og_ring_cell_follow", True)) and pts:
+        a += yaws(pts, _extra_yaw(o))[-1] - math.pi / 2
+    return a
+
+
+def yaw_quat(a):
+    """Game quaternion [x, y, z, w] turning by a about +Y (+X -> (cos a, 0, -sin a): the ring's rot-y sense)."""
+    return [0.0, round(math.sin(a / 2), 6), 0.0, round(math.cos(a / 2), 6)]
+
+
 def wanted(o) -> list:
     pts = points(o)
     return [_ring_matrix(p["co"], y) for p, y in zip(pts, yaws(pts, _extra_yaw(o)))]
@@ -192,13 +211,15 @@ def entities(o, base: dict) -> list:
     name = base["lump"]["name"]
     names = [f"{name}-{i}" for i in range(len(pts))]
     timeout = float(o.get("og_ring_timeout", 8.0))
+    cy = cell_yaw(o, pts)
     out = []
     for i, p in enumerate(pts):
         e = copy.deepcopy(base)
         g = to_game(p["co"])
         t = [round(g.x, 4), round(g.y, 4), round(g.z, 4)]
         e["trans"] = t
-        e["quat"] = [0.0, 0.0, 0.0, 1.0]
+        # (only the custom cell animation reads the last ring's rotation: it plays turned like it)
+        e["quat"] = yaw_quat(cy) if cy is not None and i == len(pts) - 1 else [0.0, 0.0, 0.0, 1.0]
         e["bsphere"] = t + [base["bsphere"][3]]
         L = e["lump"]
         for k in ("next-actor", "prev-actor", "alt-actor", "movie-pos", "alt-task", "rotoffset"):

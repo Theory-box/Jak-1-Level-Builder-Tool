@@ -349,7 +349,7 @@ def _custom_actor_items() -> dict:
         return {}
     from .custom_actors import clean, TEMPLATE_ICONS, TEMPLATES, variant_names
     key = tuple((clean(a.name), a.template, tuple(variant_names(a))) for a in acts
-                if clean(a.name) and a.template != "camera")
+                if clean(a.name) and a.template not in ("camera", "cell"))
     if _CA_ITEMS.get("key") != key:
         labels = {t[0]: t[1] for t in TEMPLATES}
         _CA_ITEMS["key"] = key

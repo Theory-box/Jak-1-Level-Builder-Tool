@@ -251,6 +251,7 @@ def level_record(scene, name, actors=(), spawns=(), boundaries=(), navmesh=(), c
             "nav_mesh_actors": [aid for aid, _m in navmesh],
             "custom_actors": _placed_custom(scene),
             "pov_groups": _pov_groups(scene),
+            **_cell_groups(scene),
             "particles": _LAST_PARTICLES.pop(name, {}),
             **({"part_files": CURRENT["level_files"].pop(name)} if CURRENT.get("level_files", {}).get(name) else {}),
             "folders": [f"custom_assets/jak1/levels/{name}", f"goal_src/jak1/levels/{name}"]}
@@ -471,6 +472,17 @@ def _pov_groups(scene):
         return level_groups(_level_objects(scene))
     except Exception:
         return []
+
+
+def _cell_groups(scene):
+    """{"cell_groups": [...], "cell_anims": {...}} (the Cell animation actors the level plays; none: {}, the record
+    as before)."""
+    try:
+        from .cell import project_record
+        from .collections import _level_objects
+        return project_record(_level_objects(scene), scene)
+    except Exception:
+        return {}
 
 
 def _placed_custom(scene):

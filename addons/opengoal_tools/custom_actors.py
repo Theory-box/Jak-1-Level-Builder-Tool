@@ -7,7 +7,9 @@ export (export/actors_export.py) writes custom_assets/jak1/models/custom_levels/
 its custom_models and its <name>-ag.go in the .gd. Templates: Art group (no code: the game's
 viewer process shows it playing its first animation), Basic actor (generated code), Camera
 animation (a 'camera' bone: pickable in the pov-camera choices, pov.py; a level that plays it
-loads it like a placed one).
+loads it like a placed one), Cell animation (cell.py: one rig with root, the shot camera and the fuel
+cell's bones, split by the export into two art groups <name> and <name>-cell; pickable in the actors'
+cell animation choices).
 
 OpenGOAL v0.3.6+ binds each vertex to the bone before its own (PR #4371): the export counters it
 on the exported file (Bone index fix, Build Settings).
@@ -65,7 +67,11 @@ TEMPLATES = [("art_group", "Art group", "Only the art group (model, skeleton, an
               "MOD_OCEAN", 11),
              ("camera", "Camera animation", "A camera art group: a bone named 'camera' (its animations are the "
                                             "shots). Played by a Camera animation actor or an actor's camera choice",
-              "CAMERA_DATA", 10)]
+              "CAMERA_DATA", 10),
+             ("cell", "Cell animation", "A power cell animation (cell.py): the fuel cell's skeleton (Make Cell Rig; "
+                                        "its shell opens with an Open / close value) and an optional camera. Played "
+                                        "by an actor giving a cell (race ring ...) or a Cell animation actor",
+              "SOLO_ON", 12)]
 TEMPLATE_LABELS = {t[0]: t[1] for t in TEMPLATES}
 TEMPLATE_PARENT = {"platform": "plat", "nav_enemy": "nav-enemy", "button": "basebutton", "crate": "crate", "door": "eco-door",
                    "rigid": "rigid-body-platform", "bridge": "process-drawable",
@@ -371,8 +377,9 @@ def _on_depsgraph(scene, depsgraph):
             _MEMBERS[key] = members
             datas = {o.data for o in objs if o.data is not None}
             acts = set()
-            if a.armature is not None and a.armature.animation_data:
-                acts = {s.action for t in a.armature.animation_data.nla_tracks for s in t.strips if s.action}
+            for arm in (a.armature, getattr(a, "cell_rig", None)):      # (a Cell animation's cell rig too)
+                if arm is not None and arm.animation_data:
+                    acts |= {s.action for t in arm.animation_data.nla_tracks for s in t.strips if s.action}
             if gone or not objs.isdisjoint(obj_ids) or not acts.isdisjoint(act_ids) or not datas.isdisjoint(data_ids):
                 # (only noted here: writing a property inside this handler can recurse and overflow
                 # Blender's stack; saved into needs_export on save, cleared by an export)
@@ -607,6 +614,8 @@ def art_name(a):
 def art_names(a):
     """Every art group the actor exports."""
     vs = variant_views(a)
+    if a.template == "cell" and not vs:            # (the cell's animations: a second art group)
+        return [clean(a.name), f"{clean(a.name)}-cell"]
     return [art_name(v) for v in vs] if vs else ([] if uses_variants(a) else [clean(a.name)])
 
 
@@ -746,7 +755,7 @@ def placed_empty_size(a, o=None):
     """A placed actor's empty size, like the vanilla actors' (model_preview._fit_empty_to_mesh): half the largest
     dimension of its Model meshes (the placed variant's with variants), 2 m with no model / a camera."""
     from mathutils import Vector
-    if a is None or a.template == "camera":
+    if a is None or a.template in ("camera", "cell"):
         return 2.0
     if variant_names(a):
         a = view_of(a, placed_variant(a, o)) or a
@@ -841,6 +850,9 @@ class OGCustomActor(bpy.types.PropertyGroup):
     collection: PointerProperty(type=bpy.types.Collection, name="Collection")
     armature: PointerProperty(type=bpy.types.Object, name="Armature", poll=_armature_poll,
                               description="The skeleton (none: one fixed joint)")
+    cell_rig: PointerProperty(type=bpy.types.Object, name="Cell rig", poll=_armature_poll,
+                              description="Cell animation template, first (two-rig) dev version only: its second rig, "
+                                          "merged into the armature by Make Cell Rig (cell.py)")
     anims: CollectionProperty(type=OGCustomActorAnim)
     anim_index: IntProperty()
     use_variants: BoolProperty(name="Use variants", default=False, update=_use_variants_changed,
@@ -1952,6 +1964,9 @@ def _body_checks(scene, a):
                         "(Repair Camera Rig)", True))
         elif not [x for x in a.anims if x.include]:
             out.append(("no animation: each exported NLA track is a camera shot", True))
+    elif a.template == "cell":                      # (no model: the game's fuel cell; cell.py)
+        from . import cell as _cell
+        out += _cell.checks(a)
     elif not meshes:
         out.append(("no mesh in its Model collection", True))
     if arm is not None:
@@ -1984,10 +1999,13 @@ def _body_checks(scene, a):
             acts = ([(ad.action, getattr(ad, "action_slot", None))] if ad and ad.action else []) + [
                 (s.action, getattr(s, "action_slot", None)) for t in (ad.nla_tracks if ad else ())
                 for s in t.strips if s.action]
-            if any(not fc.data_path.startswith("pose.") for act, slot in acts for fc in fcurves(act, slot)):
+            # (a Cell animation's rig keys its Open / close value: the drivers bake it into the cell's glb)
+            free = {'["og_cell_open"]'} if a.template == "cell" and o == arm else set()
+            if any(not fc.data_path.startswith("pose.") and fc.data_path not in free
+                   for act, slot in acts for fc in fcurves(act, slot)):
                 out.append((f"'{o.name}' itself is animated: only bones may be (the build crashes)", True))
                 break
-        if not [x for x in a.anims if x.include] and a.template not in ("camera", "water"):
+        if not [x for x in a.anims if x.include] and a.template not in ("camera", "water", "cell"):
             out.append(("no animation (NLA track): it gets a still idle", False))
     if meshes and not any(o.data.color_attributes for o in meshes) and not _has_textures(meshes):
         out.append(("no colour attribute or texture: material colours are ignored (white)", False))
@@ -4779,6 +4797,8 @@ def _on_load_or_undo(*_args):
     db.invalidate()
     from . import pov
     pov._POV_ETYPES.clear()               # (camera choices per etype: a custom type's template may differ)
+    from . import cell
+    cell._CELL_ETYPES.clear()             # (cell animation choices, the same)
     _SEL[0] = None
     _MEMBERS.clear()                      # (object pointers of another file / undo step)
     bump()

@@ -6,10 +6,15 @@
 ;; - Spill cell (spill-cell lump): the egg breaks open on landing and its cell comes out
 ;;   (at movie-pos 0, else at the egg).
 ;; No task: a standalone breakable egg. Hatch position also places it on reload.
+;; Spill cell with a Cell animation (cell-mode, lt-cell-play): a custom one / a Cell animation
+;; actor gives the cell instead of the spill (an uncollected one comes back where it ended).
 ;; edits: flutflutegg
 (define-extern lt-pov-play-start (function vector int handle :behavior process-drawable))
 (define-extern lt-pov-play-mode (function entity-actor int))
 (define-extern lt-pov-play-busy? (function handle symbol))
+(define-extern lt-cell-play-start (function int game-task handle :behavior process-drawable))
+(define-extern lt-cell-play-mode (function entity-actor int))
+(define-extern lt-cell-play-respawn (function process-drawable int game-task handle))
 
 (deftype __TYPE__ (flutflutegg)
   ((rest-quat quaternion :inline))
@@ -168,7 +173,15 @@
       (cond
         ((nonzero? (res-lump-value (-> self entity) 'spill-cell uint128))
          (ja :group! flutflutegg-broke-ja :num! max)
-         (__TYPE__-spill))
+         (let ((mode (lt-cell-play-mode (-> self entity)))
+               (task (-> self entity extra perm task)))
+           (cond
+             ((or (zero? mode) (= task (game-task none)) (task-complete? *game-info* task))
+              (__TYPE__-spill))
+             (already-broken                          ;; a reload: where the cell animation left it
+              (if (not (handle->process (lt-cell-play-respawn self mode task))) (__TYPE__-spill)))
+             ((not (handle->process (lt-cell-play-start mode task)))
+              (__TYPE__-spill)))))
         ((!= (-> self entity extra perm task) (game-task none))
          (while (not (task-closed? (-> self entity extra perm task) (task-status need-resolution)))
            (suspend))

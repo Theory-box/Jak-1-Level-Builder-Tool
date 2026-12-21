@@ -892,6 +892,8 @@ def write_level_files(name, scene, depsgraph=None, state=None, navmesh=True):
     write_gc(name, has_triggers=bool(trigger_actors), has_aggro_triggers=bool(aggro_actors), has_custom_triggers=bool(custom_actors), scene=scene)
     from . import pov as _pov
     _pov.write_global(scene, _pov.project_groups(scene))   # (camera animations: GAME.CGO)
+    from . import cell as _cell
+    _cell.write_global(scene, _cell.project_groups(scene))  # (cell animations: GAME.CGO)
     if navmesh:
         patch_entity_gc(navmesh_actors, scene, {name: (base_id, len(actors))})
     patch_level_info(name, spawns, scene)

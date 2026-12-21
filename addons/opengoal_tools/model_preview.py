@@ -441,7 +441,7 @@ def _attach_custom_preview(ctx, etype: str, actor_empty: bpy.types.Object) -> bo
         a, suffix = CA.view_of(a, vn), f".{vn}"
     else:
         suffix = ""
-    model = CA.sub(a, "Model") if a is not None and a.template != "camera" else None
+    model = CA.sub(a, "Model") if a is not None and a.template not in ("camera", "cell") else None
     if model is None:
         return False
     # (the placed variant's model: its empty sized to it, unless set by hand: a Variant field change rebuilds this)

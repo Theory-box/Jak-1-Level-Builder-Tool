@@ -13595,6 +13595,32 @@
       ]
     },
     {
+      "etype": "cell-animation",
+      "label": "Cell animation",
+      "category": "Pickups",
+      "parent": "process-drawable",
+      "custom_actor": true,
+      "edited": "cell-animation",
+      "shape": "SPHERE",
+      "show_axis": true,
+      "description": "Addon actor (exports as lt-cell-animation, in a shared file): gives a power cell with a custom cell animation (a Cell animation custom actor's animation, OpenGOAL Actors tab) from its position, turned by its rotation; the cell stays where the animation leaves it, or is given to Jak. Its own task's cell when Jak enters its volume, comes within a distance or another actor triggers it. An actor whose Cell animation is 'Cell animation actor' (a race ring's last ring ...) has it play with that actor's cell. An earned, uncollected cell comes back where it landed after a reload.",
+      "panels": [
+        {"panel": "fact-options", "export": false},
+        {"panel": "scale", "export": false},
+        {"panel": "game-task", "description": "The cell it gives when it starts by itself (volume / distance / trigger)."},
+        {
+          "panel": "custom-fields",
+          "fields": [
+            {"key": "og_cell", "label": "Cell animation", "type": "cell_anim"},
+            {"key": "og_cell_start", "label": "Starts", "type": "enum", "default": "volume", "choices": [{"value": "volume", "label": "Jak enters its volume", "lump_value": 0}, {"value": "dist", "label": "Jak comes within a distance", "lump_value": 1}, {"value": "trigger", "label": "Only when another actor triggers it", "lump_value": 2}], "lump": {"key": "start-mode", "type": "uint32"}, "write_if": "if_not_default", "note": "Volume: a linked volume (Volume panel). Triggered: 'trigger (its own task's cell) or a giving actor's Cell animation actor link (that actor's cell)."},
+            {"key": "og_cell_dist", "label": "Distance (m)", "type": "float", "default": 10.0, "min": 0.0, "lump": {"key": "notice-dist", "type": "meters"}, "write_if": "always", "visible_if": {"og_cell_start": ["dist"]}, "driver": {"var": "self", "expression": "var", "driven": "empty_display_size"}},
+            {"key": "og_cell_delay", "label": "Delay (s)", "type": "float", "default": 0.0, "min": 0.0, "lump": {"key": "delay", "type": "float"}, "write_if": "if_not_default", "note": "Seconds between being started (any way) and the animation."}
+          ]
+        },
+        {"panel": "volume"}
+      ]
+    },
+    {
       "etype": "actor-light",
       "label": "Actor Light",
       "category": "Effects",
@@ -19518,6 +19544,7 @@
           "panel": "movie-pos",
           "description": "Last ring: where the cell pickup plays."
         },
+        {"panel": "actor-link", "slots": [{"lump_key": "cell-actor", "slot": 0, "show-in": "fields", "label": "Cell animation actor (Cell animation: Cell animation actor)", "accepts": ["cell-animation"], "required": false}]},
         {
           "panel": "actor-link",
           "slots": [
@@ -19599,15 +19626,21 @@
               "choices": [
                 {"value": "purple", "label": "Purple rings animation", "lump_value": 0},
                 {"value": "blue", "label": "Blue rings animation", "lump_value": 1},
-                {"value": "none", "label": "None: the cell flies from the last ring to 2 m above its movie-pos", "lump_value": 2}
+                {"value": "none", "label": "None: the cell flies from the last ring to 2 m above its movie-pos", "lump_value": 2},
+                {"value": "custom", "label": "Custom cell animation (a Cell animation custom actor)", "lump_value": 3, "cell": 1},
+                {"value": "cell_actor", "label": "Cell animation actor (linked: plays with this task's cell)", "lump_value": 4, "cell": 2}
               ],
               "lump": {
                 "key": "cell-anim",
                 "type": "int32"
               },
               "write_if": "if_not_default",
-              "note": "The animations end far below the ring (rolling's layout): the cell then flies 2 m above the last ring's movie-pos."
+              "note": "The animations end far below the ring (rolling's layout): the cell then flies 2 m above the last ring's movie-pos. Custom: a Cell animation custom actor's animation, from the last ring (turned like it); Cell animation actor: the linked one plays it where it is. An earned, uncollected cell comes back where it landed after a reload."
             },
+            {"key": "og_ring_cell_custom", "label": "Custom cell animation", "type": "cell_anim", "visible_if": {"og_ring_cell_anim": ["custom"]}},
+            {"key": "og_ring_cell_follow", "label": "Turn with the last ring", "type": "bool", "default": true, "visible_if": {"og_ring_cell_anim": ["custom"]}, "note": "On: the animation's front (Blender -Y) points the way Jak goes through the last ring (path rings), plus the rotation below. Off: the rotation below only."},
+            {"key": "og_ring_cell_yaw", "label": "Cell animation rotation (deg)", "type": "float", "default": 0.0, "visible_if": {"og_ring_cell_anim": ["custom"]}, "note": "Extra turn of the custom cell animation around the up axis (path rings: the last ring's rotation)."},
+            {"key": "og_ring_cell_actor_slot", "label": "Cell animation actor", "type": "link_slot", "slot": "cell-actor", "visible_if": {"og_ring_cell_anim": ["cell_actor"]}},
             {
               "key": "og_ring_alt_task",
               "label": "First ring: active once this task is done",
@@ -20090,7 +20123,13 @@
         {"panel": "movie-pos", "description": "[0] where its cell appears and plays its pickup. Not set: at the fallen rock."},
         {
           "panel": "game-task"
-        }
+        },
+        {"panel": "custom-fields", "fields": [
+            {"key": "og_cell_mode", "label": "Cell animation", "type": "enum", "default": "default", "choices": [{"value": "default", "label": "Default", "lump_value": 0}, {"value": "custom", "label": "Custom cell animation (a Cell animation custom actor)", "lump_value": 1, "cell": 1}, {"value": "cell_actor", "label": "Cell animation actor (linked: plays with this task's cell)", "lump_value": 2, "cell": 2}], "lump": {"key": "cell-mode", "type": "uint32"}, "write_if": "if_not_default", "note": "Its task's cell once the rock has fallen. Custom: a Cell animation custom actor's animation from the rock (its position / rotation); Cell animation actor: the linked one plays it where it is. An uncollected cell comes back where it landed after a reload."},
+            {"key": "og_cell", "label": "Custom cell animation", "type": "cell_anim", "visible_if": {"og_cell_mode": ["custom"]}},
+            {"key": "og_cell_actor_slot", "label": "Cell animation actor", "type": "link_slot", "slot": "cell-actor", "visible_if": {"og_cell_mode": ["cell_actor"]}}
+          ]},
+        {"panel": "actor-link", "slots": [{"lump_key": "cell-actor", "slot": 0, "show-in": "fields", "label": "Cell animation actor (Cell animation: Cell animation actor)", "accepts": ["cell-animation"], "required": false}]}
       ]
     },
     {
@@ -21309,7 +21348,13 @@
             }
           ]
         },
-        {"panel": "actor-link", "slots": [{"lump_key": "pov-actor", "slot": 0, "show-in": "fields", "label": "Camera animation actor (Camera: Camera animation actor)", "accepts": ["camera-animation"], "required": false}]}
+        {"panel": "actor-link", "slots": [{"lump_key": "pov-actor", "slot": 0, "show-in": "fields", "label": "Camera animation actor (Camera: Camera animation actor)", "accepts": ["camera-animation"], "required": false}]},
+        {"panel": "custom-fields", "fields": [
+            {"key": "og_cell_mode", "label": "Cell animation", "type": "enum", "default": "default", "choices": [{"value": "default", "label": "Default", "lump_value": 0}, {"value": "custom", "label": "Custom cell animation (a Cell animation custom actor)", "lump_value": 1, "cell": 1}, {"value": "cell_actor", "label": "Cell animation actor (linked: plays with this task's cell)", "lump_value": 2, "cell": 2}], "lump": {"key": "cell-mode", "type": "uint32"}, "write_if": "if_not_default", "note": "Spill cell: its task's cell comes with it instead of out of the egg. Custom: a Cell animation custom actor's animation from the egg (where it landed, turned like it); Cell animation actor: the linked one plays it where it is. An uncollected cell comes back where it landed after a reload."},
+            {"key": "og_cell", "label": "Custom cell animation", "type": "cell_anim", "visible_if": {"og_cell_mode": ["custom"]}},
+            {"key": "og_cell_actor_slot", "label": "Cell animation actor", "type": "link_slot", "slot": "cell-actor", "visible_if": {"og_cell_mode": ["cell_actor"]}}
+          ]},
+        {"panel": "actor-link", "slots": [{"lump_key": "cell-actor", "slot": 0, "show-in": "fields", "label": "Cell animation actor (Cell animation: Cell animation actor)", "accepts": ["cell-animation"], "required": false}]}
       ]
     },
     {
@@ -21394,7 +21439,13 @@
         {
           "panel": "movie-pos",
           "description": "Optional cell destination and collection animation position. Set one Empty (position and facing)."
-        }
+        },
+        {"panel": "custom-fields", "fields": [
+            {"key": "og_cell_mode", "label": "Cell animation", "type": "enum", "default": "default", "choices": [{"value": "default", "label": "Default", "lump_value": 0}, {"value": "custom", "label": "Custom cell animation (a Cell animation custom actor)", "lump_value": 1, "cell": 1}, {"value": "cell_actor", "label": "Cell animation actor (linked: plays with this task's cell)", "lump_value": 2, "cell": 2}], "lump": {"key": "cell-mode", "type": "uint32"}, "write_if": "if_not_default", "note": "Direct cell reward: the cell comes with it once the race is won. Custom: a Cell animation custom actor's animation from the start gate (its position / rotation); Cell animation actor: the linked one plays it where it is (e.g. at the finish). An uncollected cell comes back where it landed after a reload."},
+            {"key": "og_cell", "label": "Custom cell animation", "type": "cell_anim", "visible_if": {"og_cell_mode": ["custom"]}},
+            {"key": "og_cell_actor_slot", "label": "Cell animation actor", "type": "link_slot", "slot": "cell-actor", "visible_if": {"og_cell_mode": ["cell_actor"]}}
+          ]},
+        {"panel": "actor-link", "slots": [{"lump_key": "cell-actor", "slot": 0, "show-in": "fields", "label": "Cell animation actor (Cell animation: Cell animation actor)", "accepts": ["cell-animation"], "required": false}]}
       ]
     },
     {

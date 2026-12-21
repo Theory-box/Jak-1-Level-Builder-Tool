@@ -57,11 +57,14 @@ def _read(source, path):
     for m in re.finditer(r"^;;\s*edits:\s*(.+)$", head, re.M):
         edits += m.group(1).split()
     place = re.search(r"^;;\s*place:\s*(obs|shared)\b", head, re.M)
+    # ";; deps: <goal-src name> ...": more game.gp dependencies of its shared file (the game code whose types
+    # it uses, e.g. the cell library's collectables / process-taskable)
+    deps = [d for m in re.finditer(r"^;;\s*deps:\s*(.+)$", head, re.M) for d in m.group(1).split()]
     # particle ids it defines (__PART_n__ / __GROUP_n__: the level's own, given at export)
     parts = max([int(x) + 1 for x in re.findall(r"__PART_(\d+)__", text)] or [0])
     groups = max([int(x) + 1 for x in re.findall(r"__GROUP_(\d+)__", text)] or [0])
     return {"id": f"{source}:{path.stem}", "source": source, "stem": path.stem, "path": path,
-            "child": "(deftype __TYPE__" in text, "edits": edits,
+            "child": "(deftype __TYPE__" in text, "edits": edits, "deps": deps,
             "place": place.group(1) if place else "obs", "parts": parts, "groups": groups}
 
 
@@ -193,7 +196,8 @@ def type_name(scene, rec, level_prefix):
 
 def used(scene, objects):
     """{id: record} of the files the level's actors use (and the camera shot
-    library lt-pov-play when an actor's camera choice needs it)."""
+    library lt-pov-play when an actor's camera choice needs it, the cell animation
+    library lt-cell-play when an actor's cell animation choice does)."""
     out = {}
     for o in objects:
         et = actor_etype(o)
@@ -202,10 +206,12 @@ def used(scene, objects):
             if r is not None:
                 out[r["id"]] = r
     from .. import pov as _pov
-    if out and _pov.library_needed(objects):
-        lib = files().get("addon:pov-play")
-        if lib is not None:
-            out[lib["id"]] = lib
+    from .. import cell as _cell
+    for need, lid in ((_pov.library_needed, "addon:pov-play"), (_cell.library_needed, "addon:cell-play")):
+        if out and need(objects):
+            lib = files().get(lid)
+            if lib is not None:
+                out[lib["id"]] = lib
     return out
 
 
@@ -286,7 +292,7 @@ def ensure_shared(scene, objects):
         write_if_changed(_goal_src() / SHARED_DIR / f"lt-{r['stem']}.gc", text)
         etypes = r["edits"] or [r.get("file_stem", r["stem"])]
         deps = ["process-drawable"] + [Path(o).stem for e in etypes for o in ETYPE_CODE.get(e, [])]
-        deps = list(dict.fromkeys(deps))
+        deps = list(dict.fromkeys(deps + list(r.get("deps") or [])))
         lines.append(f'(goal-src "{SHARED_DIR}/lt-{r["stem"]}.gc" {" ".join(chr(34) + d + chr(34) for d in deps)}) {_TAG}')
     gp = _game_gp()
     if lines and gp.exists():
