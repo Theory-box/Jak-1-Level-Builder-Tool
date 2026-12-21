@@ -305,6 +305,7 @@ The build runs in the background; its messages show in Blender's status bar.
 | **GK launch failed: …** | The game couldn't start. | Check the EXE path; close any stuck game window. |
 | **Tasks: …** | A custom task has a problem. | See [Tasks](tasks.md). |
 | **Custom actor(s) … not exported yet: OpenGOAL Actors tab > Export** | The level places a custom actor with no exported model. | **Export This** on the OpenGOAL Actors tab ([Custom actors](custom-actors.md)). |
+| **Git / GitHub Desktop: "This file uses 'LF' line endings, but Git is configured to convert them to 'CRLF' the next time the file is checked out"** on files the add-on wrote | jak-project's `.gitattributes` is `text=auto`: on Windows (`core.autocrlf=true`) its checkout is CRLF, and files the add-on wrote with LF stand out. | **Developer Tools › Addon Settings › Build Settings › Line endings** on **Auto** (the default: the install's `game.gp`'s line endings) or **CRLF**, then export: the add-on's files are rewritten with them ([Developer Tools](developer-tools.md#build-settings)). A file you wrote with LF yourself: convert it in your editor. |
 
 Notes:
 - The first build after GOALC starts compiles all the game code and takes much longer. Later builds only compile what
