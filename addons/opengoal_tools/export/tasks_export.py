@@ -353,7 +353,8 @@ def _write_texts(scene, group):
     strings, slots, level_text, _hints = _texts(scene, group)
     td = _text_dir()
     write_if_changed(td / _text_json_name(group),
-                      json.dumps({f"{k:x}": v for k, v in sorted(strings.items())}, indent=2, ensure_ascii=False) + "\n")
+                      json.dumps({f"{k:x}": v for k, v in sorted(strings.items())}, indent=2, ensure_ascii=False) + "\n",
+                      ours=True)
     gp = _data() / "game" / "assets" / "jak1" / "game_text.gp"
     if gp.exists():
         txt = _read_text(gp)
@@ -556,7 +557,7 @@ def export_tasks(scene):
     slots, level_text = _write_texts(scene, group)
     # the task file + its registration (game.gp goal-src, game.gd object)
     name = f"lt-tasks-{group}"
-    write_if_changed(_goal_src() / LT_DIR / f"{name}.gc", generate_gc(scene, group, slots, level_text))
+    write_if_changed(_goal_src() / LT_DIR / f"{name}.gc", generate_gc(scene, group, slots, level_text), ours=True)
     patch(_game_gp(), [f'(goal-src "{LT_DIR}/{name}.gc" "progress" "task-control") {_TAG}'],
            '(group-list "all-code"', f"{name} goal-src")
     patch(_goal_src().joinpath(*_DGO_GAME), [f'  "{name}.o" {_TAG.replace(";", ";;", 1)}'], " ))", f"{name} object")

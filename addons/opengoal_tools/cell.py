@@ -310,7 +310,8 @@ def write_global(scene, names):
         return
     write_if_changed(f, "\n".join([";;-*-Lisp-*-", "(in-package goal)",
                                     f";; {GLOBAL_FILE}.gc -- cell animations the project's levels play (OpenGOAL "
-                                    "Level Tools; their art groups are loaded with those levels)"] + lines) + "\n")
+                                    "Level Tools; their art groups are loaded with those levels)"] + lines) + "\n",
+                     ours=True)
     patch(_game_gp(), [f'(goal-src "{LT_DIR}/{GLOBAL_FILE}.gc" "process-drawable") {tag}'], '(group-list "all-code"',
           f"{GLOBAL_FILE} goal-src")
     patch(_goal_src().joinpath(*_DGO_GAME), [f'  "{GLOBAL_FILE}.o" {tag.replace(";", ";;", 1)}'], " ))",

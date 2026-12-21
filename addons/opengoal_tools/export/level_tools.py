@@ -260,7 +260,7 @@ def ensure_level_tools():
         for p in (_game_gp(), _goal_src() / "dgos" / "game.gd"):
             rewrite(p, lambda t: "".join(l for l in t.splitlines(True) if "lt-nav-mesh." not in l))
     for name, text in files.items():
-        write_if_changed(d / f"{name}.gc", text)
+        write_if_changed(d / f"{name}.gc", text, ours=True)
     gp = _game_gp()
     if gp.exists():
         patch(gp, [f'(goal-src "{LT_DIR}/{n}.gc" {" ".join(chr(34) + d + chr(34) for d in DEPS.get(n, ("process-drawable",)))}) {_TAG}'

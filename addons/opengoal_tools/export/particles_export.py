@@ -346,7 +346,7 @@ def write_level_part(name, scene):
                       f"with the level, before {obs_stem(name, col)}.o).",
                       ";; Groups are found by name: (lookup-part-group-by-name \"<name>\")."] + body) + "\n"
     p.parent.mkdir(parents=True, exist_ok=True)
-    write_if_changed(p, text, skipped=f"Skipped {p} (unchanged)")
+    write_if_changed(p, text, skipped=f"Skipped {p} (unchanged)", ours=True)
     return p
 
 
@@ -877,7 +877,7 @@ def export_particles(scene):
     cgo = _goal_src().joinpath(*_DGO_GAME)
     for f in write:
         name = stem(f.name)
-        write_if_changed(_goal_src() / LT_DIR / f"{name}.gc", texts[f.name])
+        write_if_changed(_goal_src() / LT_DIR / f"{name}.gc", texts[f.name], ours=True)
         line = f'(goal-src "{LT_DIR}/{name}.gc" "{DEP}") {_TAG}'
         patch(gp, [line], '(group-list "all-code"', f"{name} goal-src")
         if f.loading == "ALWAYS":

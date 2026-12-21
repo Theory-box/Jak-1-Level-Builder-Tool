@@ -494,7 +494,7 @@ def export_moods(scene):
                       "  (- x (the float (the int x))))"]
         for x in items:
             lines += gen(x, scene) if gen is mood_gc else gen(x)
-        write_if_changed(_goal_src() / LT_DIR / f"{name}.gc", "\n".join(lines) + "\n")
+        write_if_changed(_goal_src() / LT_DIR / f"{name}.gc", "\n".join(lines) + "\n", ours=True)
         _register(name)
         log(f"[moods] {name}: {len(items)} {what}")
     return []

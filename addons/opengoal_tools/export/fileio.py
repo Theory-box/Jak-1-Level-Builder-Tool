@@ -2,7 +2,8 @@
 # export/fileio.py — OpenGOAL Level Tools
 # Writing the game's text files: only when the content changed (an
 # unchanged file keeps its date, so (mi) doesn't recompile it), keeping a
-# file's own line ends (the game's files can be CRLF on Windows).
+# file's own line ends (the game's files can be CRLF on Windows); new files
+# and the add-on's own get the project's (Build Settings > Line endings).
 # Text is UTF-8; bytes that aren't (a file saved in another encoding) are
 # kept as they are (surrogateescape): a stray byte in a .gd / game.gp
 # doesn't stop every export, and is written back unchanged.
@@ -111,20 +112,120 @@ def atomic_write(p, data: bytes):
     os.replace(tmp, p)
 
 
-def write_text_keep(p, text):
-    """Write text (LF inside), keeping the file's own line ends (CRLF if it had them), atomically."""
-    crlf = p.exists() and b"\r\n" in p.read_bytes()
-    atomic_write(p, encode(text.replace("\r\n", "\n").replace("\n", "\r\n") if crlf else text))
+# ── line endings (Developer Tools > Build Settings > Line endings) ─────────────
+# jak-project's .gitattributes is `* text=auto`: with git's core.autocrlf=true (Windows) its checkout is CRLF, and git
+# (GitHub Desktop) warns about every LF file in it ("... will be converted to CRLF"). The files the add-on writes whole
+# (a level's -obs.gc / .gd / .jsonc, the lt-*.gc files, og-project.jsonc ...) follow the setting: Auto = the install's
+# own game.gp's line ends; the game's files it only patches (game.gp, game.gd, level-info.gc, entity.gc ...) keep
+# their own. The setting is the project's (og-project.jsonc "user" section "line_endings": the install's checkout).
+
+EOL_KEY = "line_endings"
+EOL_MODES = ("AUTO", "LF", "CRLF")
+_EOL: dict = {}
 
 
-def write_if_changed(p, text, wrote=None, skipped="") -> bool:
-    """Write a UTF-8 text file only when its content differs. Logs `wrote`
-    (default "Wrote <path>") / `skipped` ("" = nothing). True if written."""
-    if p.exists() and read_text(p) == text:
+def eol_setting() -> str:
+    """The project's setting: "AUTO" (default), "LF" or "CRLF" (cached by the project file's mtime)."""
+    try:
+        from .. import project_file as PF
+        p = PF.path()
+        key = (str(p), p.stat().st_mtime_ns) if p is not None and p.exists() else (str(p), None)
+    except Exception:
+        return "AUTO"
+    if _EOL.get("set_key") != key:
+        try:
+            v = str((PF.load(p).get("user") or {}).get(EOL_KEY, "AUTO")).upper() if p is not None else "AUTO"
+        except Exception:
+            v = "AUTO"
+        _EOL.update(set_key=key, set=v if v in EOL_MODES else "AUTO")
+    return _EOL["set"]
+
+
+def set_eol_setting(mode):
+    """Write the setting (project file, user section; Auto: the default, not written)."""
+    from .. import project_file as PF
+    mode = str(mode).upper()
+    if mode not in EOL_MODES:
+        raise ValueError(f"line endings: {mode}?")
+    if PF.set_user({EOL_KEY: (mode, "AUTO")}) is None:
+        raise RuntimeError("the project file (og-project.jsonc) couldn't be written: no data folder?")
+    _EOL.clear()
+
+
+def auto_eol() -> str:
+    """Auto: the line ends of the install's goal_src/jak1/game.gp ("\\r\\n" if it has any CRLF, else "\\n"; no game.gp:
+    "\\n"). Cached by its path + mtime."""
+    try:
+        from .paths import _game_gp
+        gp = _game_gp()
+        key = (str(gp), gp.stat().st_mtime_ns)
+    except Exception:
+        return "\n"
+    if _EOL.get("gp_key") != key:
+        try:
+            crlf = b"\r\n" in gp.read_bytes()
+        except OSError:
+            crlf = False
+        _EOL.update(gp_key=key, gp="\r\n" if crlf else "\n")
+    return _EOL["gp"]
+
+
+def install_eol() -> str:
+    """The line end new files / the add-on's own files get: the setting, Auto = auto_eol()."""
+    s = eol_setting()
+    return "\r\n" if s == "CRLF" else "\n" if s == "LF" else auto_eol()
+
+
+def eol_for(p, ours=False) -> str:
+    """"\\r\\n" or "\\n" for a file about to be written: an existing file keeps its own (CRLF if it has any), unless
+    `ours` (a file the add-on writes whole: it follows the setting, so changing it converts them at the next export);
+    a new file follows the setting."""
+    if not ours:
+        try:
+            return "\r\n" if b"\r\n" in p.read_bytes() else "\n"
+        except OSError:
+            pass                                  # (no file yet)
+    return install_eol()
+
+
+def to_eol(text, eol) -> str:
+    """text (any line ends) with eol line ends."""
+    t = text.replace("\r\n", "\n")
+    return t.replace("\n", "\r\n") if eol == "\r\n" else t
+
+
+def eol_bytes(p, text, ours=False) -> bytes:
+    """The bytes a text write of p gives (eol_for's line ends)."""
+    return encode(to_eol(text, eol_for(p, ours)))
+
+
+def same_on_disk(p, text, ours=False) -> bool:
+    """p already holds text: ours = byte for byte with the setting's line ends (a file with the other line ends is
+    written again); else the text (LF inside) with whatever line ends it has."""
+    try:
+        raw = p.read_bytes()
+    except OSError:
+        return False
+    if ours:
+        return raw == encode(to_eol(text, install_eol()))
+    return decode(raw, p).replace("\r\n", "\n").replace("\r", "\n") == text.replace("\r\n", "\n")
+
+
+def write_text_keep(p, text, ours=False):
+    """Write text (LF inside), atomically, with eol_for's line ends: an existing file keeps its own (CRLF if it had
+    them); a new one (or `ours`: a file the add-on writes whole) the project's (Build Settings > Line endings)."""
+    atomic_write(p, eol_bytes(p, text, ours))
+
+
+def write_if_changed(p, text, wrote=None, skipped="", ours=False) -> bool:
+    """Write a UTF-8 text file only when its content differs (same_on_disk; ours: a file the add-on writes whole,
+    its line ends follow the setting). Logs `wrote` (default "Wrote <path>") / `skipped` ("" = nothing). True if
+    written."""
+    if same_on_disk(p, text, ours):
         if skipped:
             log(skipped)
         return False
-    write_text_keep(p, text)
+    write_text_keep(p, text, ours)
     log(f"Wrote {p}" if wrote is None else wrote)
     return True
 

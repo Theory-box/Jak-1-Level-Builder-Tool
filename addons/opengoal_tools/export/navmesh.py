@@ -498,7 +498,7 @@ def write_nav_gc(name, scene):
         L.append("")
         log(f"[navmesh] {nm.name} -> custom-nav '{sym}' ({mesh['poly_count']} polys, {len(mesh['nodes'])} nodes)")
     p.parent.mkdir(parents=True, exist_ok=True)
-    write_if_changed(p, "\n".join(L) + "\n")
+    write_if_changed(p, "\n".join(L) + "\n", ours=True)
     return True
 
 

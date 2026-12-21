@@ -599,6 +599,13 @@ class OG_PT_DevTools(Panel):
         box.prop(props, "og_game_particles")
         from ..export.shared_code import draw_setting as _draw_shared_code
         _draw_shared_code(box, ctx.scene)
+        box.prop(props, "og_line_endings")
+        from ..export.fileio import eol_setting, auto_eol
+        sub = box.column(); sub.scale_y = 0.75
+        if eol_setting() == "AUTO":
+            _eol = "CRLF" if auto_eol() == "\r\n" else "LF"
+            sub.label(text=f"Auto: {_eol}, like the install's game.gp (git text=auto checkouts)", icon="INFO")
+        sub.label(text="New files / the add-on's own; patched game files keep theirs")
         from ..level_rename import draw_leftovers
         draw_leftovers(box, ctx.scene)
         from ..export.scene import builtin_cameras_supported, camera_system
