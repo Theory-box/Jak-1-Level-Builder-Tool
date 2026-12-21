@@ -526,9 +526,10 @@ def set_open_drivers(rig):
     if OPEN_PROP not in rig.keys():
         rig[OPEN_PROP] = 0.0
     try:
-        rig.id_properties_ui(OPEN_PROP).update(min=0.0, max=1.0, soft_min=0.0, soft_max=1.0,
+        rig.id_properties_ui(OPEN_PROP).update(min=0.0, max=10.0, soft_min=0.0, soft_max=1.0,
                                                description="The cell's shell: 0 closed .. 1 open (the 4 pieces "
-                                                           "slide away from the centre). Key it in the cell's tracks")
+                                                           "slide away from the centre; type more than 1 to open "
+                                                           "it further). Key it in the cell's tracks")
     except Exception:
         pass
     for p in PIECES:
@@ -1133,7 +1134,7 @@ class OG_OT_CaCellKeyOpen(bpy.types.Operator):
     bl_idname = "og.ca_cell_key_open"
     bl_label = "Key Open / Close"
     bl_options = {"REGISTER", "UNDO"}
-    value: FloatProperty(name="Open", default=1.0, min=0.0, max=1.0)
+    value: FloatProperty(name="Open", default=1.0, min=0.0, max=10.0, soft_max=1.0)
 
     def execute(self, ctx):
         from .custom_actors import active
