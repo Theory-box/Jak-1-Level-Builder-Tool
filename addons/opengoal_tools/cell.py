@@ -41,7 +41,7 @@ from . import db as _db
 ROOT_BONE = "root"                 # the rig's still parent bone (as the Camera animation rig's)
 SHOT_BONE = "camera"               # the shot (custom_actors.CAM_BONE, Make Camera Rig): the parent glb's 'camera'
 OPEN_PROP = "og_cell_open"         # the rig's Open / close value (0 closed .. 1 open)
-OPEN_DIST = 0.2                    # m each shell piece slides at 1 (open)
+OPEN_DIST = 0.7                    # m each shell piece slides at 1 (open; Kuitar: 0.2 was a third / a fourth of the game's)
 BONE_LEN = 0.1
 CELL_JOINTS = ("prejoint", "main", "piece1", "piece2", "piece3", "piece4", "orbit", "orbitEND", "camera")
 CELL_CAM = "cell-camera"           # the fuel cell's own 'camera' joint in the rig (the shot has the name 'camera')
@@ -560,9 +560,13 @@ def make_proxy(rig, coll, name):
     """A rough cell to see the rig move (the core on main, a small block on each shell piece), skinned to the
     rig. Only for Blender: the game draws its own fuel cell."""
     verts, faces, groups = [], [], []
-    for bn, r in [("main", 0.08)] + [(p, 0.045) for p in PIECES]:
+    c = rig.data.bones["main"].head_local
+    for bn, r in [("main", 0.3)] + [(p, 0.18) for p in PIECES]:
         base = len(verts)
         h = rig.data.bones[bn].head_local
+        if bn != "main":                     # (the shell pieces at the cell's surface: their joints sit 0.13 m in)
+            d = h - c
+            h = c + (d.normalized() * 0.3 if d.length > 1e-6 else d)
         verts += _octa((h.x, h.y, h.z), r)
         faces += [tuple(base + i for i in f) for f in _OCTA_F]
         groups.append((bn, list(range(base, base + 6))))
