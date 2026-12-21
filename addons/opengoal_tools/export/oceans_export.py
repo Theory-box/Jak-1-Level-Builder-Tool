@@ -194,7 +194,7 @@ def export_oceans(scene):
     lines = _header(name)
     for o in maps:
         lines += ocean_gc(o)
-    write_if_changed(_goal_src() / LT_DIR / f"{name}.gc", "\n".join(lines) + "\n")
+    write_if_changed(_goal_src() / LT_DIR / f"{name}.gc", "\n".join(lines) + "\n", ours=True)
     _register(name, "ocean-tables")
     log(f"[oceans] {name}: {len(maps)} map(s)")
     return []

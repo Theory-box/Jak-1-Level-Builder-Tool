@@ -26,7 +26,7 @@ HEADER = """// OpenGOAL Level Tools project file (one per OpenGOAL install).
 // "user": yours: levels / custom actors made without the add-on ("levels": {"name": {"index": 40,
 //   "nick": "abc"}}), notes. The add-on reads it; it only writes the project-wide settings there:
 //   "part_table_size" / "group_table_size" (Level > Project Settings > Particle id tables),
-//   "shared_code_in_game" (Developer Tools > Build Settings), "db_additions" (Level > Project Settings >
+//   "shared_code_in_game" / "line_endings" (Developer Tools > Build Settings), "db_additions" (Level > Project Settings >
 //   Database additions: a .jsonc merged on top of the game database, relative to this folder or absolute).
 // "found": what Scan Project saw on disk that no section claims (move entries to "user" or remove).
 """
@@ -148,6 +148,17 @@ def _dump(data):
     return HEADER + txt + "\n"
 
 
+def _write(p, data):
+    """Write the file (under the caller's lock): a temp file, then replaced. Line ends: the project's (Developer
+    Tools > Build Settings > Line endings; Auto = the install's game.gp's)."""
+    from .export.fileio import encode, to_eol, auto_eol, EOL_KEY
+    mode = str((data.get("user") or {}).get(EOL_KEY, "AUTO")).upper()      # (the data's: the setting just written)
+    eol = "\r\n" if mode == "CRLF" else "\n" if mode == "LF" else auto_eol()
+    tmp = p.with_suffix(".tmp")
+    tmp.write_bytes(encode(to_eol(_dump(data), eol)))
+    os.replace(tmp, p)
+
+
 def update_section(name, fn, p=None):
     """Rewrite one .blend's section: fn(section) -> section (None removes it). Read, change, write under
     the lock; other sections are kept as they are on disk. Returns the new data (or None, not written)."""
@@ -164,9 +175,7 @@ def update_section(name, fn, p=None):
                 data["blends"].pop(name, None)
             else:
                 data["blends"][name] = sec
-            tmp = p.with_suffix(".tmp")
-            tmp.write_text(_dump(data), encoding="utf-8", newline="\n")
-            os.replace(tmp, p)
+            _write(p, data)
             _CACHE.clear(); _DRAW.clear()
             return data
     except (OSError, TimeoutError) as e:
@@ -603,9 +612,7 @@ def set_user(values, p=None):
                     u.pop(k, None)                # (the default: not written)
                 else:
                     u[k] = v
-            tmp = p.with_suffix(".tmp")
-            tmp.write_text(_dump(data), encoding="utf-8", newline="\n")
-            os.replace(tmp, p)
+            _write(p, data)
             _CACHE.clear(); _DRAW.clear()
             return data
     except (OSError, TimeoutError) as e:
@@ -966,9 +973,7 @@ def scan(scene=None):
                 d = load(p)
                 if not d.get("_unreadable"):
                     d["found"] = found
-                    tmp = p.with_suffix(".tmp")
-                    tmp.write_text(_dump(d), encoding="utf-8", newline="\n")
-                    os.replace(tmp, p)
+                    _write(p, d)
                     _CACHE.clear(); _DRAW.clear()
         except (OSError, TimeoutError) as e:
             _log(f"[project] scan not written: {e}")

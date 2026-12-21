@@ -2606,7 +2606,7 @@ def write_always(scene, a):
         where = "always loaded" if a.code_place == "ALWAYS" else "loaded with the levels that place it"
         lines = [";;-*-Lisp-*-", "(in-package goal)",
                  f";; {fname}.gc -- custom actor {n} (OpenGOAL Actors tab), {where}"] + actor_code(scene, a)
-        write_if_changed(f, "\n".join(lines) + "\n")
+        write_if_changed(f, "\n".join(lines) + "\n", ours=True)
         deps = [ALWAYS_DEPS.get(a.template, "process-drawable")]
         if a.template == "platform" and a.plat_blue:
             deps = ["plat-eco"]

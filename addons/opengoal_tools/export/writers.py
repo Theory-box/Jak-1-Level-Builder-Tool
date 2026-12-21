@@ -10,7 +10,7 @@ from .fileio import atomic_write, write_text_keep, read_text as _read_text
 
 import bpy, os, re, json, math, mathutils
 from .. import boundary_viz as _bviz
-from .fileio import write_if_changed
+from .fileio import write_if_changed, same_on_disk
 from pathlib import Path
 from ..data import MOOD_FUNC_OVERRIDES, GLOBAL_TPAGE_GOS
 from ..collections import _get_level_prop, _level_objects, _active_level_col
@@ -455,7 +455,7 @@ def write_gc(name, has_triggers=False, has_aggro_triggers=False, has_custom_trig
     if old_text and OBS_MARK not in old_text[:1024]:
         log(f"  [write_gc] WARNING: {p.name} wasn't written by the addon; overwritten "
             f"(Level > Settings > Others: Object File Name keeps it)")
-    if old_text == new_text:
+    if old_text == new_text and same_on_disk(p, new_text, ours=True):     # (line ends too: Build Settings)
         log(f"Skipped {p} (unchanged)")
     else:
         # A running GOALC refuses a deftype that differs from the one it
@@ -465,7 +465,7 @@ def write_gc(name, has_triggers=False, has_aggro_triggers=False, has_custom_trig
         if old_text and _deftypes(old_text) != _deftypes(new_text):
             TYPES_CHANGED = True
             log("  [write_gc] level type definitions changed — GOALC will be restarted before (mi)")
-        write_text_keep(p, new_text)
+        write_text_keep(p, new_text, ours=True)
         log(f"Wrote {p}")
 
 
@@ -662,7 +662,7 @@ def write_jsonc(name, actors, ambients, camera_actors=None, base_id=10000, scene
     }
     p = d / f"{name}.jsonc"
     new_text = f"// OpenGOAL custom level: {name}\n" + _dumps_with_raw_lumps(data)
-    write_if_changed(p, new_text, skipped=f"Skipped {p} (unchanged)",
+    write_if_changed(p, new_text, skipped=f"Skipped {p} (unchanged)", ours=True,
                      wrote=f"Wrote {p}  ({len(actors)} actors + {len(camera_actors or [])} camera/trigger actors"
                            f" + {len(cameras)} built-in cameras)")
 
@@ -781,7 +781,7 @@ def write_gd(name, ags, code_deps, tpages=None, scene=None, extras_ags=None):
                 log(f"Removed stale {stale}")
             except OSError as e:
                 log(f"WARNING: could not remove stale {stale}: {e}")
-    write_if_changed(p, "\n".join(lines) + "\n", skipped=f"Skipped {p} (unchanged)",
+    write_if_changed(p, "\n".join(lines) + "\n", skipped=f"Skipped {p} (unchanged)", ours=True,
                      wrote=f"Wrote {p}  (enemy .o files: {[o for o,_,_ in code_deps]})")
 
 def _make_continues(name, spawns, vis_nick=None):

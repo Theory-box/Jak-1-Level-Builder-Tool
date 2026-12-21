@@ -524,6 +524,24 @@ def _shared_code_set(v):
         log(f"[shared code] setting not changed: {e}")
 
 
+def _eol_get():
+    """Build Settings > Line endings: the project's setting (export/fileio.py), as the enum's index."""
+    try:
+        from .export.fileio import eol_setting, EOL_MODES
+        return EOL_MODES.index(eol_setting())
+    except Exception:
+        return 0
+
+
+def _eol_set(v):
+    from .export.paths import log
+    try:
+        from .export.fileio import set_eol_setting, EOL_MODES
+        set_eol_setting(EOL_MODES[v])
+    except Exception as e:
+        log(f"[line endings] setting not changed: {e}")
+
+
 class OGSpawnListRow(PropertyGroup):
     """One row in the unified spawn picker UIList.
 
@@ -710,6 +728,21 @@ class OGProperties(PropertyGroup):
                      "export). Off: each level's DGO lists them"),
         get=lambda self: _shared_code_get(),
         set=lambda self, v: _shared_code_set(v),
+    )
+    og_line_endings: EnumProperty(
+        name="Line endings",
+        items=[("AUTO", "Auto", "Like the install's own files: its goal_src/jak1/game.gp's line endings (a git "
+                                "checkout of jak-project / mod-base on Windows is CRLF: its .gitattributes is "
+                                "text=auto)"),
+               ("LF", "LF", "Unix line endings (\\n)"),
+               ("CRLF", "CRLF", "Windows line endings (\\r\\n)")],
+        description=("Line endings of the files the add-on writes in the install (a level's -obs.gc / .gd / .jsonc, "
+                     "the lt-*.gc files, og-project.jsonc ...): git (GitHub Desktop) warns about LF files in a CRLF "
+                     "checkout. The game's files the add-on only patches (game.gp, game.gd, level-info.gc ...) keep "
+                     "their own. A change rewrites the add-on's files at the next export. For the whole project "
+                     "(og-project.jsonc: every .blend of the install)"),
+        get=lambda self: _eol_get(),
+        set=lambda self, v: _eol_set(v),
     )
     entity_type:    EnumProperty(name="Entity Type",    items=ENTITY_ENUM_ITEMS)
     # Search bar (Spawn Objects panel)

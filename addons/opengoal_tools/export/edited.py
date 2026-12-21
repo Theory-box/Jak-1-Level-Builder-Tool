@@ -289,7 +289,7 @@ def ensure_shared(scene, objects):
         if place(scene, r) != "shared":
             continue
         text = r["path"].read_text(encoding="utf-8").replace("__TYPE__", f"lt-{r['stem']}")
-        write_if_changed(_goal_src() / SHARED_DIR / f"lt-{r['stem']}.gc", text)
+        write_if_changed(_goal_src() / SHARED_DIR / f"lt-{r['stem']}.gc", text, ours=True)
         etypes = r["edits"] or [r.get("file_stem", r["stem"])]
         deps = ["process-drawable"] + [Path(o).stem for e in etypes for o in ETYPE_CODE.get(e, [])]
         deps = list(dict.fromkeys(deps + list(r.get("deps") or [])))
