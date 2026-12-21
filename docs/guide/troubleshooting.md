@@ -57,6 +57,7 @@ Nav-mesh fixes are on the [Enemies & nav-meshes](enemies-and-navmesh.md) page.
 | **nav-mesh: N separate parts: enemies can't path from one to another** | The nav-mesh is in pieces that don't share edges. | Join the parts, or use one mesh per area on purpose. |
 | **nav-mesh: N jump area(s) not joining two walkable areas: enemies stop at them** | A jump area should link two walkable areas; this one doesn't. | Connect both sides of the jump area to walkable faces. |
 | **Actor ids N..M overlap the game's own actors' ids (326-24579): …** (the level's line, not an actor's) | The level's **Base Actor ID** gives its actors ids the game's own actors use; the game's saved state of those actors (tasks, crates, collectables) is put on yours. Levels made before 25000 became the default have it. | **Move to a free range** (in the popup or under **Base Actor ID**), then export again ([Levels › Actor ids](levels.md#actor-ids)). Save files made with the old ids won't match the actors. |
+| **Checkpoint '…' is N m from a base-game load boundary (…)** / **A base-game load boundary (…) touches / crosses the level's bounding sphere** / **… is N m from the level's bounding sphere** (the level's lines) | A checkpoint is within 50 m (sideways, and between the boundary's bottom - 50 m and top + 50 m) of one of the game's own load boundaries, or one comes within 50 m of the level's bounding sphere. Jak crossing it runs its commands (in brackets: the levels it names, then its commands), e.g. loads or displays village1 / beach, which can swap your level out and crash. The boundaries are read from the install's load-boundary-data.gc (yours left out). | Move the level away from the vanilla level (the message gives the boundary's nearest point in Blender X / Y). The checkpoint's line has a button to select it. If you're close on purpose, hide it in [Developer Tools › Warning Settings](developer-tools.md#warning-settings) (**Near a base-game load boundary**). |
 | Actor-specific texts | Some actors have their own soft warnings, written in the database. Examples: **no Flut Flut egg linked: she only appears at her task's need-reward-speech (vanilla)**, **no Bird Lady (Beach) links this egg and Spill cell is off: its cell never comes**. | Do what the text says, or leave it. |
 
 ---
@@ -147,6 +148,7 @@ Run it before you share a level, and when the game crashes and you don't know wh
 | ERROR **…: This .blend's particles, but no group picked: the level doesn't build with it.** / **…: no part group '…' in this .blend: the level doesn't build with it.** | Pick the Particle Spawner's **Particle group** (see [Particles](particles.md)). |
 | WARNING **Part file '…' is used by levels … and …, which can be loaded together: when one unloads, the other's particles break. Give each level its own part file (recommended), or set the file to Always loaded.** | See [Particles › Part File](particles.md#part-file). The build goes on. |
 | WARNING **Actor ids N..M overlap the game's own actors' ids (326-24579): … (Level > Settings > Others)** | **Move to a free range** under **Base Actor ID** ([Levels › Actor ids](levels.md#actor-ids)). |
+| WARNING **Checkpoint '…' is N m from a base-game load boundary (…) …** / **A base-game load boundary (…) touches / crosses the level's bounding sphere …** / **… is N m from the level's bounding sphere …** | Your level is within 50 m of one of the game's own load boundaries: crossing it loads / displays vanilla levels. Move the level away, or hide the warning in **Warning Settings** if it's on purpose (see the [soft warnings table](#grey-soft)). |
 | WARNING **N mesh(es) outside the Geometry collection aren't exported (…). Build & Play > Move to Geometry.** | Click **Move to Geometry** in Build & Play, or move them yourself (see [Geometry](geometry.md)). |
 | ERROR **'…': Top (X m) must be above Bottom (Y m). The boundary wall has zero or inverted height.** | Fix the load boundary's Top / Bottom (see [Volumes & triggers](volumes-and-triggers.md)). |
 | WARNING **Audit check '…' raised an unexpected error: …** | An add-on bug: please report it with the message. |
@@ -344,6 +346,10 @@ A: They need a nav-mesh (grey ⚠ **no nav-mesh**), or their nav-mesh is in sepa
 A: The level's actor ids are in the game's own range (326-24579), so vanilla actors' saved state is put on yours.
 Click **Move to a free range** under **Level › Settings › Others › Base Actor ID** and export again
 ([Levels › Actor ids](levels.md#actor-ids)).
+
+**Q: Walking somewhere in my level switches to Sandover / the beach (or another vanilla level), or the game crashes there.**  
+A: Your level is over or next to one of the game's own load boundaries. The Level Audit and the level's grey ⚠ warn
+about checkpoints within 50 m of one and boundaries touching the level's bounding sphere: move the level away.
 
 **Q: Launch Game hangs at "Waiting for version...".**  
 A: Raise **Developer Tools › Addon Settings › GK Boot Wait (s)**.
