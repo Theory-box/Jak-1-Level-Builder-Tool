@@ -48,6 +48,8 @@ WARNING_TYPES = (
     ("ocean_past_grid", "Ocean: level past the ocean grid", False),
     # Level settings > Others > Base Actor ID (actor_ids.py)
     ("aid_vanilla", "Actor ids overlap the game's own actors' ids", False),
+    # checkpoints / bounding sphere near the game's own load boundaries (vanilla_lb.py)
+    ("vanilla_lb", "Near a base-game load boundary", False),
 )
 
 
@@ -556,6 +558,9 @@ class OG_OT_RequiredLevelPopup(bpy.types.Operator):
                     col.label(text=m["label"], icon="DOT")
                     if m.get("type") == "aid_vanilla":
                         box.operator("og.level_move_aid_range", text="Move to a free range", icon="FORWARD")
+                    elif m.get("obj"):                       # (a checkpoint near a vanilla load boundary)
+                        op = box.operator("og.select_and_frame", text=m["obj"], icon="RESTRICT_SELECT_OFF")
+                        op.obj_name = m["obj"]
             return
         layout.label(text="Click an actor to select it; its header warning fills the fields in", icon="INFO")
         for name, items in by_actor.items():
@@ -640,6 +645,10 @@ def _rebuild(scene):
     _CACHE["by_actor"] = res
     _CACHE["soft"] = sres
     _CACHE["names"] = {o.name for o in objs}
+    # (vanilla load boundaries: added by level_soft, which follows checkpoint moves too)
+    from .vanilla_lb import checkpoint_names
+    _CACHE["vlb_cps"] = checkpoint_names(objs)
+    _CACHE["vlb_key"] = None
     _CACHE["key"] = _cache_key(scene)
     _CACHE["dirty"] = False
 
@@ -698,7 +707,35 @@ def track_operators(classes):
 def level_soft(scene):
     """{actor name: soft warnings} of the active level (same cache as level_missing)."""
     level_missing(scene)
+    _vanilla_lb(scene)
     return _CACHE["soft"]
+
+
+def _vanilla_lb(scene):
+    """The level's entry: its checkpoints / bounding sphere near the game's own load boundaries (vanilla_lb.py).
+    Checked again when a checkpoint / the sphere moves (moves don't mark the cache dirty) or the file changes:
+    the key is a few positions, the distances are only computed when it changes."""
+    from . import vanilla_lb as _vlb
+    try:
+        key, items = _vlb.level_warnings(scene, _CACHE.get("vlb_cps", ()))
+    except Exception:
+        return
+    if key == _CACHE.get("vlb_key"):
+        return
+    _CACHE["vlb_key"] = key
+    from .collections import _active_level_col
+    from . import actor_ids as _aid
+    col = _active_level_col(scene)
+    if col is None:
+        return
+    soft, lk = _CACHE["soft"], _aid.level_key(col)
+    new = [m for m in soft.get(lk, ()) if m.get("type") != _vlb.WARNING_TYPE]
+    new += [{"panel": "level", "type": _vlb.WARNING_TYPE, "level": True, "label": m["label"], "obj": m["obj"]}
+            for m in items]
+    if new:
+        soft[lk] = new
+    else:
+        soft.pop(lk, None)
 
 
 @bpy.app.handlers.persistent
