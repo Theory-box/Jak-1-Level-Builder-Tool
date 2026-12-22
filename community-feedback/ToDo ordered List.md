@@ -54,10 +54,11 @@ What is that issue exactly about and should it be resolved within the addon? May
 
 ## New database fields for custom actors
 Have example of those in the custom database template too
-- `custom_ag`: `art_group` put the file in the .gd and in the json's `"art_groups":` but a custom model needs to go in `"custom_models":` instead (as well as in the level's .gd too). So this new field would be useful for that.
-- `custom_glb`: Similar to the custom art group, the glb for the preview of custom actors are in a different folder than the ones for base actors. So this `custom_glb` field could point to that folder instead.
+- `custom_ag`: `art_group` put the file in the .gd and in the json's `"art_groups":` but a custom model needs to go in `"custom_models":` instead (as well as in the level's .gd too). So this new field would be useful for that. (should also work inside of variant fields)
+- `custom_glb`: Similar to the custom art group, the glb for the preview of custom actors are in a different folder than the ones for base actors. So this `custom_glb` field could point to that folder instead. (should also work inside of variant fields)
    - `"glb": "levels/citadel/citb-arm-c-lod0.glb"` points to `"project/decompiler_out/jak1/levels/citadel/citb-arm-c-lod0.glb"`
    - `"custom_glb": "custom_levels/example.glb"` would instead point to `"project/custom_assets/jak1/models/custom_levels/example.glb"`
+- Custom part files, not sure if possible yet but being able to list custom part files here so the addon is able to preview those in blender if they were not created by the addon.
 
 ---
 
@@ -83,6 +84,11 @@ In `Object control` a new category of tools named `Custom Lump Tools` with these
     - info that shows the paths that will be made and if it can't detect and will just set the manual -k
   - `Is actor link` Checkbox, off by default, if on, find the actor with the correct name (trying to match with/without the level's nick depending on if that option is on)
     - Warning list that shows the found linked actor and the ones that it hasn't found one. Make it still add the ones it hasn't found, they'll just show as a missing link on that actor.
+
+---
+
+## Convert entity don't keep their scale
+The scale applied to the empty get defaulted to 1.0 when converting entities. It should keep the scale of the previous entity/empty/object
 
 ---
 
