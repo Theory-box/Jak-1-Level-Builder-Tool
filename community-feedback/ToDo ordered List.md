@@ -24,14 +24,14 @@ Doing an export all levels put stuff back in their intended spot. It'd be ideal 
 
 ---
 
-## Proximity to base level load-boundary check
+## Proximity to base level load-boundary check (in progress)
 Level audit that warns when custom levels are crossing/near base game load boundaries.
 Can use both the level's boundary sphere and proximity to checkpoints. If either of those are within 50 meters of an existing base game level load boundary, the audit should give a warning. The warning would tell you which checkpoint is closest to a load boundary or if a load boundary is simply touching of the b-sphere.
 Also put that warning in the warning filter in the settings with the other ones so that users can hide that warning in case they know they're close to existing levels on purpose.
 
 ---
 
-## level and vis-nick picker (in progress)
+## level and vis-nick picker (in main)
 Whenever you have to select a vis or level name. It should list every existing vis and level from the base game plus the ones existing in the blend file as well as using the main project file to also include ones that exists in other blend file or have been manually added. But also always still have the option to manually enter a custom string.
 Displayed vis names in the list should have full level name in parenthesis next to it as some might not be obvious.
 
@@ -79,7 +79,8 @@ In `Object control` a new category of tools named `Custom Lump Tools` with these
   - `Destination Field` Write or select an existing field by name
     - warning under if some selected actors do not have that specific field
   - `Deleted custom lump after conversion` Checkbox (on by default)
-  - `Is a path` Checkbox, off by default, if on the convertion creates a curve with the all the points as well as the -k variant and try to automatically figure out the type of curve it is (overlaping points at the end, type of curves from the -k values, if it can't it can just put the -k values in the custom fields for it in the path) 
+  - `Is a path` Checkbox, off by default, if on the convertion creates a curve with the all the points as well as the -k variant and try to automatically figure out the type of curve it is (overlaping points at the end, type of curves from the -k values, if it can't it can just put the -k values in the custom fields for it in the path)
+    - info that shows the paths that will be made and if it can't detect and will just set the manual -k
   - `Is actor link` Checkbox, off by default, if on, find the actor with the correct name (trying to match with/without the level's nick depending on if that option is on)
     - Warning list that shows the found linked actor and the ones that it hasn't found one. Make it still add the ones it hasn't found, they'll just show as a missing link on that actor.
 
