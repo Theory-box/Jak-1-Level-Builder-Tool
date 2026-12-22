@@ -43,6 +43,48 @@ What is that issue exactly about and should it be resolved within the addon? May
 
 ---
 
+## Spawn Object additions
+- the actual etype should show next to the name when selecting an actor (under the list, above the spawn button)
+- Hovering over an actor in the list should show some info instead of the default "Spawn List Index":
+  - etype name at the top
+  - what files it loads for code and art groups
+  - how many variants it has if any
+
+---
+
+## New database fields for custom actors
+Have example of those in the custom database template too
+- `custom_ag`: `art_group` put the file in the .gd and in the json's `"art_groups":` but a custom model needs to go in `"custom_models":` instead (as well as in the level's .gd too). So this new field would be useful for that.
+- `custom_glb`: Similar to the custom art group, the glb for the preview of custom actors are in a different folder than the ones for base actors. So this `custom_glb` field could point to that folder instead.
+   - `"glb": "levels/citadel/citb-arm-c-lod0.glb"` points to `"project/decompiler_out/jak1/levels/citadel/citb-arm-c-lod0.glb"`
+   - `"custom_glb": "custom_levels/example.glb"` would instead point to `"project/custom_assets/jak1/models/custom_levels/example.glb"`
+
+---
+
+## Copy to selected feature for strings
+When right clicking a string input for multiple selected object, the "copy to selected" option is greyed out. It'd be useful if it was possible to copy those as well. (for ex, renaming the custom particle file, etype and effect)
+
+---
+
+## Custom Lump tools
+In `Object control` a new category of tools named `Custom Lump Tools` with these options:
+- `Add custom lump`: Same options as the edit one but adds a custom lump to all selected actor instead of editing an existing one.
+- `Edit Custom lump`: Write or select an existing custom lump by name, then have options for:
+  - `New Key`, if left empty, keep the original key name
+  - `New type`, drop down list which default to the original custom lump's type
+  - `New value`, if left empty, keep the original value
+- `Delete Custom Lump by names`: Write or select an existing custom lump by name, then a button do delete it from all selected actors
+- `Convert to field`: 
+  - `Lump to convert` Write or select an existing custom lump by name
+  - `Destination Field` Write or select an existing field by name
+    - warning under if some selected actors do not have that specific field
+  - `Deleted custom lump after conversion` Checkbox (on by default)
+  - `Is a path` Checkbox, off by default, if on the convertion creates a curve with the all the points as well as the -k variant and try to automatically figure out the type of curve it is (overlaping points at the end, type of curves from the -k values, if it can't it can just put the -k values in the custom fields for it in the path) 
+  - `Is actor link` Checkbox, off by default, if on, find the actor with the correct name (trying to match with/without the level's nick depending on if that option is on)
+    - Warning list that shows the found linked actor and the ones that it hasn't found one. Make it still add the ones it hasn't found, they'll just show as a missing link on that actor.
+
+---
+
 ## Sort & Clean collection options
 Right of the ´Sort & Clean´ button in `Level/collection` Have another button to change settings for the Sort & clean:
 - `Geometry` Checkbox, on by default. If off, ignores geometry while sorting & cleaning.
