@@ -54,11 +54,14 @@ What is that issue exactly about and should it be resolved within the addon? May
 
 ## New database fields for custom actors
 Have example of those in the custom database template too
-- `custom_ag`: `art_group` put the file in the .gd and in the json's `"art_groups":` but a custom model needs to go in `"custom_models":` instead (as well as in the level's .gd too). So this new field would be useful for that. (should also work inside of variant fields)
-- `custom_glb`: Similar to the custom art group, the glb for the preview of custom actors are in a different folder than the ones for base actors. So this `custom_glb` field could point to that folder instead. (should also work inside of variant fields)
-   - `"glb": "levels/citadel/citb-arm-c-lod0.glb"` points to `"project/decompiler_out/jak1/levels/citadel/citb-arm-c-lod0.glb"`
-   - `"custom_glb": "custom_levels/example.glb"` would instead point to `"project/custom_assets/jak1/models/custom_levels/example.glb"`
-- Custom part files, not sure if possible yet but being able to list custom part files here so the addon is able to preview those in blender if they were not created by the addon.
+- `custom_model`: `art_group` put the file in the .gd and in the json's `"art_groups":` but a custom model needs to go in `"custom_models":` instead (as well as in the level's .gd too). So this new field would be useful for that. 
+  - should also work inside of variant fields
+  - An actor should be able to have both a `custom_model` and `art_groups` field as it could be using a combination of both
+- `custom_glb`: Similar to the custom art group, the glb for the preview of custom actors are in a different folder than the ones for base actors. So this `custom_glb` field could point to that folder instead. 
+  - should also work inside of variant fields
+  - `"glb": "levels/citadel/citb-arm-c-lod0.glb"` points to `"project/decompiler_out/jak1/levels/citadel/citb-arm-c-lod0.glb"`
+  - `"custom_glb": "custom_levels/example.glb"` would instead point to `"project/custom_assets/jak1/models/custom_levels/example.glb"`
+- Custom part files, not sure if possible yet but being able to list custom part files here so the addon is able to preview those in blender if they were not created with the addon directly.
 
 ---
 
@@ -87,8 +90,9 @@ In `Object control` a new category of tools named `Custom Lump Tools` with these
 
 ---
 
-## Convert entity don't keep their scale
-The scale applied to the empty get defaulted to 1.0 when converting entities. It should keep the scale of the previous entity/empty/object
+## Convert entity changes:
+- The scale applied to the empty get defaulted to 1.0 when converting entities. It should keep the scale of the previous entity/empty/object the same way it keeps its position and rotation
+- Converting entities feel also pretty slow, even if it's a single one
 
 ---
 
@@ -111,7 +115,17 @@ Right of the ´Sort & Clean´ button in `Level/collection` Have another button t
 
 ---
 
-## Custom Cell animations
+## Option to boot game with console
+At the moment the addon boot the game without the console. As it can be used for debugging purpose, there should be an option to turn it on. As a checkbox under the "boot" drop down menu. Off by default
+
+---
+
+## Missing actors in database
+- `towertop`, `visuals` from jungle
+
+---
+
+## Custom Cell animations (in main)
 Lot of actors have cell animations that come out at the end. Being able to create custom one of those would be pretty nice. I'm guessing they work in a similar way to pov-camera animations. It could be added in a similar way to those as a custom actor template. There should also be ways to open/close the cell as a lot of those animation do so. I'm unaware of how they works specifically so there'll need to be a bit of research. 
 Once these are made, they should become available for actors that have a choice of cell animations. Such as race-rings and others, the same way custom pov-camera animations are.
 An extra setting for race-ring's animation would also be useful as the last ring's quat can't be edited right now from the addon so you don't have control of the rotation of the animation.
