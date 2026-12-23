@@ -122,6 +122,8 @@ At the moment the addon boot the game without the console. As it can be used for
 
 ## Missing actors in database
 - `towertop`, `visuals` from jungle
+- `sun-iris-door` missing its glb
+- `shortcut-boulder` missing its glb `shortcut-boulder-whole-lod0.glb`
 
 ---
 
