@@ -606,7 +606,7 @@ def check_vanilla_load_boundaries(scene):
     runs its commands (loads / displays a vanilla level) (vanilla_lb.py)."""
     from .vanilla_lb import level_warnings
     _key, items = level_warnings(scene)
-    return [_issue("WARNING", m["label"] + " (hide: Developer Tools > Warning Settings)", m["obj"]) for m in items]
+    return [_issue("WARNING", m["label"], m["obj"]) for m in items]
 
 
 _REGISTERED_CHECKS = [

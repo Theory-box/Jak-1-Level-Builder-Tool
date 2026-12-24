@@ -130,9 +130,8 @@ def boundaries(key=None):
 
 
 def describe(b):
-    """"beach/village1: fwd load beach village1" (the levels its commands name, then the commands)."""
-    c = "; ".join(b["cmds"]) or "no commands"
-    return f"{'/'.join(b['levels'])}: {c}" if b["levels"] else c
+    """"fwd load beach village1; bwd display village1" (its commands; "none" without)."""
+    return "; ".join(b["cmds"]) or "none"
 
 
 # ── geometry (game metres, XZ plane) ────────────────────────────────────────
@@ -236,18 +235,19 @@ def warnings(scene, names=None):
         hit = nearest_to_point(bs, p)
         if hit:
             d, b, q = hit
-            out.append({"obj": n, "label": f"Checkpoint '{n}' is {d:.0f} m from a base-game load boundary "
-                                           f"({describe(b)}; at {_where(q)}): crossing it in game runs its commands"})
+            out.append({"obj": n, "label": f"{n} is {d:.0f} m from a base-game load boundary at {_where(q)}. "
+                                           f"Crossing it in game runs its commands: {describe(b)}"})
     sp = _ls.level_bsphere([p for _n, p in cps], _ls.settings(col))
     if sp is not None:
         hits = near_sphere(bs, sp)
         if hits:
             s, b, q = hits[0]
-            more = f" (+{len(hits) - 1} more)" if len(hits) > 1 else ""
-            what = ("touches / crosses the level's bounding sphere" if s <= 0
+            more = f" (+{len(hits) - 1} more boundar{'ies' if len(hits) > 2 else 'y'})" if len(hits) > 1 else ""
+            what = ("crosses the level's bounding sphere" if s <= 0
                     else f"is {s:.0f} m from the level's bounding sphere")
-            out.append({"obj": None, "label": f"A base-game load boundary ({describe(b)}; at {_where(q)}) {what} "
-                                              f"(radius {sp[3]:.0f} m){more}: Jak crossing it runs its commands"})
+            out.append({"obj": None, "label": f"A base-game load boundary at {_where(q)} {what} "
+                                              f"(radius {sp[3]:.0f} m). "
+                                              f"Crossing it in game runs its commands: {describe(b)}{more}"})
     _MEMO.update(key=key, v=out)
     return key, out
 
