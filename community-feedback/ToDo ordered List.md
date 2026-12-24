@@ -24,7 +24,7 @@ Doing an export all levels put stuff back in their intended spot. It'd be ideal 
 
 ---
 
-## Proximity to base level load-boundary check (in progress)
+## Proximity to base level load-boundary check (in main)
 Level audit that warns when custom levels are crossing/near base game load boundaries.
 Can use both the level's boundary sphere and proximity to checkpoints. If either of those are within 50 meters of an existing base game level load boundary, the audit should give a warning. The warning would tell you which checkpoint is closest to a load boundary or if a load boundary is simply touching of the b-sphere.
 Also put that warning in the warning filter in the settings with the other ones so that users can hide that warning in case they know they're close to existing levels on purpose.
@@ -37,7 +37,7 @@ Displayed vis names in the list should have full level name in parenthesis next 
 
 ---
 
-## LF/CRLF line endings
+## LF/CRLF line endings (in main)
 In github desktop on my main project I have a warning on some, but not all, files that says `This file uses 'LF' line endings, but Git is configured to convert them to 'CRLF' the next time the file is checked out.`
 What is that issue exactly about and should it be resolved within the addon? Maybe a setting to choose between the modes which default to the ones that jak-project/mod-base uses would be helpful to avoid this issue.
 
