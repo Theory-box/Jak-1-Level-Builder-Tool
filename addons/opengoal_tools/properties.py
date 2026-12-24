@@ -824,7 +824,9 @@ class OGProperties(PropertyGroup):
 
     # UIList backing — populated once at addon register from SPAWN_INDEX.
     spawn_list_items:    CollectionProperty(type=OGSpawnListRow)
-    spawn_list_index:    IntProperty(default=-1, description="Highlighted row in the spawn picker")
+    spawn_list_index:    IntProperty(default=-1, name="Spawn List",
+                                     description="Highlighted row in the spawn picker. Hover an item's name for its "
+                                                 "actor type, code / art group files and variants")
 
     # Per-file favorites — survives scene save/load.
     spawn_favorites:     CollectionProperty(type=OGSpawnFavorite)

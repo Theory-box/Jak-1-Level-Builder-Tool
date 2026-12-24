@@ -1372,6 +1372,38 @@ class OG_OT_ToggleSpawnFavorite(Operator):
         return {"FINISHED"}
 
 
+class OG_OT_SpawnListPick(Operator):
+    """A Spawn Objects row's name (drawn as a flat button): clicking selects the row like the list does, hovering
+    shows the item's info (its etype, the code / art group files it loads, its variants) instead of the list's
+    index tooltip"""
+    bl_idname      = "og.spawn_list_pick"
+    bl_label       = "Spawn List Item"
+    bl_description = "Select this item"
+    bl_options     = {"INTERNAL"}
+
+    spawn_id: StringProperty(options={"SKIP_SAVE"})
+    index:    IntProperty(default=-1, options={"SKIP_SAVE"})
+
+    @classmethod
+    def description(cls, ctx, properties):
+        from ..spawn_items import spawn_item_tooltip
+        return spawn_item_tooltip(properties.spawn_id) or cls.bl_description
+
+    def execute(self, ctx):
+        props = ctx.scene.og_props
+        rows = props.spawn_list_items
+        i = self.index
+        if not (0 <= i < len(rows)) or rows[i].spawn_id != self.spawn_id:
+            # the list changed since the draw: find the row by its id
+            i = next((n for n, r in enumerate(rows) if r.spawn_id == self.spawn_id), -1)
+        if i < 0:
+            return {"CANCELLED"}
+        props.spawn_list_index = i
+        if ctx.area is not None:
+            ctx.area.tag_redraw()
+        return {"FINISHED"}
+
+
 # ─── Classes to register ───────────────────────────────────────────────────
 class OG_OT_RefreshPreviewModel(Operator):
     """Rebuild this actor's preview mesh from its current variant, offset and
@@ -1432,4 +1464,5 @@ CLASSES = (
     OG_OT_SpawnSelected,
     OG_OT_ToggleSpawnCategory,
     OG_OT_ToggleSpawnFavorite,
+    OG_OT_SpawnListPick,
 )

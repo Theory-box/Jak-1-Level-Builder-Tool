@@ -366,6 +366,63 @@ def _custom_actor_items() -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Row tooltips (hovering a Spawn Objects row's name: og.spawn_list_pick's description)
+# ---------------------------------------------------------------------------
+_TOOLTIPS: dict = {}
+
+
+def spawn_item_etype(item) -> Optional[str]:
+    """The actor type an item places: its etype, or the one its operator is given (Water Anim: water-anim)."""
+    return getattr(item, "etype", None) or dict(getattr(item, "op_kwargs", ()) or ()).get("etype")
+
+
+def _entity_tooltip(etype: str) -> str:
+    from .data import GAME_GD_FILES
+    rec = _db.find_actor(etype) or {}
+    lines = [etype]
+    code = _db.code_files(rec)
+    lines.append("Code: " + (", ".join(f + (" (GAME.CGO)" if f in GAME_GD_FILES else "") for f in code)
+                             if code else "none (engine / always loaded)"))
+    ags = [a for a in _db._names(rec.get("art_group")) if a]
+    ags += [a for a in _db._names(rec.get("extra_art_groups")) if a not in ags]
+    lines.append("Art groups: " + (", ".join(ags) if ags else "none"))
+    cms = _db.actor_custom_models(etype)
+    if cms:
+        lines.append("Custom models: " + ", ".join(cms))
+    if _db.actor_has_variant(etype):
+        ch = _db.variant_choices(etype)
+        f = _db.variant_field(etype) or {}
+        own = any(("code" in c or "art_group" in c or "custom_model" in c) for c in ch)
+        lines.append(f"Variants: {len(ch)}" + (f" ({f['label']})" if f.get("label") else "")
+                     + ("; some load their own code / art groups" if own else ""))
+    return "\n".join(lines)
+
+
+def spawn_item_tooltip(spawn_id: str) -> str:
+    """A Spawn Objects row's hover text: the etype on top, the code / art group files it loads, its variants.
+    Computed on hover only, cached per item (entity items: per etype and database)."""
+    item = get_spawn_index().get(spawn_id)
+    if item is None:
+        return ""
+    key = (spawn_id, id(item), id(getattr(_db, "DB", None)))
+    tip = _TOOLTIPS.get(key)
+    if tip is None:
+        et = spawn_item_etype(item)
+        if item.etype:
+            tip = _entity_tooltip(item.etype)
+        elif spawn_id.startswith("custom_actor:"):
+            tip = f"{item.label} (custom actor)\n{item.description}"
+        else:
+            tip = (f"{et}\n" if et else "") + f"{item.label}: add-on item\n{item.description}"
+            if et and _db.actor_has_variant(et):
+                tip += f"\nVariants: {len(_db.variant_choices(et))}"
+        if len(_TOOLTIPS) > 2000:
+            _TOOLTIPS.clear()
+        _TOOLTIPS[key] = tip
+    return tip
+
+
+# ---------------------------------------------------------------------------
 # Convenience helpers used by the panel and operators
 # ---------------------------------------------------------------------------
 def get_active_categories(props) -> set[str]:
