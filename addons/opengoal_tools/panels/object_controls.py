@@ -532,6 +532,44 @@ class OG_PT_ConvertEntities(Panel):
         r.operator("og.convert_entities", text=f"Convert {n} {_MODE_WORD[s.mode]} to {tgt}", icon="FILE_REFRESH")
 
 
+class OG_PT_LumpTools(Panel):
+    bl_label = "Custom Lump Tools"
+    bl_idname = "OG_PT_lump_tools"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_category = "OpenGOAL"
+    bl_parent_id = "OG_PT_object_controls"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, ctx):
+        from ..lump_tools import selected_actors
+        n = len(selected_actors(ctx))
+        r = self.layout.row(); r.enabled = False; r.scale_y = 0.7
+        r.label(text=f"On the {n} selected actor(s)" if n else "Select actors", icon="INFO")
+
+
+def _lump_tool_panel(kind, label):
+    class _P(Panel):
+        bl_label = label
+        bl_idname = f"OG_PT_lump_tools_{kind}"
+        bl_space_type = "VIEW_3D"
+        bl_region_type = "UI"
+        bl_category = "OpenGOAL"
+        bl_parent_id = "OG_PT_lump_tools"
+        bl_options = {"DEFAULT_CLOSED"}
+
+        def draw(self, ctx):
+            from .. import lump_tools
+            getattr(lump_tools, "draw_" + kind)(self.layout, ctx)
+    _P.__name__ = f"OG_PT_LumpTools{kind.capitalize()}"
+    return _P
+
+
+_LUMP_TOOL_PANELS = tuple(_lump_tool_panel(k, l) for k, l in (
+    ("add", "Add Custom Lump"), ("edit", "Edit Custom Lump"), ("delete", "Delete Custom Lump by Name"),
+    ("convert", "Convert to Field")))
+
+
 class OG_PT_ExportDefinitions(Panel):
     bl_label = "Export Selected Definitions"
     bl_idname = "OG_PT_export_definitions"
@@ -565,4 +603,5 @@ class OG_PT_ExportDefinitions(Panel):
 CLASSES = (OG_OT_SelectionFilter, OG_OT_DuplicateSelection, OG_OT_DeleteSelection, OG_PT_ObjectControls,
            OG_PT_SetToFloor, OG_PT_RenameActors, OG_PT_VertexColors, OG_PT_CopyLighting, OG_PT_CopyAlpha, OG_PT_DeleteColorAttribute, OG_PT_ColorLayersToByte,
            OG_PT_ApplyEffect, *_EFFECT_PANELS, OG_PT_EffectsAfterBake,
-           OG_PT_UVTools, OG_PT_UVFitFaces, OG_PT_UVCubeProject, OG_PT_UVRandomize, OG_PT_DistributeAlongCurve, OG_PT_ConvertEntities, OG_PT_ExportDefinitions)
+           OG_PT_UVTools, OG_PT_UVFitFaces, OG_PT_UVCubeProject, OG_PT_UVRandomize, OG_PT_DistributeAlongCurve, OG_PT_ConvertEntities,
+           OG_PT_LumpTools, *_LUMP_TOOL_PANELS, OG_PT_ExportDefinitions)

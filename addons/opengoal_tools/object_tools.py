@@ -11,6 +11,7 @@ from . import vc_effects as _vc_effects
 from . import uv_tools as _uv_tools
 from . import path_curves as _path_curves
 from . import actor_rename as _actor_rename
+from . import lump_tools as _lump_tools
 
 _SKIP_PREFIXES = ("VOL_", "LOADBND_")       # not ground
 
@@ -758,12 +759,13 @@ CLASSES = (OGFloorSettings, OG_OT_SetToFloor, OGDistributeSettings, OG_OT_Distri
            OG_OT_EditDistributeCurve, OGConvertSettings, OG_OT_PickConvertTarget, OG_OT_ConvertEntities,
            OGExportDefsSettings, OG_OT_ExportSelectedDefs, OGCopyLightSettings, OG_OT_CopyLighting, OG_OT_CopyAlpha, OG_OT_DeleteColorAttribute, OG_OT_ColorLayersToByte,
            *_vc_effects.CLASSES, *_uv_tools.CLASSES,
-           *_path_curves.CLASSES, *_actor_rename.CLASSES)
+           *_path_curves.CLASSES, *_actor_rename.CLASSES, *_lump_tools.CLASSES)
 
 
 def register_props():
     _vc_effects.register_props()
     _uv_tools.register_props()
+    _lump_tools.register_props()
     bpy.types.Scene.og_floor = PointerProperty(type=OGFloorSettings)
     bpy.types.Scene.og_distribute = PointerProperty(type=OGDistributeSettings)
     bpy.types.Scene.og_convert = PointerProperty(type=OGConvertSettings)
@@ -778,6 +780,7 @@ def register_props():
 def unregister_props():
     _vc_effects.unregister_props()
     _uv_tools.unregister_props()
+    _lump_tools.unregister_props()
     bpy.msgbus.clear_by_owner(_MSGBUS_OWNER)
     if _resubscribe in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(_resubscribe)
