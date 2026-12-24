@@ -920,30 +920,11 @@ def patch_level_info(name, spawns, scene=None):
     _wait_load = "#t" if (_s is None or _s.wait_for_load) else "#f"
     _sky_val   = "#t" if _sky_bool else "#f"
 
-    # ── Auto-compute bsphere from spawn positions ────────────────────────────
-    # Centre = mean of all spawn XZ positions, Y = mean spawn Y + 2m.
-    # Radius = max distance from centre to any spawn + 64m padding so the
-    # engine considers the level "nearby" well before the player reaches it.
-    # Fallback when no spawns: a very large sphere (40km radius) that always passes.
-    if spawns:
-        xs  = [s["x"] for s in spawns]
-        ys  = [s["y"] for s in spawns]
-        zs  = [s["z"] for s in spawns]
-        cx  = sum(xs) / len(xs)
-        cy  = sum(ys) / len(ys) + 2.0
-        cz  = sum(zs) / len(zs)
-        r   = max(
-            math.sqrt((s["x"]-cx)**2 + (s["y"]-cy)**2 + (s["z"]-cz)**2)
-            for s in spawns
-        ) + 64.0
-        # Convert to game units (4096 per metre) for the sphere :w value
-        bsphere_w = round(r * 4096.0, 1)
-        bsphere_str = (f"(new 'static 'sphere"
-                       f" :x {round(cx*4096.0, 1)} :y {round(cy*4096.0, 1)} :z {round(cz*4096.0, 1)}"
-                       f" :w {bsphere_w})")
-    else:
-        bsphere_str = "(new 'static 'sphere :w 167772160000.0)"  # ~40km radius
-    bsphere_str = _ls.bsphere_value(_s) or bsphere_str     # a linked sphere empty wins
+    # ── bsphere: a linked sphere empty, else computed from the spawns (level_settings.level_bsphere: the
+    # vanilla load boundary check uses the same sphere). Fallback when neither: a very large sphere (40km
+    # radius) that always passes.
+    _sp = _ls.level_bsphere([(s["x"], s["y"], s["z"]) for s in spawns or ()], _s)
+    bsphere_str = _ls.sphere_form(_sp) if _sp is not None else "(new 'static 'sphere :w 167772160000.0)"
 
     block = (f"\n(define {name}\n"
              f"  (new 'static 'level-load-info\n"

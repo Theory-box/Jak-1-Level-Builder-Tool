@@ -601,8 +601,17 @@ def check_actor_id_range(scene):
     return [_issue("WARNING", text + " (Level > Settings > Others)", None)] if text else []
 
 
+def check_vanilla_load_boundaries(scene):
+    """Checkpoints / the level's bounding sphere within 50 m of the game's own load boundaries: Jak crossing one
+    runs its commands (loads / displays a vanilla level) (vanilla_lb.py)."""
+    from .vanilla_lb import level_warnings
+    _key, items = level_warnings(scene)
+    return [_issue("WARNING", m["label"], m["obj"]) for m in items]
+
+
 _REGISTERED_CHECKS = [
     check_actor_id_range,
+    check_vanilla_load_boundaries,
     check_navmesh_links,
     check_soft_warnings,
     check_missing_paths,

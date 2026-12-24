@@ -182,16 +182,47 @@ def tasks_value(s):
     return f"'({' '.join(str(n) for n in nums)})" if nums else "'()"
 
 
-def bsphere_value(s):
-    """(new 'static 'sphere ...) from the linked empty, None when not set."""
+def bsphere_linked(s):
+    """(x, y, z, r) game metres of the linked sphere empty, None when not set."""
     ob = s.bsphere if s is not None else None
     if ob is None:
         return None
     p = ob.matrix_world.translation
     r = ob.empty_display_size * max(ob.matrix_world.to_scale())
-    gx, gy, gz = p.x, p.z, -p.y          # Blender -> game axes
+    return p.x, p.z, -p.y, r             # Blender -> game axes
+
+
+def bsphere_auto(points):
+    """(x, y, z, r) game metres computed from the checkpoints' game positions [(x, y, z)]: centre = their mean
+    (y + 2 m), radius = the farthest one + 64 m (the engine counts the level "nearby" before the player reaches it).
+    None without checkpoints (the export then writes a ~40 km sphere that always passes)."""
+    if not points:
+        return None
+    import math
+    cx = sum(p[0] for p in points) / len(points)
+    cy = sum(p[1] for p in points) / len(points) + 2.0
+    cz = sum(p[2] for p in points) / len(points)
+    r = max(math.sqrt((p[0] - cx) ** 2 + (p[1] - cy) ** 2 + (p[2] - cz) ** 2) for p in points) + 64.0
+    return cx, cy, cz, r
+
+
+def level_bsphere(points, s):
+    """The level-info :bsphere (x, y, z, r) game metres the export writes: the linked empty, else computed from
+    the checkpoints; None: neither (the export's always-passing fallback)."""
+    return bsphere_linked(s) or bsphere_auto(points)
+
+
+def sphere_form(sp):
+    """(new 'static 'sphere ...) of (x, y, z, r) game metres."""
+    gx, gy, gz, r = sp
     return (f"(new 'static 'sphere :x {round(gx * 4096.0, 1)} :y {round(gy * 4096.0, 1)}"
             f" :z {round(gz * 4096.0, 1)} :w {round(r * 4096.0, 1)})")
+
+
+def bsphere_value(s):
+    """(new 'static 'sphere ...) from the linked empty, None when not set."""
+    sp = bsphere_linked(s)
+    return sphere_form(sp) if sp is not None else None
 
 
 class OG_OT_LevelTaskAdd(bpy.types.Operator):

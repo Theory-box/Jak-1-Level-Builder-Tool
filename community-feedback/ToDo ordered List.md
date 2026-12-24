@@ -24,22 +24,75 @@ Doing an export all levels put stuff back in their intended spot. It'd be ideal 
 
 ---
 
-## Proximity to base level load-boundary check
+## Proximity to base level load-boundary check (in main)
 Level audit that warns when custom levels are crossing/near base game load boundaries.
 Can use both the level's boundary sphere and proximity to checkpoints. If either of those are within 50 meters of an existing base game level load boundary, the audit should give a warning. The warning would tell you which checkpoint is closest to a load boundary or if a load boundary is simply touching of the b-sphere.
 Also put that warning in the warning filter in the settings with the other ones so that users can hide that warning in case they know they're close to existing levels on purpose.
 
 ---
 
-## level and vis-nick picker (in progress)
+## level and vis-nick picker (in main)
 Whenever you have to select a vis or level name. It should list every existing vis and level from the base game plus the ones existing in the blend file as well as using the main project file to also include ones that exists in other blend file or have been manually added. But also always still have the option to manually enter a custom string.
 Displayed vis names in the list should have full level name in parenthesis next to it as some might not be obvious.
 
 ---
 
-## LF/CRLF line endings
+## LF/CRLF line endings (in main)
 In github desktop on my main project I have a warning on some, but not all, files that says `This file uses 'LF' line endings, but Git is configured to convert them to 'CRLF' the next time the file is checked out.`
 What is that issue exactly about and should it be resolved within the addon? Maybe a setting to choose between the modes which default to the ones that jak-project/mod-base uses would be helpful to avoid this issue.
+
+---
+
+## Spawn Object additions
+- the actual etype should show next to the name when selecting an actor (under the list, above the spawn button)
+- Hovering over an actor in the list should show some info instead of the default "Spawn List Index":
+  - etype name at the top
+  - what files it loads for code and art groups
+  - how many variants it has if any
+
+---
+
+## New database fields for custom actors
+Have example of those in the custom database template too
+- `custom_model`: `art_group` put the file in the .gd and in the json's `"art_groups":` but a custom model needs to go in `"custom_models":` instead (as well as in the level's .gd too). So this new field would be useful for that. 
+  - should also work inside of variant fields
+  - An actor should be able to have both a `custom_model` and `art_groups` field as it could be using a combination of both
+- `custom_glb`: Similar to the custom art group, the glb for the preview of custom actors are in a different folder than the ones for base actors. So this `custom_glb` field could point to that folder instead. 
+  - should also work inside of variant fields
+  - `"glb": "levels/citadel/citb-arm-c-lod0.glb"` points to `"project/decompiler_out/jak1/levels/citadel/citb-arm-c-lod0.glb"`
+  - `"custom_glb": "custom_levels/example.glb"` would instead point to `"project/custom_assets/jak1/models/custom_levels/example.glb"`
+- Custom part files, not sure if possible yet but being able to list custom part files here so the addon is able to preview those in blender if they were not created with the addon directly.
+
+---
+
+## Copy to selected feature for strings
+When right clicking a string input for multiple selected object, the "copy to selected" option is greyed out. It'd be useful if it was possible to copy those as well. (for ex, renaming the custom particle file, etype and effect)
+
+---
+
+## Custom Lump tools
+In `Object control` a new category of tools named `Custom Lump Tools` with these options:
+- `Add custom lump`: Same options as the edit one but adds a custom lump to all selected actor instead of editing an existing one.
+- `Edit Custom lump`: Write or select an existing custom lump by name, then have options for:
+  - `New Key`, if left empty, keep the original key name
+  - `New type`, drop down list which default to the original custom lump's type
+  - `New value`, if left empty, keep the original value
+- `Delete Custom Lump by names`: Write or select an existing custom lump by name, then a button do delete it from all selected actors
+- `Convert to field`: 
+  - `Lump to convert` Write or select an existing custom lump by name
+  - `Destination Field` Write or select an existing field by name
+    - warning under if some selected actors do not have that specific field
+  - `Deleted custom lump after conversion` Checkbox (on by default)
+  - `Is a path` Checkbox, off by default, if on the convertion creates a curve with the all the points as well as the -k variant and try to automatically figure out the type of curve it is (overlaping points at the end, type of curves from the -k values, if it can't it can just put the -k values in the custom fields for it in the path)
+    - info that shows the paths that will be made and if it can't detect and will just set the manual -k
+  - `Is actor link` Checkbox, off by default, if on, find the actor with the correct name (trying to match with/without the level's nick depending on if that option is on)
+    - Warning list that shows the found linked actor and the ones that it hasn't found one. Make it still add the ones it hasn't found, they'll just show as a missing link on that actor.
+
+---
+
+## Convert entity changes:
+- The scale applied to the empty get defaulted to 1.0 when converting entities. It should keep the scale of the previous entity/empty/object the same way it keeps its position and rotation
+- Converting entities feel also pretty slow, even if it's a single one
 
 ---
 
@@ -62,7 +115,19 @@ Right of the ´Sort & Clean´ button in `Level/collection` Have another button t
 
 ---
 
-## Custom Cell animations
+## Option to boot game with console
+At the moment the addon boot the game without the console. As it can be used for debugging purpose, there should be an option to turn it on. As a checkbox under the "boot" drop down menu. Off by default
+
+---
+
+## Missing actors in database
+- `towertop`, `visuals` from jungle
+- `sun-iris-door` missing its glb
+- `shortcut-boulder` missing its glb `shortcut-boulder-whole-lod0.glb`
+
+---
+
+## Custom Cell animations (in main)
 Lot of actors have cell animations that come out at the end. Being able to create custom one of those would be pretty nice. I'm guessing they work in a similar way to pov-camera animations. It could be added in a similar way to those as a custom actor template. There should also be ways to open/close the cell as a lot of those animation do so. I'm unaware of how they works specifically so there'll need to be a bit of research. 
 Once these are made, they should become available for actors that have a choice of cell animations. Such as race-rings and others, the same way custom pov-camera animations are.
 An extra setting for race-ring's animation would also be useful as the last ring's quat can't be edited right now from the addon so you don't have control of the rotation of the animation.

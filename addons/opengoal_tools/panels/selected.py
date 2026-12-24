@@ -790,6 +790,8 @@ class OG_PT_SelectedObject(Panel):
                         col.label(text=line if line else " ")
         elif name.startswith("CHECKPOINT_") and not name.endswith("_CAM"):
             layout.label(text=name, icon="EMPTY_SINGLE_ARROW")
+            from ..required import draw_object_notes      # (near a base-game load boundary: cached)
+            draw_object_notes(layout, ctx.scene, sel)
         elif name.startswith("AMBIENT_"):
             layout.label(text=name, icon="SPEAKER")
         elif name.startswith("CAMERA_") and sel.type == "CAMERA":

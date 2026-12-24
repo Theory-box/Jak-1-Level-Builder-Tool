@@ -48,6 +48,8 @@ WARNING_TYPES = (
     ("ocean_past_grid", "Ocean: level past the ocean grid", False),
     # Level settings > Others > Base Actor ID (actor_ids.py)
     ("aid_vanilla", "Actor ids overlap the game's own actors' ids", False),
+    # checkpoints / bounding sphere near the game's own load boundaries (vanilla_lb.py)
+    ("vanilla_lb", "Near a base-game load boundary", False),
 )
 
 
@@ -531,7 +533,7 @@ class OG_OT_RequiredLevelPopup(bpy.types.Operator):
         return level_summary(level_missing(ctx.scene)) + "\nClick to see them."
 
     def invoke(self, ctx, event):
-        return ctx.window_manager.invoke_popup(self, width=420)
+        return ctx.window_manager.invoke_popup(self, width=POPUP_WIDTH)
 
     def execute(self, ctx):
         return {"FINISHED"}
@@ -553,7 +555,7 @@ class OG_OT_RequiredLevelPopup(bpy.types.Operator):
                     op.obj_name = name
                 col = box.column(align=True); col.scale_y = 0.8
                 for m in items:
-                    col.label(text=m["label"], icon="DOT")
+                    draw_two_lines(col, m["label"], button=_select_button(m.get("obj")))
                     if m.get("type") == "aid_vanilla":
                         box.operator("og.level_move_aid_range", text="Move to a free range", icon="FORWARD")
             return
@@ -567,7 +569,68 @@ class OG_OT_RequiredLevelPopup(bpy.types.Operator):
             op.actor_name = name; op.panel = ""
             col = box.column(align=True); col.scale_y = 0.8
             for m in items:
-                col.label(text=m["label"], icon="DOT")
+                draw_two_lines(col, m["label"])
+
+
+POPUP_WIDTH = 720       # the level popup (px)
+LINE_CHARS = 110        # ~ the characters of a label line that fit in it
+
+
+def two_lines(text, w=LINE_CHARS):
+    """[text] when it fits on a line (w characters), else [first, rest]: split after a sentence (". ") ending past
+    30 % of the line, else a ": " / "; " in its second half, else at the last space that fits (the rest: Blender
+    clips it if too long)."""
+    text = str(text)
+    if len(text) <= w:
+        return [text]
+    for seps in ((". ",), (": ", "; ")):
+        cut = max((text.rfind(s, 0, w) for s in seps), default=-1)
+        if cut >= (w * 0.3 if seps == (". ",) else w * 0.5):
+            return [text[:cut + 1], text[cut + 2:].strip()]
+    cut = text.rfind(" ", 0, w + 1)
+    if cut <= 0:
+        cut = w
+    return [text[:cut].rstrip(), text[cut:].strip()]
+
+
+def draw_two_lines(layout, text, icon="DOT", button=None):
+    """A warning on (up to) two label rows; button(row): drawn at the end of the first one."""
+    lines = two_lines(text)
+    row = layout.row(align=True)
+    row.label(text=lines[0], icon=icon)
+    if button is not None:
+        button(row)
+    for t in lines[1:]:
+        layout.label(text=t, icon="BLANK1")
+    return row
+
+
+def _select_button(name):
+    """button for draw_two_lines: select / frame the object the warning is about (a checkpoint near a
+    base-game load boundary); None without one."""
+    if not name:
+        return None
+
+    def draw(row):
+        row.operator("og.select_and_frame", text="", icon="RESTRICT_SELECT_OFF").obj_name = name
+    return draw
+
+
+def draw_object_notes(layout, scene, obj):
+    """An object's level-wide soft warnings (a checkpoint near a base-game load boundary) in its Object
+    Settings: from the cache (level_soft; Warning Settings filter applied)."""
+    items = object_notes(scene, obj.name)
+    if not items:
+        return
+    from .panels.spawn import _wrap_text
+    box = layout.box()
+    col = box.column(align=True); col.scale_y = 0.8
+    for m in items:                                  # (the sidebar: wrapped, each sentence on its own lines)
+        first = True
+        for part in two_lines(m["label"]):
+            for t in _wrap_text(part, width=40):
+                col.label(text=t, icon="ERROR" if first else "BLANK1")
+                first = False
 
 
 CLASSES = (OGWarningSettings, OG_OT_RequiredPopup, OG_OT_RequiredLevelPopup)
@@ -640,6 +703,10 @@ def _rebuild(scene):
     _CACHE["by_actor"] = res
     _CACHE["soft"] = sres
     _CACHE["names"] = {o.name for o in objs}
+    # (vanilla load boundaries: added by level_soft, which follows checkpoint moves too)
+    from .vanilla_lb import checkpoint_names
+    _CACHE["vlb_cps"] = checkpoint_names(objs)
+    _CACHE["vlb_key"] = None
     _CACHE["key"] = _cache_key(scene)
     _CACHE["dirty"] = False
 
@@ -698,7 +765,45 @@ def track_operators(classes):
 def level_soft(scene):
     """{actor name: soft warnings} of the active level (same cache as level_missing)."""
     level_missing(scene)
+    _vanilla_lb(scene)
     return _CACHE["soft"]
+
+
+def object_notes(scene, name):
+    """The level-wide soft warnings about one of its objects ("obj": a checkpoint near a base-game load
+    boundary), from the cache."""
+    soft = level_soft(scene)
+    lk = _CACHE.get("vlb_lk")
+    items = soft.get(lk, ()) if lk else ()
+    return [m for m in items if m.get("obj") == name]
+
+
+def _vanilla_lb(scene):
+    """The level's entry: its checkpoints / bounding sphere near the game's own load boundaries (vanilla_lb.py).
+    Checked again when a checkpoint / the sphere moves (moves don't mark the cache dirty) or the file changes:
+    the key is a few positions, the distances are only computed when it changes."""
+    from . import vanilla_lb as _vlb
+    try:
+        key, items = _vlb.level_warnings(scene, _CACHE.get("vlb_cps", ()))
+    except Exception:
+        return
+    if key == _CACHE.get("vlb_key"):
+        return
+    _CACHE["vlb_key"] = key
+    from .collections import _active_level_col
+    from . import actor_ids as _aid
+    col = _active_level_col(scene)
+    if col is None:
+        return
+    soft, lk = _CACHE["soft"], _aid.level_key(col)
+    _CACHE["vlb_lk"] = lk
+    new = [m for m in soft.get(lk, ()) if m.get("type") != _vlb.WARNING_TYPE]
+    new += [{"panel": "level", "type": _vlb.WARNING_TYPE, "level": True, "label": m["label"], "obj": m["obj"]}
+            for m in items]
+    if new:
+        soft[lk] = new
+    else:
+        soft.pop(lk, None)
 
 
 @bpy.app.handlers.persistent
