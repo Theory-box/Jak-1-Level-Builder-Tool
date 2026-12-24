@@ -101,6 +101,7 @@ How the fields work:
 - Choice fields show radio buttons, or a searchable drop-down when the list is long.
 - On/off fields are toggle buttons.
 - **Alt+click** a choice or toggle to set it on every selected actor that has the same field, the way Alt works on normal Blender properties.
+- **Right-click › Copy to Selected (OpenGOAL, N)** on any field (text fields such as a Particle Spawner's Code file, Etype and Particle group; numbers; drop-downs; choices; toggles; game tasks with their custom text) copies the active actor's value to the N other selected actors that have that field. Blender's own **Copy to Selected** is greyed on most of these fields: they are the actor's custom properties, often not yet on the other actors (a field is written to an actor when its panel is first shown), or buttons. The entry also works on the add-on's other object settings (Export as, Path Mode ...). Ctrl+Z undoes it.
 - Game task fields open a search with every game task and your own tasks, plus **Custom…** to type a name ([Tasks](tasks.md)).
 - Object fields (an empty or a camera the actor uses) have **Pick** / **Change**, a clear button (X), and for empties a bin (clear and delete the empty, it asks first) and **Add Empty at Cursor**.
 - Colour fields show **Set colour** until you set one.
@@ -245,6 +246,8 @@ A **lump** is one named value in an actor's `.jsonc` entry (`"vis-dist"`, `"alt-
 
 **Remove** deletes the selected row.
 
+To add, edit or delete a lump on many actors at once, or turn one into the actor's own setting (a field, a path, entity links), use [Object Controls › Custom Lump Tools](object-controls.md#custom-lump-tools).
+
 | Type | Value |
 |---|---|
 | `float` | Plain numbers, e.g. `4.0 0.0 0.15 0.15` |
@@ -288,6 +291,8 @@ Only pickups (orbs, scout flies, ...) and props (actors that only play an idle a
 - **Rename Actors** selects every actor of the level, renumbers the selected ones like new spawns, finds and replaces
   in their names, or renames one; links follow. See [Rename Actors](object-controls.md#rename-actors).
 - **Distribute Along Curve** places the selected objects along a curve. See [Distribute Along Curve](object-controls.md#distribute-along-curve).
+- **Custom Lump Tools** adds, edits or deletes a custom lump on every selected actor, or converts one into a field,
+  a path or entity links. See [Custom Lump Tools](object-controls.md#custom-lump-tools).
 - **Export Selected Definitions** writes the selected actors, cameras, checkpoints and load boundaries as the level files would, to paste elsewhere. See [Export Selected Definitions](object-controls.md#export-selected-definitions).
 
 ---

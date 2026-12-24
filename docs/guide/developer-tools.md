@@ -86,6 +86,22 @@ is missing or has an error the bundled database is used and the status line says
 The preferences' override path is also kept in `opengoal_tools_settings.json` in Blender's config folder, because the
 database is read before Blender loads the preferences.
 
+### Fields for your own actors
+
+An actor record (in an override, or in a **Database additions** file: `database_additions_template.jsonc` in the
+add-on folder has commented examples of all of these) can bring its own model, preview and particles:
+
+| Field | What it does |
+|---|---|
+| `"custom_model"` | A custom model's name (or a list): `custom_assets/jak1/models/custom_levels/<name>.glb`. A level placing the actor lists it in its `.jsonc` `custom_models` (not `art_groups`) and `<name>-ag.go` in its `.gd`. Add its `(build-actor "<name>")` line to `game.gp` yourself, as for [Always Include](levels.md#always-include) › `custom_models`. The export stops if the `.glb` is missing. |
+| `"art_group"` | The game's art groups (`"babak-ag.go"`): the `.jsonc` `art_groups`. An actor can have both fields: one using the game's art groups and a custom model. |
+| `"custom_glb"` | Its preview model (or a list) under `custom_assets/jak1/models/`: `"custom_levels/example.glb"`. `"glb"` is under `decompiler_out/jak1/` (the game's models: `"levels/citadel/citb-arm-c-lod0.glb"`). Both can be there: all are shown. |
+| `"part_files"` | Part files that weren't made with the add-on (`goal_src/jak1` paths like `"levels/my-level/my-part.gc"`, or full paths). The particle preview reads their groups, so the groups the record's `"particles"` names show around the actor. Preview only: the files still go in your level the usual way. |
+
+The same fields work in a variant field's choices. A choice listing `art_group` or `custom_model` replaces both of
+the actor's (a choice switching from the game's model to a custom one); one listing `glb` or `custom_glb` replaces both
+of its previews. A choice listing none of them keeps the actor's.
+
 ---
 
 ## Addon Settings

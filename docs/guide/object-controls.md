@@ -14,6 +14,7 @@ at first):
 - [UV Tools](#uv-tools) (④ in the screenshot)
 - [Distribute Along Curve](#distribute-along-curve)
 - [Convert Entities](#convert-entities)
+- [Custom Lump Tools](#custom-lump-tools)
 - [Export Selected Definitions](#export-selected-definitions)
 
 ![Object Controls](images/object-controls.png)
@@ -223,6 +224,65 @@ its preview are deleted, and the new actors are selected.
 
 Never converted, whatever the mode: waypoints, checkpoints, cameras and their helpers, ambients, trigger volumes,
 load boundaries, nav-meshes, previews, and children of other selected objects.
+
+## Custom Lump Tools
+
+Works on the [custom lumps](actors.md#custom-lumps) of **every selected actor** at once (other selected objects
+are ignored). It has four sub-panels. The **Lump** fields list the custom lumps of the selected actors (with how
+many of them have each one); you can also type a name. Ctrl+Z undoes every tool.
+
+### Add Custom Lump
+
+**Key**, **Type** and **Value**, like a row of the Custom Lumps panel. **Add to N Actor(s)** adds that lump to every
+selected actor. An actor that already has a lump with that key gets the new type and value instead of a second
+one. A value the type can't read (e.g. `abc` as meters) is still added, with a warning: that row isn't exported
+until it's fixed.
+
+### Edit Custom Lump
+
+Pick or type the **Lump**, then fill in what should change. **Edit on N Actor(s)** changes it on every selected
+actor that has it.
+
+| Field | What it does |
+|---|---|
+| **New Key** | The lump's new name. Empty: the name is kept. |
+| **New Type** | Picking the lump sets this to its own type. Left as it is, every actor keeps its type; changed, every actor gets the new one. |
+| **New Value** | The new value. Empty: every actor keeps its own value. |
+
+### Delete Custom Lump by Name
+
+Pick or type the **Lump**; **Delete from N Actor(s)** removes it from every selected actor that has it.
+
+### Convert to Field
+
+Turns a custom lump into the add-on's own setting for it, so it shows (and can be edited) in the actor's panels:
+an imported or hand-written `idle-distance` becomes the **Idle distance** field, a `path` lump becomes a path
+curve, an `alt-actor` lump becomes entity links.
+
+| Option | Default | What it does |
+|---|---|---|
+| **Lump to convert** | | The custom lump (pick or type). |
+| **Is a path** | off | The lump is a list of points (`vector4m`, e.g. a plain-text `["vector4m", [x, y, z, 1], ...]`): a curve is made through them (`PATH_<actor>_<lump>`, in the level's Paths collection) and set as the actor's path: its main path when the lump has the path's name (`path`) and the actor has a Path panel, else an extra path of that name (`pathb` ...). Its **`<lump>-k`** custom lump (the knots) picks the path mode, see below. |
+| **Is actor link** | off | The lump is a list of actor names (`string`): the actor is linked to them, in that order (Entity Links). Names are looked up with and without the level's nickname (the level's **Level nick in actor names** setting first), and by their name in imported game files. A lump name the actor's type has no slot for becomes a [custom link](actors.md#entity-links). |
+| **Destination Field** | | Without Is a path / Is actor link: the actor setting that takes the value. The list shows the selected actors' fields (key, label and lump); you can type the key (`og_idle_distance`) or the label. |
+| **Delete custom lump after conversion** | on | Removes the custom lump from the actors it was converted on (a path's `-k` lump too). A custom lump wins over the setting at export, so leave it on unless you want to compare. |
+| **Convert on N Actor(s) to …** | | Does it on the N selected actors that have the lump. |
+
+Is a path and Is actor link can't both be on. Under the options a box shows what will happen:
+
+- **Field**: each actor and the field it goes to; in red, the selected actors that have no such field (they are
+  skipped and keep their lump).
+- **Path**: per actor, the number of points, the path mode found and where it goes (main path / extra path; a main
+  path's current waypoints are replaced: the lump was what got exported). The mode comes from the points and the
+  `-k` knots: no `-k` is **Linear** (**Linear (Looped)** when the last point is the first); the knots of
+  **Smooth Clamped**, **Smooth** or **Bezier** are recognised (looped too: the repeated points are removed and the
+  curve is made cyclic). Other knots are shown in red: the path is **Smooth Clamped** with those knots as its
+  manual knots ([Path Mode](paths-and-platforms.md#path-mode): Knots).
+- **Actor link**: each name and the actor found for it; in red, the names with no actor. Those are still added:
+  the link shows as **missing** on the actor, and is exported with the name as typed.
+
+A value that isn't what the conversion needs (e.g. a number for a link) is reported for that actor and its lump is
+kept.
 
 ## Export Selected Definitions
 
