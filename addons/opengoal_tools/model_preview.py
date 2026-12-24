@@ -58,10 +58,30 @@ def _get_viewport_override(ctx):
     return None, None, None
 
 
+_PREVIEW_COL_V2 = "_og_preview_col_v2"   # (on a Preview Meshes collection: its Disable Export is the user's choice)
+
+
+def _preview_col_v2(col) -> None:
+    """Preview Meshes is no longer Disable Export (a relic from before the level geometry had its own export: the
+    level GLB is only <level>.Geometry, and the other exports pick objects by name / type, never a preview). One
+    made before that (marked by the add-on at every preview) gets it off once; the user's later choice stays."""
+    if _PREVIEW_COL_V2 not in col.keys():
+        col["skip_export"] = False
+        col[_PREVIEW_COL_V2] = True
+
+
+def preview_collection(level_col) -> bpy.types.Collection:
+    """The level's '<level>.Preview Meshes' sub-collection (created if missing)."""
+    from .collections import _ensure_sub_collection
+    col = _ensure_sub_collection(level_col, _PREVIEW_COL)     # (level-prefixed: my-level.Preview Meshes)
+    _preview_col_v2(col)
+    return col
+
+
 def _ensure_preview_collection(scene) -> bpy.types.Collection:
-    """Find or create the level-local 'Preview Meshes' sub-collection,
-    marked skip_export so export_glb() skips it entirely."""
-    from .collections import _active_level_col, _ensure_sub_collection
+    """Find or create the level-local 'Preview Meshes' sub-collection (not level geometry: the level GLB is the
+    Geometry collection only)."""
+    from .collections import _active_level_col
 
     level_col = _active_level_col(scene)
     if level_col is None:
@@ -71,13 +91,20 @@ def _ensure_preview_collection(scene) -> bpy.types.Collection:
         if col is None:
             col = bpy.data.collections.new(col_name)
             scene.collection.children.link(col)
-        col["skip_export"] = True
+        _preview_col_v2(col)
         return col
+    return preview_collection(level_col)
 
-    # Use _ensure_sub_collection so the name is level-prefixed (e.g. my-level.Preview Meshes)
-    col = _ensure_sub_collection(level_col, _PREVIEW_COL)
-    col["skip_export"] = True
-    return col
+
+def migrate_preview_collections() -> int:
+    """Files saved before: their levels' Preview Meshes collections get Disable Export off (once). Returns how
+    many were changed."""
+    n = 0
+    for c in bpy.data.collections:
+        if c.library is None and c.name.endswith("." + _PREVIEW_COL) and _PREVIEW_COL_V2 not in c.keys():
+            n += bool(c.get("skip_export"))
+            _preview_col_v2(c)
+    return n
 
 
 def _import_glb(ctx, glb_path: Path, preview: bool = False) -> list:
@@ -222,6 +249,7 @@ def _src_key(glb_path):
     return f"{Path(glb_path).stem}-{st.st_size}-{st.st_mtime_ns}"
 
 
+
 def _tag_src(obj, src):
     if src is not None and getattr(obj, "data", None) is not None:
         try:
@@ -343,18 +371,25 @@ def _drop_import_leftovers(before) -> None:
                 coll.remove(d)
 
 
-def clean_level(scene, level_col) -> dict:
+def clean_level(scene, level_col, previews=True, collections=True, data=True, keep_obj=None, keep_col=None) -> dict:
     """Sort & Clean: remove what the addon leaves behind. Returns counts:
     previews  - preview meshes / ghosts whose actor is gone
     collections - the level's empty sub-collections the addon made, empty unlinked
                   collections, the importer's empty glTF_not_exported
-    data      - meshes / armatures / materials / images nobody uses"""
+    data      - meshes / armatures / materials / images nobody uses
+    previews / collections / data: off = that part is skipped (Sort & Clean settings); keep_obj(o) / keep_col(c)
+    True: that preview / empty collection stays (the settings' "Don't sort from disabled collections" ...)."""
     out = {"previews": 0, "collections": 0, "data": 0}
-    for o in [o for o in bpy.data.objects if _is_any_preview(o)]:
+    gone = []
+    for o in ([o for o in bpy.data.objects if _is_any_preview(o)] if previews else ()):
         # (gone = no actor in any scene; another scene's actors keep theirs)
-        if o.parent is None or not o.parent.users_scene:
-            bpy.data.objects.remove(o, do_unlink=True)
-            out["previews"] += 1
+        if (o.parent is None or not o.parent.users_scene) and not (keep_obj is not None and keep_obj(o)):
+            gone.append(o)
+    if gone:
+        bpy.data.batch_remove(gone)                     # (one pass over the file, not one per preview)
+        out["previews"] = len(gone)
+    if not collections:
+        level_col = None
     prefix = f"{level_col.get('og_level_name', level_col.name)}." if level_col is not None else ""
 
     def empty_subs(col):
@@ -362,11 +397,13 @@ def clean_level(scene, level_col) -> dict:
             empty_subs(ch)
             # (only the add-on's own: "<level>.<Segment>" with skip_export; user collections stay)
             if not ch.objects and not ch.children and "skip_export" in ch.keys() \
-                    and ch.name.startswith(prefix):
+                    and ch.name.startswith(prefix) and not (keep_col is not None and keep_col(ch)):
                 bpy.data.collections.remove(ch)
                 out["collections"] += 1
     if level_col is not None:
         empty_subs(level_col)
+    if not collections and not data:
+        return out
     linked = set()
 
     def walk(c):
@@ -375,12 +412,12 @@ def clean_level(scene, level_col) -> dict:
             walk(ch)
     for sc in bpy.data.scenes:
         walk(sc.collection)
-    for c in list(bpy.data.collections):
+    for c in (list(bpy.data.collections) if collections else ()):
         if c.library is None and not c.all_objects and not c.children and \
                 (c not in linked or c.name.startswith("glTF_not_exported")):
             bpy.data.collections.remove(c)
             out["collections"] += 1
-    for k in ("meshes", "armatures", "materials", "images"):
+    for k in (("meshes", "armatures", "materials", "images") if data else ()):
         coll = getattr(bpy.data, k)
         for d in [d for d in coll if d.users == 0 and not d.use_fake_user and d.library is None]:
             coll.remove(d)
@@ -1170,6 +1207,12 @@ def _subscribe_snap(*_args):
         pass
     except Exception as e:
         print(f"[OpenGOAL] custom preview names: {type(e).__name__}: {e}")
+    try:
+        migrate_preview_collections()      # (Preview Meshes: Disable Export off, once)
+    except AttributeError:
+        pass
+    except Exception as e:
+        print(f"[OpenGOAL] preview collections: {type(e).__name__}: {e}")
     bpy.msgbus.subscribe_rna(key=(bpy.types.ToolSettings, "use_snap"), owner=_SNAP_OWNER, args=(),
                              notify=_on_snap_toggle)
 
