@@ -614,6 +614,11 @@ class OGProperties(PropertyGroup):
                 "game has no listener, so no spawn is sent: Level > Project Settings > Retail Boot Checkpoint "
                 "starts it in your level")],
         description="How Launch Game / Build & Play start the game")
+    og_boot_console: BoolProperty(
+        name="Boot with console", default=False,
+        description="Launch Game / Build & Play start the game with its console window shown (gk's log: "
+                    "useful for debugging). Windows only: elsewhere gk's output goes to the terminal "
+                    "Blender was started from")
     # Launch timing — exposed in Developer Tools for tuning per-machine.
     # See _bg_play in build.py for how these are used.
     og_launch_boot_wait: FloatProperty(
@@ -819,7 +824,9 @@ class OGProperties(PropertyGroup):
 
     # UIList backing — populated once at addon register from SPAWN_INDEX.
     spawn_list_items:    CollectionProperty(type=OGSpawnListRow)
-    spawn_list_index:    IntProperty(default=-1, description="Highlighted row in the spawn picker")
+    spawn_list_index:    IntProperty(default=-1, name="Spawn List",
+                                     description="Highlighted row in the spawn picker. Hover an item's name for its "
+                                                 "actor type, code / art group files and variants")
 
     # Per-file favorites — survives scene save/load.
     spawn_favorites:     CollectionProperty(type=OGSpawnFavorite)

@@ -396,3 +396,53 @@ def library(root=None):
     lib = Library(parts, groups, textures, files, funcs, root=root, defs=tops, game=game)
     _CACHE["lib"] = (key, lib)
     return lib
+
+
+def db_library(base=None, root=None):
+    """The groups of the database's "part_files" (actor records: goal_src/jak1 paths of custom part files, any ids),
+    for the particle preview of the actors whose "particles" name them: a Library of those groups (their launchers
+    + the base library's, the files' own winning) or None when the database lists none. Read again when a file
+    changes; problems (a missing file) in .problems. Kept apart from the install's library (its pickers and the
+    export's copies of the game's groups don't see them)."""
+    from . import db as _db
+    rels = _db.part_files()
+    if not rels:
+        return None
+    if root is None:
+        root = base.root if base is not None and base.root is not None else None
+    if root is None:
+        from .export.paths import _goal_src
+        root = _goal_src()
+    root = Path(root)
+    stamps = []
+    for rel in rels:
+        try:
+            stamps.append((rel, (root / rel).stat().st_mtime_ns))
+        except OSError:
+            stamps.append((rel, None))
+    key = (str(root), tuple(stamps), id(base))
+    hit = _CACHE.get("db")
+    if hit is not None and hit[0] == key:
+        return hit[1]
+    parts, groups, files, problems = {}, {}, {}, []
+    for rel, m in stamps:
+        if m is None:
+            problems.append(f"database part_files: {rel} not found in {root}")
+            continue
+        try:
+            ps, gs = parse_text((root / rel).read_text(encoding="utf-8", errors="replace"), rel)
+        except Exception as e:
+            problems.append(f"database part_files: {rel} unreadable ({type(e).__name__}: {e})")
+            continue
+        files[rel] = {"parts": sorted(ps), "groups": sorted(gs)}
+        parts.update(ps)
+        for n, g in gs.items():
+            groups.setdefault(n, g)
+    lib = Library(dict(base.parts) if base is not None else {}, groups, base.textures if base is not None else {},
+                  files, base.funcs if base is not None else {}, root=root)
+    lib.parts.update(parts)                     # (a file's own launchers win: loaded after the game's in game)
+    lib.problems = problems
+    for p in problems:
+        print(f"[OpenGOAL] {p}")
+    _CACHE["db"] = (key, lib)
+    return lib

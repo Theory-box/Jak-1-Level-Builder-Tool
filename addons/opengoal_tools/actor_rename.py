@@ -120,6 +120,8 @@ def _derived(mapping):
         for c in o.children:
             if (c.get("og_preview_mesh") or c.get("og_waypoint_preview_mesh")) and c.name.startswith(old + "_preview"):
                 add(c, new + c.name[len(old):])
+            elif c.get("og_preview_mesh") and c.name.startswith("PREVIEW_" + old):   # (a custom actor's preview)
+                add(c, "PREVIEW_" + new + c.name[len("PREVIEW_" + old):])
         po, pn = f"PATH_{_short(old)}_", f"PATH_{_short(new)}_"
         for c in _path_objects(o):
             if c.type == "CURVE" and c.name.startswith(po):

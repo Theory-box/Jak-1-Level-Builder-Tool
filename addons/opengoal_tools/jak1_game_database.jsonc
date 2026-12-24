@@ -13271,6 +13271,7 @@
       "parent": "process-drawable",
       "art_group": "shortcut-boulder-ag.go",
       "tpage_group": "Ogre",
+      "glb": "levels/ogre/shortcut-boulder-whole-lod0.glb",
       "code": "ogre-obs.o",
       "description": "Breaks only with a yellow eco shot."
     },
@@ -13456,6 +13457,19 @@
       "glb": "levels/jungle/precurbridge-geo.glb",
       "shape": "CUBE",
       "description": "Precursor bridge that assembles when Jak comes near with blue eco. Its activation point is hard-coded to its spot in vanilla Jungle, so in a custom level it stays idle unless something sends it 'go. Usable as a static prop. Saved as complete: starts assembled."
+    },
+    {
+      "etype": "towertop",
+      "label": "Tower Top",
+      "category": "Visuals",
+      "parent": "process-drawable",
+      "code": "jungle-obs.o",
+      "art_group": "towertop-ag.go",
+      "tpage_group": "Jungle",
+      "glb": "levels/jungle/towertop-lod0.glb",
+      "shape": "CUBE",
+      "is_prop": true,
+      "description": "The spinning planets on top of the Jungle tower (the blue eco mirror tower). Loops its idle animation. No settings."
     },
     {
       "etype": "grottopole",
@@ -18034,6 +18048,7 @@
       "parent": "process-drawable",
       "art_group": "sun-iris-door-ag.go",
       "code": "sun-iris-door.o",
+      "glb": "levels/sunken/sun-iris-door-lod0.glb",
       "lumps": [
         {
           "key": "scale-factor",
@@ -26820,7 +26835,8 @@
       "etype": "shortcut-boulder",
       "label": "Shortcut Boulder",
       "category": "Objects",
-      "art_group": "shortcut-boulder-ag.go"
+      "art_group": "shortcut-boulder-ag.go",
+      "glb": "levels/ogre/shortcut-boulder-whole-lod0.glb"
     },
     {
       "etype": "spike",

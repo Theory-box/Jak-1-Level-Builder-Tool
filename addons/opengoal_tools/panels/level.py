@@ -428,80 +428,23 @@ class OG_OT_SortLevelObjects(Operator):
       *_wp_* / *_wpb_*        → Waypoints
       AMBIENT_                → Sound Emitters
       CAMERA_ (camera)        → Cameras
-    Objects that can't be classified are left in place with a warning.
+      previews                → Preview Meshes
+    Objects that can't be classified are left in place with a warning. Which kinds are sorted, the Disable Export
+    collections' rules and objects outside the levels: the settings (gear right of the button, sort_clean.py).
     """
     bl_idname   = "og.sort_level_objects"
     bl_label    = "Sort & Clean"
     bl_options  = {"REGISTER", "UNDO"}
 
     def execute(self, ctx):
-        from ..model_preview import clean_level, _is_any_preview
+        from ..sort_clean import sort_and_clean
         scene     = ctx.scene
         level_col = _active_level_col(scene)
         if level_col is None:
             self.report({"ERROR"}, "No active level collection")
             return {"CANCELLED"}
-
-        # Gather every object in the level (all sub-collections included)
-        all_objs = list(_recursive_col_objects(level_col, exclude_no_export=False))
-        # curves used by the level's paths go to Paths (also ones outside the level)
-        from ..path_curves import path_curves_of, TAG
-        for c in path_curves_of(all_objs):
-            c[TAG] = True
-            if c not in all_objs:
-                all_objs.append(c)
-
-        moved   = []
-        skipped = []
-        level_tree = [level_col] + list(level_col.children_recursive)
-        from ..collections import mesh_feature_use, _feature_cols, _COL_PATH_GEO, spawnable_family_paths
-        feature_cols = _feature_cols(level_col)
-        # the family folders (Pickups / Crates ...) inside a category: another type in one is sorted out
-        _lv = str(level_col.get("og_level_name", level_col.name))
-        _fam = {p: bpy.data.collections.get(f"{_lv}." + ".".join(p)) for p in spawnable_family_paths()}
-
-        def _in_other_family(obj, target_path):
-            return any(c is not None and p != target_path and p[:len(target_path)] == target_path
-                       and obj.name in c.all_objects for p, c in _fam.items())
-
-        for obj in all_objs:
-            target_path = _classify_object(obj)
-            if target_path is None:
-                if not _is_any_preview(obj):
-                    skipped.append(obj.name)
-                continue
-            # meshes used by another feature (ocean grids, custom actors' meshes,
-            # Disable Export folders ...) stay where they are
-            if target_path == _COL_PATH_GEO and mesh_feature_use(obj, level_col, feature_cols):
-                continue
-
-            # Find where the object currently lives within the level
-            target_col = _ensure_sub_collection(level_col, *target_path)
-
-            # Already in the right collection, or a folder of it (the user's own
-            # Geometry folders) — skip
-            if obj.name in target_col.all_objects and not _in_other_family(obj, target_path):
-                continue
-
-            # Link into target
-            target_col.objects.link(obj)
-
-            # Unlink from scene root if present
-            if obj.name in scene.collection.objects:
-                scene.collection.objects.unlink(obj)
-
-            # Unlink from the level's other collections (other levels', scenes' and the user's own
-            # collections keep it; a linked library one can't be changed: skipped, the rest go on)
-            for col in level_tree:
-                if col == target_col or col.library is not None or obj.name not in col.objects:
-                    continue
-                try:
-                    col.objects.unlink(obj)
-                except RuntimeError as e:
-                    log(f"[sort] {obj.name}: not unlinked from {col.name} ({e})")
-
-            moved.append(f"{obj.name} → {'/'.join(target_path)}")
-            log(f"[sort] {obj.name} → {target_path}")
+        r = sort_and_clean(scene, level_col)
+        moved, skipped, c = r["moved"], r["skipped"], r["cleaned"]
 
         if moved:
             self.report({"INFO"}, f"Sorted {len(moved)} object(s)")
@@ -510,7 +453,6 @@ class OG_OT_SortLevelObjects(Operator):
         else:
             self.report({"INFO"}, "Everything already sorted")
 
-        c = clean_level(scene, level_col)
         cleaned = [f"{n} {k}" for k, n in (("preview(s)", c["previews"]), ("empty collection(s)", c["collections"]),
                                           ("unused data block(s)", c["data"])) if n]
         if cleaned:
@@ -540,7 +482,13 @@ class OG_PT_CollectionProperties(Panel):
 
     def draw(self, ctx):
         layout = self.layout
-        layout.operator("og.sort_level_objects", text="Sort & Clean", icon="SORTSIZE")
+        row = layout.row(align=True)
+        row.operator("og.sort_level_objects", text="Sort & Clean", icon="SORTSIZE")
+        row.popover(panel="OG_PT_sort_settings", text="", icon="PREFERENCES")
+        s = getattr(ctx.scene, "og_sort", None)
+        if s is not None and s.outside:
+            w = layout.row(); w.alert = True
+            w.label(text="Also sorts objects outside the levels", icon="ERROR")
         r = layout.row(); r.enabled = False; r.scale_y = 0.7
         r.label(text="Sorts objects; removes orphan previews, empty collections, unused data")
 

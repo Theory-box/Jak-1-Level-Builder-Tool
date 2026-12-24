@@ -16,7 +16,7 @@ from bpy.types import Panel
 from .. import db as _db
 from ..spawn_items import (
     get_spawn_index, get_active_categories, is_favorited,
-    get_selected_spawn_item, count_filtered,
+    get_selected_spawn_item, count_filtered, spawn_item_etype,
     CATEGORY_ICONS, CATEGORY_TO_PROP, TILE_CATEGORIES,
 )
 
@@ -220,7 +220,14 @@ def _draw_dynamic_settings(layout, ctx, item):
     """
     box = layout.box()
     header = box.row(align=True)
+    header.alignment = 'LEFT'
     header.label(text=item.label, icon=item.icon)
+    # the actor type it places, next to the name (dimmed)
+    et = spawn_item_etype(item)
+    if et and et != item.label:
+        sub = header.row(align=True)
+        sub.active = False
+        sub.label(text=f"({et})")
     spawn_row = box.row()
     spawn_row.scale_y = 1.6
     spawn_row.operator("og.spawn_selected", icon="ADD")
@@ -290,11 +297,17 @@ class OG_UL_SpawnableItems(bpy.types.UIList):
         )
         op.spawn_id = item.spawn_id
 
-        # Category icon + main label with tpage suffix in parens.
+        # Category icon + main label with tpage suffix in parens. The name is a
+        # flat button (og.spawn_list_pick): clicking it selects the row, hovering
+        # it shows the item's etype / code / art groups / variants.
         cat_icon = CATEGORY_ICONS.get(sp.category, "EMPTY_DATA")
         row.label(text="", icon=cat_icon)
         display = f"{sp.label} ({sp.tpage_group})" if sp.tpage_group else sp.label
-        row.label(text=display)
+        name = row.row(align=True)
+        name.alignment = 'LEFT'
+        pick = name.operator("og.spawn_list_pick", text=display, emboss=False)
+        pick.spawn_id = item.spawn_id
+        pick.index = index
 
         # Category text, right-aligned. Dimmed via active=False so the main
         # label still reads as the primary content.

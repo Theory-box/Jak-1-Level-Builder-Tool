@@ -468,13 +468,19 @@ def collect_actors(scene, depsgraph=None):
         # Water custom actors (OpenGOAL Actors tab): water-height / attack-event from the template, a vol box over
         # the plane unless a VOL_ gave one, a bsphere holding it (export/water_gc.py)
         from .water_gc import water_lumps as _water_lumps
-        _wl, _wr = _water_lumps(o, etype, has_vol="vol" in lump)
+        _wl, _wr = _water_lumps(o, etype, has_vol="vol" in lump or "vol" in _protected_keys)
         for _lk, _lv in _wl.items():
             if _lk not in _protected_keys:
                 lump[_lk] = _lv
         if _wl:
             bsph_r = max(bsph_r, _wr)
-            log(f"  [water] {o.name}  water-height {_wl['water-height'][1:]}" + ("  vol: the plane" if "vol" in _wl else ""))
+            _wvol = vol_by_target.get(o.name)
+            log(f"  [water] {o.name}  water-height {_wl['water-height'][1:]}"
+                + ("  vol: the plane" if "vol" in _wl else f"  vol: {_wvol.name}" if _wvol is not None and
+                   "vol" in lump else "  vol: its custom lump" if "vol" in _protected_keys else ""))
+            if "vol" in _wl and _wvol is not None:
+                log(f"  [water] WARNING {o.name}: its linked {_wvol.name} gave no volume planes (not a closed convex "
+                    f"mesh?): the plane's box is used instead")
             from .. import custom_water as _CW
             from ..custom_actors import _custom as _cust
             _wa = _cust(etype)
@@ -482,10 +488,10 @@ def collect_actors(scene, depsgraph=None):
                 for _t in _CW.drive_warnings(scene, o, _wa.water, cached=True):
                     log(f"  [water] WARNING {o.name}: {_t}")
             if _wa is not None:
-                for _t in _CW.floor_warnings(o, _wa.water, vol_by_target.get(o.name)):
+                for _t in _CW.floor_warnings(o, _wa.water, _wvol):
                     log(f"  [water] WARNING {o.name}: {_t}")
                 if _CW.is_scaled(o):
-                    log(f"  [water] WARNING {o.name}: {_CW.SCALED_WARNING}")
+                    log(f"  [water] WARNING {o.name}: {_CW.scaled_warning(_wvol)}")
 
         # Main path under another lump name (some actors start at 'patha') and
         # optional keyframe ("vector4m@<kf>"; blank = default res time).
@@ -559,6 +565,9 @@ def collect_actors(scene, depsgraph=None):
             if _cf:
                 _var_code = [_cf if _cf.endswith(".o") else _cf + ".o"]
         _out_ag = _variant.get("art_group")
+        if _out_ag is None and "custom_model" in _variant:
+            _out_ag = []                     # (a variant with its own custom model only: none of the actor's art groups)
+        _custom_models = _schema_db.actor_custom_models(etype, _variant)
         _bc_campos = None
         _extra = {}
         if etype == "battlecontroller":
@@ -609,7 +618,8 @@ def collect_actors(scene, depsgraph=None):
         _pov_files = [f for f in (_pov.art_file(g, scene) for g, _a in _pov.used(o)) if f]
         if _pov_files:
             from ..data import ETYPE_AG as _EAG
-            _base = (list(_out_ag) if isinstance(_out_ag, list) else [_out_ag]) if _out_ag else list(_EAG.get(etype, []))
+            _base = ((list(_out_ag) if isinstance(_out_ag, list) else [_out_ag]) if _out_ag is not None
+                     else list(_EAG.get(etype, [])))
             _out_ag = _base + [f for f in _pov_files if f not in _base]
         # Custom Lumps > Export as: another etype, everything else unchanged
         _export_as = str(getattr(o, "og_export_as", "") or "").strip()
@@ -630,6 +640,7 @@ def collect_actors(scene, depsgraph=None):
             "_edited_obs": None if _export_as else _edited_obs,   # write_jsonc: <level>-<stem>
             "_edited_o": _edited_o,             # needed_code: a shared edited file's .o
             "art_group": _out_ag,   # None -> fall back to ETYPE_AG
+            "custom_models": _custom_models,   # DB "custom_model": .jsonc custom_models + <name>-ag.go in the .gd
             "code":      _var_code,   # variant's extra .o files (db.code_files)
             "extra_art_groups": _variant.get("extra_art_groups") or [],
             "_textures": [list(x) for x in _variant.get("textures") or []],   # variant's .jsonc textures

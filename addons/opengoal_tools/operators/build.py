@@ -332,6 +332,7 @@ class OG_OT_Play(Operator):
         cp = getattr(ctx.scene.og_props, "og_launch_checkpoint", "none")
         from ..build import BOOT
         BOOT["mode"] = ctx.scene.og_props.og_boot_mode
+        BOOT["console"] = bool(getattr(ctx.scene.og_props, "og_boot_console", False))
 
         # Bare-launch path: synchronous, no GOALC (the debugger mode needs it:
         # it goes through _bg_play with no spawn)
@@ -472,6 +473,7 @@ class OG_OT_ExportBuildPlay(_ForeignCheck, Operator):
         from ..build import BOOT
         props = ctx.scene.og_props
         BOOT["mode"] = props.og_boot_mode
+        BOOT["console"] = bool(getattr(props, "og_boot_console", False))
         # the Spawn dropdown's checkpoint (none: the level's start)
         cp = getattr(props, "og_launch_checkpoint", "none")
         spawn = cp if cp and cp != "none" else f"{name}-start"

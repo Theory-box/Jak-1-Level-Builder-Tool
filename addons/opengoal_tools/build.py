@@ -483,9 +483,26 @@ def launch_goalc(wait_for_nrepl=False):
 #   DEBUGGER  gk waits for the listener (no -boot, like `task run-game`);
 #             _start_game then attaches goalc's debugger and runs (test-play),
 #             so a crash while booting the level stops in the debugger
-BOOT = {"mode": "DEBUG"}
+#   console   (Build & Play > Boot with console) gk gets its own visible
+#             console window (Windows: CREATE_NEW_CONSOLE); off, it starts
+#             as before (attached to Blender's hidden console: no window)
+BOOT = {"mode": "DEBUG", "console": False}
 _GK_ARGS = {"DEBUG": ["-boot", "-fakeiso", "-debug"], "RETAIL": ["-boot", "-fakeiso"],
             "DEBUGGER": ["-fakeiso", "-debug"]}
+
+
+def gk_launch_cmd(exe, data_dir, mode="DEBUG", console=False, is_windows=None):
+    """The gk command line and the extra Popen keyword arguments for a boot
+    mode and the console option. Elsewhere than Windows a console can't be
+    opened by a flag (gk's output goes to Blender's terminal): no extra args."""
+    if is_windows is None:
+        is_windows = os.name == "nt"
+    cmd = [str(exe), "-v", "--game", "jak1", "--proj-path", str(data_dir),
+           "--", *_GK_ARGS.get(mode, _GK_ARGS["DEBUG"])]
+    kw = {}
+    if console and is_windows:
+        kw["creationflags"] = getattr(subprocess, "CREATE_NEW_CONSOLE", 0x10)
+    return cmd, kw
 
 
 def launch_gk():
@@ -498,11 +515,10 @@ def launch_gk():
     try:
         data_dir = str(_data())
         mode = BOOT.get("mode", "DEBUG")
-        subprocess.Popen([str(exe), "-v", "--game", "jak1",
-                          "--proj-path", data_dir,
-                          "--", *_GK_ARGS.get(mode, _GK_ARGS["DEBUG"])],
-                         cwd=str(_exe_root()))
-        return True, f"gk launched ({mode.lower()})"
+        console = bool(BOOT.get("console"))
+        cmd, kw = gk_launch_cmd(exe, data_dir, mode, console)
+        subprocess.Popen(cmd, cwd=str(_exe_root()), **kw)
+        return True, f"gk launched ({mode.lower()}{', console' if console else ''})"
     except Exception as e:
         return False, str(e)
 

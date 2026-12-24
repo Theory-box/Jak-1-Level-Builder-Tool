@@ -138,12 +138,14 @@ from . import tasks as _tasks
 from . import game_text as _game_text
 from . import hints as _hints
 from . import object_tools as _object_tools
+from . import sort_clean as _sort_clean
 from . import export_filter as _export_filter
 from . import level_rename as _level_rename
 from . import nav_ui as _nav_ui
 from . import link_utils as _link_utils
 from . import goal_import as _goal_import
 from . import level_pick as _level_pick
+from . import copy_selected as _copy_selected
 
 from .utils import _preview_collections, _load_previews, _unload_previews
 from . import model_preview as _mp
@@ -211,10 +213,12 @@ classes = (
     *_game_text.CLASSES,
     *_hints.CLASSES,
     *_object_tools.CLASSES,
+    *_sort_clean.CLASSES,
     *_export_filter.CLASSES,
     *_level_rename.CLASSES,
     *_nav_ui.CLASSES,
     *_link_utils.CLASSES,
+    *_copy_selected.CLASSES,
 )
 
 def _lb_name_search(prefix):
@@ -276,6 +280,7 @@ def register():
     _tasks.register_props()
     _hints.register_props()
     _object_tools.register_props()
+    _sort_clean.register_props()
     _nav_ui.register_props()
     _link_utils.register_props()
     _goal_import.register_props()
@@ -289,6 +294,7 @@ def register():
     _particles_ui.register_props()
     _particles_preview.register_props()
     _required.register_handlers()
+    _copy_selected.register_menu()   # right-click > Copy to Selected (OpenGOAL)
 
     # Audit results — registered after OGAuditResult is in classes tuple.
     bpy.types.Scene.og_audit_results       = bpy.props.CollectionProperty(type=OGAuditResult)
@@ -619,6 +625,7 @@ def unregister():
     _tasks.unregister_props()
     _hints.unregister_props()
     _object_tools.unregister_props()
+    _sort_clean.unregister_props()
     _nav_ui.unregister_props()
     _link_utils.unregister_props()
     _goal_import.unregister_props()
@@ -632,6 +639,7 @@ def unregister():
     _particles.unregister_props()
     _particles_ui.unregister_props()
     _particles_preview.unregister_props()
+    _copy_selected.unregister_menu()
     bpy.types.MATERIAL_PT_custom_props.remove(_draw_mat)
     try:
         from .panels.level import draw_text_editor_header as _draw_txt_hdr

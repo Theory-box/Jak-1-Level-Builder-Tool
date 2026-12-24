@@ -29,6 +29,12 @@ def _glb_path(glb_rel: str) -> Path:
     return _decompiler_path() / glb_rel
 
 
+def _custom_glb_path(glb_rel: str) -> Path:
+    """A DB "custom_glb" path (e.g. 'custom_levels/example.glb') under custom_assets/jak1/models/."""
+    from .export.paths import _data
+    return _data() / "custom_assets" / "jak1" / "models" / glb_rel
+
+
 def models_available() -> bool:
     """Return True if at least one enemy GLB exists (rip_levels was run)."""
     probe = _glb_path("levels/beach/babak-lod0.glb")
@@ -52,10 +58,30 @@ def _get_viewport_override(ctx):
     return None, None, None
 
 
+_PREVIEW_COL_V2 = "_og_preview_col_v2"   # (on a Preview Meshes collection: its Disable Export is the user's choice)
+
+
+def _preview_col_v2(col) -> None:
+    """Preview Meshes is no longer Disable Export (a relic from before the level geometry had its own export: the
+    level GLB is only <level>.Geometry, and the other exports pick objects by name / type, never a preview). One
+    made before that (marked by the add-on at every preview) gets it off once; the user's later choice stays."""
+    if _PREVIEW_COL_V2 not in col.keys():
+        col["skip_export"] = False
+        col[_PREVIEW_COL_V2] = True
+
+
+def preview_collection(level_col) -> bpy.types.Collection:
+    """The level's '<level>.Preview Meshes' sub-collection (created if missing)."""
+    from .collections import _ensure_sub_collection
+    col = _ensure_sub_collection(level_col, _PREVIEW_COL)     # (level-prefixed: my-level.Preview Meshes)
+    _preview_col_v2(col)
+    return col
+
+
 def _ensure_preview_collection(scene) -> bpy.types.Collection:
-    """Find or create the level-local 'Preview Meshes' sub-collection,
-    marked skip_export so export_glb() skips it entirely."""
-    from .collections import _active_level_col, _ensure_sub_collection
+    """Find or create the level-local 'Preview Meshes' sub-collection (not level geometry: the level GLB is the
+    Geometry collection only)."""
+    from .collections import _active_level_col
 
     level_col = _active_level_col(scene)
     if level_col is None:
@@ -65,13 +91,20 @@ def _ensure_preview_collection(scene) -> bpy.types.Collection:
         if col is None:
             col = bpy.data.collections.new(col_name)
             scene.collection.children.link(col)
-        col["skip_export"] = True
+        _preview_col_v2(col)
         return col
+    return preview_collection(level_col)
 
-    # Use _ensure_sub_collection so the name is level-prefixed (e.g. my-level.Preview Meshes)
-    col = _ensure_sub_collection(level_col, _PREVIEW_COL)
-    col["skip_export"] = True
-    return col
+
+def migrate_preview_collections() -> int:
+    """Files saved before: their levels' Preview Meshes collections get Disable Export off (once). Returns how
+    many were changed."""
+    n = 0
+    for c in bpy.data.collections:
+        if c.library is None and c.name.endswith("." + _PREVIEW_COL) and _PREVIEW_COL_V2 not in c.keys():
+            n += bool(c.get("skip_export"))
+            _preview_col_v2(c)
+    return n
 
 
 def _import_glb(ctx, glb_path: Path, preview: bool = False) -> list:
@@ -110,6 +143,22 @@ def _import_glb(ctx, glb_path: Path, preview: bool = False) -> list:
     return [o for o in bpy.data.objects if o not in before]
 
 
+def _collision_mesh(obj) -> bool:
+    """A custom model's collision mesh (OpenGOAL extras, on the object, its mesh or its materials):
+    set_collision on without ignore, or set_invisible. The visual meshes have ignore on or set_collision off."""
+    srcs = [obj, obj.data] + [m for m in getattr(obj.data, "materials", []) if m is not None]
+    def on(key):
+        for s in srcs:
+            try:
+                v = s.get(key)
+            except Exception:
+                v = None
+            if v is not None:
+                return bool(v)
+        return False
+    return on("set_invisible") or (on("set_collision") and not on("ignore"))
+
+
 def _strip_and_keep_mesh(new_objs: list, glb_stem: str = "") -> bpy.types.Object | None:
     """From the newly imported objects, keep the primary mesh (matched by GLB stem name).
     Removes the armature modifier, deletes the armature and all other stray objects
@@ -119,9 +168,10 @@ def _strip_and_keep_mesh(new_objs: list, glb_stem: str = "") -> bpy.types.Object
 
     # Pick the mesh whose base name matches the GLB stem.
     # Fall back to any non-Icosphere mesh if no exact match found.
-    for obj in new_objs:
-        if obj.type != "MESH":
-            continue
+    # Custom models: their collision meshes are skipped when the GLB has a visual one.
+    meshes = [o for o in new_objs if o.type == "MESH"]
+    visual = [o for o in meshes if not _collision_mesh(o)]
+    for obj in (visual or meshes):
         obj_base = obj.name.split(".")[0]
         if glb_stem and obj_base == glb_stem:
             mesh_obj = obj
@@ -213,7 +263,12 @@ def _src_key(glb_path):
         st = Path(glb_path).stat()
     except (OSError, TypeError):
         return None
-    return f"{Path(glb_path).stem}-{st.st_size}-{st.st_mtime_ns}"
+    return f"{Path(glb_path).stem}-{st.st_size}-{st.st_mtime_ns}{_custom_tag(glb_path)}"
+
+
+def _custom_tag(glb_path):
+    """(custom_assets models) "-v2": loaded again since the preview skips their collision meshes."""
+    return "-v2" if "custom_assets" in Path(glb_path).parts else ""
 
 
 def _tag_src(obj, src):
@@ -258,7 +313,7 @@ def _cache_file(glb_path: Path):
         st = glb_path.stat()
     except OSError:
         return None
-    return d / f"{glb_path.stem}-{st.st_size}-{st.st_mtime_ns}.blend"
+    return d / f"{glb_path.stem}-{st.st_size}-{st.st_mtime_ns}{_custom_tag(glb_path)}.blend"
 
 
 def _load_cached(path, mesh_name):
@@ -337,18 +392,25 @@ def _drop_import_leftovers(before) -> None:
                 coll.remove(d)
 
 
-def clean_level(scene, level_col) -> dict:
+def clean_level(scene, level_col, previews=True, collections=True, data=True, keep_obj=None, keep_col=None) -> dict:
     """Sort & Clean: remove what the addon leaves behind. Returns counts:
     previews  - preview meshes / ghosts whose actor is gone
     collections - the level's empty sub-collections the addon made, empty unlinked
                   collections, the importer's empty glTF_not_exported
-    data      - meshes / armatures / materials / images nobody uses"""
+    data      - meshes / armatures / materials / images nobody uses
+    previews / collections / data: off = that part is skipped (Sort & Clean settings); keep_obj(o) / keep_col(c)
+    True: that preview / empty collection stays (the settings' "Don't sort from disabled collections" ...)."""
     out = {"previews": 0, "collections": 0, "data": 0}
-    for o in [o for o in bpy.data.objects if _is_any_preview(o)]:
+    gone = []
+    for o in ([o for o in bpy.data.objects if _is_any_preview(o)] if previews else ()):
         # (gone = no actor in any scene; another scene's actors keep theirs)
-        if o.parent is None or not o.parent.users_scene:
-            bpy.data.objects.remove(o, do_unlink=True)
-            out["previews"] += 1
+        if (o.parent is None or not o.parent.users_scene) and not (keep_obj is not None and keep_obj(o)):
+            gone.append(o)
+    if gone:
+        bpy.data.batch_remove(gone)                     # (one pass over the file, not one per preview)
+        out["previews"] = len(gone)
+    if not collections:
+        level_col = None
     prefix = f"{level_col.get('og_level_name', level_col.name)}." if level_col is not None else ""
 
     def empty_subs(col):
@@ -356,11 +418,13 @@ def clean_level(scene, level_col) -> dict:
             empty_subs(ch)
             # (only the add-on's own: "<level>.<Segment>" with skip_export; user collections stay)
             if not ch.objects and not ch.children and "skip_export" in ch.keys() \
-                    and ch.name.startswith(prefix):
+                    and ch.name.startswith(prefix) and not (keep_col is not None and keep_col(ch)):
                 bpy.data.collections.remove(ch)
                 out["collections"] += 1
     if level_col is not None:
         empty_subs(level_col)
+    if not collections and not data:
+        return out
     linked = set()
 
     def walk(c):
@@ -369,12 +433,12 @@ def clean_level(scene, level_col) -> dict:
             walk(ch)
     for sc in bpy.data.scenes:
         walk(sc.collection)
-    for c in list(bpy.data.collections):
+    for c in (list(bpy.data.collections) if collections else ()):
         if c.library is None and not c.all_objects and not c.children and \
                 (c not in linked or c.name.startswith("glTF_not_exported")):
             bpy.data.collections.remove(c)
             out["collections"] += 1
-    for k in ("meshes", "armatures", "materials", "images"):
+    for k in (("meshes", "armatures", "materials", "images") if data else ()):
         coll = getattr(bpy.data, k)
         for d in [d for d in coll if d.users == 0 and not d.use_fake_user and d.library is None]:
             coll.remove(d)
@@ -469,7 +533,9 @@ def _attach_custom_preview(ctx, etype: str, actor_empty: bpy.types.Object) -> bo
     off = CA.origin_point(a)
     if tuple(shown.instance_offset) != tuple(off):
         shown.instance_offset = off
-    inst = bpy.data.objects.new(f"{actor_empty.name}_preview", None)
+    # (named PREVIEW_<actor>, not <actor>_preview: an empty named ACTOR_... is taken for a placed actor by the name
+    # checks (actor_etype, volume / entity link pickers): a VOL_ or a link could be given to the preview)
+    inst = bpy.data.objects.new(custom_preview_name(actor_empty.name), None)
     inst.instance_type = "COLLECTION"
     inst.instance_collection = shown
     inst.empty_display_size = 0.01
@@ -489,21 +555,16 @@ def attach_preview(ctx, etype: str, actor_empty: bpy.types.Object) -> bool:
 
     Handles both single-GLB enemies and double-lurker (list of GLBs).
     """
-    from .data import ENTITY_DEFS
     from . import db as _db
 
     if _DUE_PROP in actor_empty:
         del actor_empty[_DUE_PROP]           # (a queued load: done here; deferred again: set again)
     if _attach_custom_preview(ctx, etype, actor_empty):
         return True
-    info = ENTITY_DEFS.get(etype, {})
-    glb_rel = info.get("glb")
-
-    # Variant override: a field marked "variant" (e.g. crate type) can select a
-    # different model per instance, so the preview matches the chosen variant.
-    _var = _db.actor_variant(etype, lambda k, d=None: actor_empty.get(k, d))
-    if _var.get("glb"):
-        glb_rel = _var["glb"]
+    # DB "glb" (decompiler_out/jak1/...) and "custom_glb" (custom_assets/jak1/models/...). Variant override: a field
+    # marked "variant" (e.g. crate type) can select a different model per instance, so the preview matches the
+    # chosen variant.
+    glb_rels = _db.preview_glbs(etype, lambda k, d=None: actor_empty.get(k, d))
 
     if _db.has_panel(etype, "plat-grid"):   # one model per platform slot
         if not special_on(actor_empty):
@@ -542,18 +603,13 @@ def attach_preview(ctx, etype: str, actor_empty: bpy.types.Object) -> bool:
         _apply_db_display(etype, actor_empty, [dup])
         return True
 
-    if not glb_rel:
+    if not glb_rels:
         return False  # etype has no GLB (lightning-mole, ice-cube, etc.)
 
-    # Normalise to list so double-lurker and singles use the same loop
-    if isinstance(glb_rel, str):
-        glb_rels = [glb_rel]
-    else:
-        glb_rels = list(glb_rel)
-
+    # (a list: double-lurker's two models, or a game model + a custom one)
     meshes = []
-    for rel in glb_rels:
-        glb_path  = _glb_path(rel)
+    for rel, custom in glb_rels:
+        glb_path  = _custom_glb_path(rel) if custom else _glb_path(rel)
         mesh_name = Path(rel).stem  # e.g. "babak-lod0-mg"
 
         mesh_obj = _reuse_or_import(ctx, glb_path, mesh_name)
@@ -694,19 +750,15 @@ def attach_waypoint_preview(ctx, etype: str, waypoint_empty: bpy.types.Object) -
 
     Returns True if a preview was attached.
     """
-    from .data import ENTITY_DEFS
+    from . import db as _db
 
-    info    = ENTITY_DEFS.get(etype, {})
-    glb_rel = info.get("glb")
-
-    if not glb_rel:
+    # the actor's first preview model (double-lurker has two GLBs; a DB "custom_glb": under custom_assets)
+    glbs = _db.preview_glbs(etype)
+    if not glbs:
         return False
+    glb_rel, custom = glbs[0]
 
-    # Normalise to list (double-lurker has two GLBs; only take the first for waypoints)
-    if isinstance(glb_rel, list):
-        glb_rel = glb_rel[0]
-
-    glb_path  = _glb_path(glb_rel)
+    glb_path  = _custom_glb_path(glb_rel) if custom else _glb_path(glb_rel)
     mesh_name = Path(glb_rel).stem + "_wp_ghost"  # distinct name so mesh data is separate
 
     # --- Reuse existing ghost mesh data if already in bpy.data.meshes ---
@@ -1029,6 +1081,58 @@ def _is_any_preview(obj) -> bool:
     return bool(obj.get(_PREVIEW_PROP) or obj.get(_WAYPOINT_PREVIEW_PROP))
 
 
+CUSTOM_PREVIEW_PREFIX = "PREVIEW_"
+
+
+def custom_preview_name(actor_name: str) -> str:
+    """The name of a custom actor's preview (the collection instance on its ACTOR_ empty): PREVIEW_<actor name>.
+    Never ACTOR_...: an empty with that name passed for a placed actor (pickers, volume links)."""
+    return CUSTOM_PREVIEW_PREFIX + actor_name
+
+
+def is_custom_preview(o) -> bool:
+    """A custom actor's preview: the collection instance empty on its actor."""
+    return (o is not None and o.type == "EMPTY" and o.instance_type == "COLLECTION" and bool(o.get(_PREVIEW_PROP))
+            and o.parent is not None)
+
+
+def migrate_custom_preview_names() -> int:
+    """Files saved before custom previews were named PREVIEW_<actor>: their previews were <actor>_preview, which the
+    add-on's name checks took for a placed actor (a VOL_ mesh or an entity link could be given to it, and the export
+    then missed the actor's own volume). Renamed, and the VOL_ links / entity links naming one given to its actor.
+    Returns how many were renamed."""
+    old = {}
+    for o in bpy.data.objects:
+        if o.library is None and is_custom_preview(o) and o.name.startswith("ACTOR_"):
+            old[o.name] = o
+    if not old:
+        return 0
+    for o in old.values():
+        o.name = custom_preview_name(o.parent.name)
+    # links naming an old preview -> its actor (an unambiguous fix: the preview is never an entity)
+    owner = {name: o.parent.name for name, o in old.items()}
+    from .export.volumes import _vol_links, _rename_vol_for_links
+    for v in bpy.data.objects:
+        if v.library is not None:
+            continue
+        if v.type == "MESH" and v.name.startswith("VOL_"):
+            hit = False
+            for e in _vol_links(v) or ():
+                t = owner.get(e.target_name)
+                if t is not None:
+                    e.target_name = t
+                    hit = True
+            if hit:
+                _rename_vol_for_links(v)
+                print(f"[OpenGOAL] {v.name}: its link to an actor's preview now goes to the actor")
+        for e in getattr(v, "og_actor_links", ()) or ():
+            t = owner.get(getattr(e, "target_name", ""))
+            if t is not None:
+                e.target_name = t
+                print(f"[OpenGOAL] {v.name}: its entity link to an actor's preview now goes to the actor")
+    return len(old)
+
+
 def remove_preview(actor_empty: bpy.types.Object) -> None:
     """Remove all preview mesh children from the given ACTOR or WAYPOINT empty."""
     children = [c for c in actor_empty.children if _is_any_preview(c)]
@@ -1118,6 +1222,18 @@ def _subscribe_snap(*_args):
                 o.hide_select = False
     except AttributeError:
         pass
+    try:
+        migrate_custom_preview_names()     # (custom previews of older files: <actor>_preview -> PREVIEW_<actor>)
+    except AttributeError:
+        pass
+    except Exception as e:
+        print(f"[OpenGOAL] custom preview names: {type(e).__name__}: {e}")
+    try:
+        migrate_preview_collections()      # (Preview Meshes: Disable Export off, once)
+    except AttributeError:
+        pass
+    except Exception as e:
+        print(f"[OpenGOAL] preview collections: {type(e).__name__}: {e}")
     bpy.msgbus.subscribe_rna(key=(bpy.types.ToolSettings, "use_snap"), owner=_SNAP_OWNER, args=(),
                              notify=_on_snap_toggle)
 
