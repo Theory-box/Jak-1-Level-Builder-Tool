@@ -144,6 +144,7 @@ from . import nav_ui as _nav_ui
 from . import link_utils as _link_utils
 from . import goal_import as _goal_import
 from . import level_pick as _level_pick
+from . import copy_selected as _copy_selected
 
 from .utils import _preview_collections, _load_previews, _unload_previews
 from . import model_preview as _mp
@@ -215,6 +216,7 @@ classes = (
     *_level_rename.CLASSES,
     *_nav_ui.CLASSES,
     *_link_utils.CLASSES,
+    *_copy_selected.CLASSES,
 )
 
 def _lb_name_search(prefix):
@@ -289,6 +291,7 @@ def register():
     _particles_ui.register_props()
     _particles_preview.register_props()
     _required.register_handlers()
+    _copy_selected.register_menu()   # right-click > Copy to Selected (OpenGOAL)
 
     # Audit results — registered after OGAuditResult is in classes tuple.
     bpy.types.Scene.og_audit_results       = bpy.props.CollectionProperty(type=OGAuditResult)
@@ -632,6 +635,7 @@ def unregister():
     _particles.unregister_props()
     _particles_ui.unregister_props()
     _particles_preview.unregister_props()
+    _copy_selected.unregister_menu()
     bpy.types.MATERIAL_PT_custom_props.remove(_draw_mat)
     try:
         from .panels.level import draw_text_editor_header as _draw_txt_hdr
