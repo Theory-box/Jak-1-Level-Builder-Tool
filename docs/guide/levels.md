@@ -243,10 +243,25 @@ With it, the rest of the project is kept safe:
 **Level › Collections** has one button, **Sort & Clean**: it moves every object of the level into the sub-collection
 it belongs in (meshes to Geometry, `VOL_` meshes to Triggers, actors to Spawnables by category, checkpoints
 to Spawns, waypoints to Waypoints, sound emitters to Sound Emitters, cameras to Cameras, path curves to Paths,
-nav-meshes to NavMeshes). Then it removes orphan previews, empty collections and unused data. Objects it can't place
-stay where they are and are listed in a warning. It only takes objects out of the level's own collections (an object
-also in another level or in a collection of yours stays there too), and only removes the add-on's empty
-sub-collections, not yours. The collections are described in [The interface](interface.md).
+nav-meshes to NavMeshes, preview models to Preview Meshes). Then it removes orphan previews, empty collections and
+unused data. Objects it can't place stay where they are and are listed in a warning. It only takes objects out of
+the level's own collections (an object also in another level or in a collection of yours stays there too), and only
+removes the add-on's empty sub-collections, not yours. The collections are described in
+[The interface](interface.md).
+
+The gear button right of **Sort & Clean** opens its settings (saved in the .blend):
+
+| Setting | What it does |
+|---|---|
+| **Geometry**, **Spawns**, **Triggers**, **Spawnables**, **Preview Meshes**, **Waypoints**, **Cameras**, **Paths**, **NavMeshes**, **Sound Emitters** (all on) | Which kinds of objects are sorted. One turned off is left where it is (**Preview Meshes** off: orphan previews aren't removed either). |
+| **Empty collections**, **Unused data** (on) | The clean-up after the sort. |
+| **Don't sort from disabled collections** (on) | Objects inside a collection with **Disable Export** on (or inside one in such a collection) are left alone, and so are orphan previews and empty collections there. |
+| **Don't sort into disabled collections** (off) | On: an object whose collection has **Disable Export** on (e.g. you disabled **Spawnables**) stays where it is instead of going in. |
+| **Objects outside of levels** (off) | Also sorts this scene's objects that aren't in any level, into the active level. A red warning shows while it's on: everything outside your levels that the add-on recognises (meshes become level geometry!) is moved. Objects it doesn't recognise stay where they are, without a warning. |
+
+The **Preview Meshes** collection no longer has **Disable Export** on: preview models are never exported anyway (the
+level's model is the Geometry collection only). Files made before get it turned off once when opened; tick it again
+in **Disable Export** if you want Sort & Clean to leave the previews alone.
 
 Meshes go into the level's **Geometry** collection itself; a mesh already anywhere inside **Geometry** (in **Solid**
 or a folder of your own) stays where it is. Only plain level geometry goes there: ocean map grids, custom actors'

@@ -209,8 +209,8 @@ Turns the selected objects into actors of another type, keeping where they are: 
 3. Next to **Target actor**, click **Pick…** and search for the actor type (listed as "Name (etype)").
 4. Click **Convert N ... to <type>**.
 
-Each converted object is replaced by a new actor spawned at the same place, with the same rotation and a fresh
-name, as if you had spawned it. What still applies is kept: paths, entity and volume links, nav-mesh link,
+Each converted object is replaced by a new actor spawned at the same place, with the same rotation and scale and a
+fresh name, as if you had spawned it. What still applies is kept: paths, entity and volume links, nav-mesh link,
 settings, custom lumps. Links from other objects to the old object now point at the new actor. The old object and
 its preview are deleted, and the new actors are selected.
 

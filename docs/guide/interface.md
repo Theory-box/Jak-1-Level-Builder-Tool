@@ -64,7 +64,7 @@ You can make your own collections too, for example to organise geometry. Some ru
 
 - Only meshes inside **Geometry** become level geometry. Meshes elsewhere aren't exported; **Build & Play** warns about them and offers **Move to Geometry**.
 - A collection with its **skip_export** custom property turned on is left out of the export, with everything in it. The add-on has a UI for this in **Level › Collections › Disable Export**.
-- **Level › Collections › Sort & Clean** moves loose objects into the right collections by their name.
+- **Level › Collections › Sort & Clean** moves loose objects into the right collections by their name. The gear next to it picks which kinds of objects it sorts, whether it touches **Disable Export** collections and whether it also takes objects outside the levels ([Levels](levels.md#collections)).
 
 More: [Levels](levels.md) and [Geometry](geometry.md).
 

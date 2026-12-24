@@ -13,7 +13,7 @@ This page covers placing actors and the settings every actor shares. Paths and m
 1. Put the **3D cursor** where the actor should go (Shift + right-click in the viewport).
 2. Open **OpenGOAL › Spawn Objects**.
 3. Find the actor: type in the search field (① in the Spawn Objects screenshot), or click a category tile (②).
-4. Click it in the list (③). A box opens under the list with its name, the **Spawn** button (⑤), a **Description**, and any choices to make before spawning, such as a **Variant**.
+4. Click it in the list (③). A box opens under the list with its name and, next to it in grey, its etype (the actor type written to the level, e.g. `(babak)`), the **Spawn** button (⑤), a **Description**, and any choices to make before spawning, such as a **Variant**.
 5. Click **Spawn**. The new empty is placed at the 3D cursor and selected.
 
 The message bar says what the actor still needs. For example: "needs a path", "link it to a nav-mesh", or "prop — idle animation only, no AI/combat".
@@ -25,7 +25,7 @@ The message bar says what the actor still needs. For example: "needs a path", "l
 - **Favorites**: click the star at the start of any row to mark it. The **Favorites** tile then shows only your starred items. Favourites are saved in the .blend.
 - **Sort** (the drop-down above the tiles): **Alphabetical**, or **Tpage Group** to group the actors by the game world their textures come from (Beach, Jungle, ...).
 
-Each row shows the actor's name, its texture group in brackets, and its category on the right.
+Each row shows the actor's name, its texture group in brackets, and its category on the right. Hover the name for the actor's info: its etype on top, the code files (`.o`, "GAME.CGO" when the game always loads it) and art groups (`-ag.go`) it adds to the level, and how many variants it has (and whether some load their own code / art groups).
 
 The tiles are: Enemies, Platforms, Interactive Objects, Obstacles, Buttons and Doors, Visuals, NPCs, Pickups, Effects, Volumes, Triggers, Level Flow, Cameras, Custom Types, Favorites. Volumes, triggers, checkpoints and cameras are not actors. They have their own pages: [Volumes & triggers](volumes-and-triggers.md) and [Level flow](level-flow.md) and [Cameras](cameras.md). The Cameras tile also has one actor, **Camera animation**, which plays a camera shot ([Cameras](cameras.md#camera-animation-actor)). The **Custom Types** tile has **Custom type** (your own GOAL type, below) and, after it, this .blend's custom actors from the **OpenGOAL Actors** tab, by name ([Custom actors](custom-actors.md#placing-them-in-a-level)).
 
