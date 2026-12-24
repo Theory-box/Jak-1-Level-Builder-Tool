@@ -43,7 +43,7 @@ What is that issue exactly about and should it be resolved within the addon? May
 
 ---
 
-## Spawn Object additions (in progress)
+## Spawn Object additions (in main)
 - the actual etype should show next to the name when selecting an actor (under the list, above the spawn button)
 - Hovering over an actor in the list should show some info instead of the default "Spawn List Index":
   - etype name at the top
@@ -52,7 +52,7 @@ What is that issue exactly about and should it be resolved within the addon? May
 
 ---
 
-## New database fields for custom actors (in progress)
+## New database fields for custom actors (in main)
 Have example of those in the custom database template too
 - `custom_model`: `art_group` put the file in the .gd and in the json's `"art_groups":` but a custom model needs to go in `"custom_models":` instead (as well as in the level's .gd too). So this new field would be useful for that. 
   - should also work inside of variant fields
@@ -65,12 +65,12 @@ Have example of those in the custom database template too
 
 ---
 
-## Copy to selected feature for strings (in progress)
+## Copy to selected feature for strings (in main)
 When right clicking a string input for multiple selected object, the "copy to selected" option is greyed out. It'd be useful if it was possible to copy those as well. (for ex, renaming the custom particle file, etype and effect)
 
 ---
 
-## Custom Lump tools (in progress)
+## Custom Lump tools (in main)
 In `Object control` a new category of tools named `Custom Lump Tools` with these options:
 - `Add custom lump`: Same options as the edit one but adds a custom lump to all selected actor instead of editing an existing one.
 - `Edit Custom lump`: Write or select an existing custom lump by name, then have options for:
@@ -90,13 +90,13 @@ In `Object control` a new category of tools named `Custom Lump Tools` with these
 
 ---
 
-## Convert entity changes: (in progress)
+## Convert entity changes: (in main)
 - The scale applied to the empty get defaulted to 1.0 when converting entities. It should keep the scale of the previous entity/empty/object the same way it keeps its position and rotation
 - Converting entities feel also pretty slow, even if it's a single one
 
 ---
 
-## Sort & Clean collection options (in progress)
+## Sort & Clean collection options (in main)
 Right of the ´Sort & Clean´ button in `Level/collection` Have another button to change settings for the Sort & clean:
 - `Geometry` Checkbox, on by default. If off, ignores geometry while sorting & cleaning.
 - `Spawns` Same for checkpoints 
@@ -115,12 +115,12 @@ Right of the ´Sort & Clean´ button in `Level/collection` Have another button t
 
 ---
 
-## Option to boot game with console (in progress)
+## Option to boot game with console (in main)
 At the moment the addon boot the game without the console. As it can be used for debugging purpose, there should be an option to turn it on. As a checkbox under the "boot" drop down menu. Off by default
 
 ---
 
-## Missing actors in database (in progress)
+## Missing actors in database (in main)
 - `towertop`, `visuals` from jungle
 - `sun-iris-door` missing its glb
 - `shortcut-boulder` missing its glb `shortcut-boulder-whole-lod0.glb`
