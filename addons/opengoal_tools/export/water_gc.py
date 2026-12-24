@@ -636,7 +636,8 @@ def electric_lumps(o, a, scene=None):
 
 def water_lumps(o, etype, has_vol=False):
     """({lump: value}, bsphere radius (m) or 0) of a placed Water custom actor (o: its ACTOR_ empty); ({}, 0) for
-    anything else. has_vol: a VOL_ mesh linked to it already gave its vol."""
+    anything else. has_vol: a VOL_ mesh linked to it (or a custom lump) already gave its vol: then the plane's box
+    isn't used at all (no vol from it, the bsphere only holds the plane)."""
     from .. import custom_actors as CA
     from .. import custom_water as CW
     a = CA._custom(etype)
@@ -665,7 +666,10 @@ def water_lumps(o, etype, has_vol=False):
     z0, z1 = -w.depth, ABOVE
     rot = o.matrix_world.to_quaternion().to_matrix()
     mw = Matrix.Translation(loc) @ rot.to_4x4()
-    r = max((mw @ Vector((x, y, z)) - loc).length for x in (x0, x1) for y in (y0, y1) for z in (z0, z1))
+    # (the bsphere: the plane's box; with a linked VOL_ mesh only the plane itself (drawn): the caller's radius
+    # holds the mesh, the box isn't its volume then)
+    zs = (z1,) if has_vol else (z0, z1)
+    r = max((mw @ Vector((x, y, z)) - loc).length for x in (x0, x1) for y in (y0, y1) for z in zs)
     if not has_vol:
         planes = []
         for nrm, pt in (((1, 0, 0), (x1, 0, 0)), ((-1, 0, 0), (x0, 0, 0)), ((0, 1, 0), (0, y1, 0)),

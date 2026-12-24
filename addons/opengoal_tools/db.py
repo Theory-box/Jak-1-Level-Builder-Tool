@@ -1287,8 +1287,8 @@ def preview_offset(etype: str, prop_get) -> list:
 
 def actor_variant(etype: str, prop_get) -> dict:
     """The selected variant for an actor — the chosen entry of a field marked
-    `"variant": true`, whose choices may carry `glb` / `art_group` / `code`
-    overrides. Returns {} if the actor has no variant field. `prop_get(key,
+    `"variant": true`, whose choices may carry `glb` / `custom_glb` / `art_group` /
+    `custom_model` / `code` overrides. Returns {} if the actor has no variant field. `prop_get(key,
     default)` reads the selected value off the object."""
     for f in inherited_fields(etype):
         if not f.get("variant"):
@@ -1298,6 +1298,65 @@ def actor_variant(etype: str, prop_get) -> dict:
             if sel in (c.get("id"), c.get("value")):
                 return c
     return {}
+
+
+# ── Custom models / previews / part files (database additions for custom actors) ──
+# An actor record (and a variant choice) can name:
+#   "custom_model": "name" or ["a", "b"]   custom models (custom_assets/jak1/models/custom_levels/<name>.glb, built by a
+#                                           game.gp build-actor line): the level .jsonc "custom_models" + <name>-ag.go in
+#                                           its .gd. "art_group" (the game's art groups: the .jsonc "art_groups") can be
+#                                           there too: an actor using both.
+#   "custom_glb": "custom_levels/x.glb" or a list   preview models under custom_assets/jak1/models/ ("glb": under
+#                                           decompiler_out/jak1/); both can be there (all shown).
+#   "part_files": ["levels/my-level/my-part.gc"]   goal_src/jak1 files whose particle groups the preview reads (the
+#                                           groups the record's "particles" names). Preview only.
+# A variant choice listing "art_group" or "custom_model" replaces both of the actor's (a variant switching from the
+# game's model to a custom one, or back); listing "glb" or "custom_glb" replaces both of its previews.
+
+def _names(v) -> list[str]:
+    if isinstance(v, str):
+        v = [v]
+    return [x.strip() for x in v if isinstance(x, str) and x.strip()] if isinstance(v, list) else []
+
+
+def model_name(v: str) -> str:
+    """A custom model name without .glb / -ag.go / -ag."""
+    n = str(v or "").strip()
+    for suf in (".glb", "-ag.go", "-ag"):
+        if n.endswith(suf):
+            n = n[:-len(suf)]
+    return n
+
+
+def actor_custom_models(etype: str, variant: dict | None = None) -> list[str]:
+    """The custom models ("custom_model") an actor (with this selected variant choice) needs, names only."""
+    src = variant if variant and ("custom_model" in variant or "art_group" in variant) else (find_actor(etype) or {})
+    out = []
+    for n in (model_name(x) for x in _names(src.get("custom_model"))):
+        if n and n not in out:
+            out.append(n)
+    return out
+
+
+def preview_glbs(etype: str, prop_get=None) -> list[tuple[str, bool]]:
+    """The preview models of an actor: [(relative path, custom)] — "glb" (custom False: under decompiler_out/jak1/)
+    then "custom_glb" (custom True: under custom_assets/jak1/models/); the selected variant's when it lists either."""
+    var = actor_variant(etype, prop_get) if prop_get is not None else {}
+    src = var if ("glb" in var or "custom_glb" in var) else (find_actor(etype) or {})
+    return [(r, False) for r in _names(src.get("glb"))] + [(r, True) for r in _names(src.get("custom_glb"))]
+
+
+def part_files() -> list[str]:
+    """Every actor's "part_files" (goal_src/jak1 paths), each once: their groups are read for the particle preview."""
+    def build():
+        out = []
+        for a in all_actors_including_orphans():
+            for f in _names(a.get("part_files")):
+                f = f.replace("\\", "/")
+                if f not in out:
+                    out.append(f)
+        return out
+    return _cached("part_files", None, build)
 
 
 def variant_field(etype: str) -> dict | None:

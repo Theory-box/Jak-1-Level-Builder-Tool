@@ -39,6 +39,53 @@
     //   ]
     // },
     //
+    // A new actor with a custom model (your own .glb, not one of the game's art groups):
+    // - "custom_model": the model's name (or a list of names): its custom_assets/jak1/models/custom_levels/<name>.glb
+    //   goes in the level .jsonc "custom_models" (not "art_groups") and <name>-ag.go in the level's .gd. Its art group
+    //   is built by a (build-actor "<name>" ...) line in your game.gp (as for Always Include > custom_models).
+    //   "art_group" can be there too: an actor using the game's art groups and a custom model.
+    // - "custom_glb": its preview model under custom_assets/jak1/models/ (or a list). "glb" is under
+    //   decompiler_out/jak1/ (the game's models: "levels/citadel/citb-arm-c-lod0.glb"); both can be there (all shown).
+    // - "part_files": your part files (goal_src/jak1 paths, or full paths): the particle preview reads their groups,
+    //   so the groups its "particles" names (the ones its code launches) show around it. Preview only: the files
+    //   still go in your level the usual way (Always Include > gd / goal_src).
+    // {
+    //   "etype": "my-lamp",
+    //   "label": "My Lamp",
+    //   "category": "Visuals",
+    //   "parent": "process-drawable",
+    //   "code": "my-lamp.o",
+    //   "custom_model": "my-lamp",
+    //   "art_group": "plat-eco-ag.go",
+    //   "custom_glb": "custom_levels/my-lamp.glb",
+    //   "part_files": ["levels/my-level/my-lamp-part.gc"],
+    //   "particles": [{"group": "group-my-lamp-glow", "offset": [0, 0, 1.5]}]
+    // },
+    //
+    // The same fields inside a variant field's choices: a choice listing "art_group" or "custom_model" replaces both
+    // of the actor's (here the "red" lamp uses its own model only); one listing "glb" or "custom_glb" replaces both
+    // of its previews. A choice listing none of them keeps the actor's.
+    // {
+    //   "etype": "my-lamp-b",
+    //   "label": "My Lamp (colours)",
+    //   "category": "Visuals",
+    //   "parent": "process-drawable",
+    //   "code": "my-lamp-b.o",
+    //   "custom_model": "my-lamp",
+    //   "custom_glb": "custom_levels/my-lamp.glb",
+    //   "panels": [
+    //     {"panel": "custom-fields", "fields": [
+    //       {"key": "og_lamp_color", "label": "Colour", "type": "enum", "variant": true, "default": "blue",
+    //        "lump": {}, "write_if": "always",
+    //        "choices": [
+    //          {"id": "blue", "value": "blue", "label": "Blue"},
+    //          {"id": "red", "value": "red", "label": "Red", "custom_model": ["my-lamp-red"],
+    //           "custom_glb": "custom_levels/my-lamp-red.glb"}
+    //        ]}
+    //     ]}
+    //   ]
+    // },
+    //
     // An actor whose code you moved into your level's -obs: a new etype, so the game's file isn't loaded too
     // (no "code": its code is in your level).
     // {"etype": "my-crystal-light", "label": "Crystal Light (mine)", "category": "Visuals", "parent": "cavecrystal-light"},

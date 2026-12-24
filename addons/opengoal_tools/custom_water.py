@@ -1117,6 +1117,22 @@ def floor_warnings(o, w, vol=None):
 
 SCALED_WARNING = ("Scaled water: the waves Jak and floaters feel and the auto volume stay at the template's size — "
                   "make the plane the size you want, or link a VOL_ mesh")
+SCALED_WARNING_VOL = ("Scaled water: the waves Jak and floaters feel stay at the template's size (its volume: the "
+                      "linked VOL_ mesh) — make the plane the size you want")
+
+
+def scaled_warning(vol=None):
+    """The scaled water warning: with a linked VOL_ mesh its volume isn't the plane's box (no auto volume)."""
+    return SCALED_WARNING_VOL if vol is not None else SCALED_WARNING
+
+
+def vol_top(o, vol):
+    """How far a linked VOL_ mesh's top is over placed water o's surface (m), None without one."""
+    if vol is None or o is None or vol.type != "MESH":
+        return None
+    from mathutils import Vector
+    mw = vol.matrix_world
+    return max((mw @ Vector(c)).z for c in vol.bound_box) - o.matrix_world.translation.z
 
 
 def is_scaled(o):
@@ -1415,15 +1431,20 @@ def drive_warnings(scene, o, w, cached=False):
     return out
 
 
-def depth_warnings(w, wade, swim):
-    """[(text, red)] of these Wade / Swim depths with the template's liquid and waves."""
+def depth_warnings(w, wade, swim, above=None):
+    """[(text, red)] of these Wade / Swim depths with the template's liquid and waves. above: a placed one's linked
+    VOL_ mesh's top over its surface (m; vol_top), None: the plane's box (its top is the surface)."""
     out = []
     if wade <= 0 and swim <= 0 and w.liquid not in ("LAVA", "DARK_ECO"):
         out.append(("Wade and Swim depth 0: Jak neither wades nor swims in it", False))
-    if swim > 0 and max_height(w) >= swim:
+    if above is None and swim > 0 and max_height(w) >= swim:
         out.append((f"waves up to {max_height(w):.2f} m, Swim depth {swim:.2f} m: swimming on a crest Jak leaves the "
                     "volume (its top is the surface): lower Global scale, a deeper Swim depth, or link a VOL_ mesh",
                     False))
+    elif above is not None and swim > 0 and max_height(w) >= swim + above:
+        out.append((f"waves up to {max_height(w):.2f} m, Swim depth {swim:.2f} m: swimming on a crest Jak leaves the "
+                    f"linked VOL_ mesh (its top {above:.2f} m over the surface): lower Global scale, a deeper Swim "
+                    "depth, or a taller VOL_ mesh", False))
     if w.liquid in ("MUD", "TAR") and swim > 0:
         out.append((f"{label(w.liquid)}: the game's only lets Jak wade (Swim depth 0)", False))
     return out
@@ -1483,23 +1504,28 @@ def draw_placed(l, o, a):
     """A placed Water actor's settings (Actor Settings > Water): its Wade / Swim depth (template's when unset) and
     the warnings with them."""
     w = a.water
+    vol = linked_vol(o)                  # (a linked VOL_ mesh: its only volume, the plane's box isn't used)
     if is_scaled(o):
-        _wrapped(l, SCALED_WARNING)
+        _wrapped(l, scaled_warning(vol))
     c = l.column(align=True)
     for key, attr, lab in PLACED_DEPTHS:
         _own_row(c, o, w, key, attr, lab)
     if w.dive_floor:
         _own_row(c, o, w, *PLACED_FLOOR)
     wade, swim = placed_depths(o, w)
-    for t, red in depth_warnings(w, wade, swim):
+    for t, red in depth_warnings(w, wade, swim, vol_top(o, vol)):
         r = l.row(); r.alert = red
         r.label(text=t, icon="ERROR")
-    for t in floor_warnings(o, w, linked_vol(o)):
+    for t in floor_warnings(o, w, vol):
         _wrapped(l, t)
     if w.liquid == "ELECTRIC":
         draw_placed_electric(l, o, w)
     g = l.column(); g.enabled = False; g.scale_y = 0.7
-    g.label(text=f"Liquid, waves, Volume depth ({w.depth:g} m): the template's", icon="INFO")
+    if vol is not None:
+        g.label(text="Liquid, waves: the template's", icon="INFO")
+        g.label(text=f"Its volume: {vol.name} only (not the plane's box)", icon="BLANK1")
+    else:
+        g.label(text=f"Liquid, waves, Volume depth ({w.depth:g} m): the template's", icon="INFO")
 
 
 def _wrapped(l, text, width=58):
@@ -1952,7 +1978,8 @@ def draw(l, a):
     g = l.column(); g.enabled = False; g.scale_y = 0.7
     g.label(text="Placed: Jak wades / swims at the waves' height; link it as", icon="INFO")
     g.label(text="a floater's water (water-actor: Rigid body, ogre-step ...)", icon="BLANK1")
-    g.label(text="Its volume: the plane, Volume depth deep (or link a VOL_ mesh)", icon="BLANK1")
+    g.label(text="Its volume: the plane, Volume depth deep (a placed one with", icon="BLANK1")
+    g.label(text="a linked VOL_ mesh: only that mesh)", icon="BLANK1")
     g.label(text="Wade / Swim / Floor depth: a placed one can have its own (Water Settings)", icon="BLANK1")
 
 

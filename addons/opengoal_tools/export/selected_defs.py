@@ -67,7 +67,7 @@ def build(scene, depsgraph, objs, opts=None):
     opts = opts or {}
     from ..collections import actor_lump_name, spawn_uid
     from .actors import collect_actors
-    from .levels import needed_ags, needed_extras_ags, needed_code
+    from .levels import needed_ags, needed_extras_ags, needed_code, needed_custom_models
     from .scene import collect_spawns, collect_load_boundaries, collect_builtin_cameras, camera_system
     from .writers import _make_continues, _make_static_boundary, _dumps_with_raw_lumps, _INTERNAL_ACTOR_KEYS
     from ..data import needed_tpages
@@ -91,8 +91,11 @@ def build(scene, depsgraph, objs, opts=None):
         body = "\n".join(l[2:] if l.startswith("  ") else l for l in lines)
         out += [";; ===== Actors: level .jsonc \"actors\" entries =====", _json_part("actors", body, opts), "",
                 ";; .jsonc \"art_groups\":",
-                _json_part("art_groups", json.dumps([g.replace(".go", "") for g in ags], indent=2), opts), "",
-                ";; .gd files these actors need (code first, then tpages / art groups):"]
+                _json_part("art_groups", json.dumps([g.replace(".go", "") for g in ags], indent=2), opts), ""]
+        models = needed_custom_models(actors)
+        if models:                        # (DB "custom_model")
+            out += [";; .jsonc \"custom_models\":", _json_part("custom_models", json.dumps(models, indent=2), opts), ""]
+        out += [";; .gd files these actors need (code first, then tpages / art groups):"]
         out += [f'  "{f}"' for f in code + list(tpages) + ags + extras] or [";;   (none: everything is in GAME.CGO)"]
         out.append("")
 

@@ -60,9 +60,11 @@ def needed_ags(actors):
     """
     seen, r = set(), []
     for a in actors:
-        # A variant may override the actor's art group (e.g. per-bridge variant).
+        # A variant may override the actor's art group (e.g. per-bridge variant; [] = none: a variant with its own
+        # custom model only).
         vag = a.get("art_group")
-        ags = (list(vag) if isinstance(vag, list) else [vag]) if vag else ETYPE_AG.get(a.get("_db_etype") or a["etype"], [])
+        ags = ((list(vag) if isinstance(vag, list) else [vag]) if vag is not None
+               else ETYPE_AG.get(a.get("_db_etype") or a["etype"], []))
         for g in ags:
             if g and g not in seen and not _in_game_gd(g):
                 seen.add(g); r.append(g)
@@ -81,9 +83,23 @@ def needed_extras_ags(actors):
     seen, r = set(), []
     for a in actors:
         extras = list(ETYPE_EXTRAS_AG.get(a.get("_db_etype") or a["etype"], [])) + list(a.get("extra_art_groups", []))
+        # DB "custom_model": the custom model's art group (built by its game.gp build-actor line) in the .gd only
+        # (the .jsonc lists it in "custom_models", never in "art_groups": needed_custom_models)
+        extras += [f"{m}-ag.go" for m in a.get("custom_models") or []]
         for g in extras:
             if g and g not in seen and not _in_game_gd(g):
                 seen.add(g); r.append(g)
+    return r
+
+
+def needed_custom_models(actors):
+    """The DB "custom_model" names of these actors (variants: the selected one's), each once: the level .jsonc
+    "custom_models" (build_level adds each custom_assets/jak1/models/custom_levels/<name>.glb to the level)."""
+    r = []
+    for a in actors:
+        for m in a.get("custom_models") or []:
+            if m and m not in r:
+                r.append(m)
     return r
 
 def needed_code(actors):

@@ -1589,11 +1589,33 @@ def _group_source(sc, lib, who, grp, kind):
         return (lambda: record_from_scene(sc, g, lib)), ""
     if kind == "blend":
         return None, f"{who}: no part group '{grp}' in this .blend"
+    if lib is None or grp not in lib.groups:
+        ex = _db_lib(lib)                       # (the database's "part_files": custom part files' groups)
+        if ex is not None and grp in ex.groups:
+            return (lambda: record_from_lib(ex, grp)), ""
     if lib is None:
         return None, f"{who} launches the game's {grp}{NEED_LIB}"
     if grp not in lib.groups:
         return None, f"{who}: no group '{grp}' in the game or in the .blend"
     return (lambda: record_from_lib(lib, grp)), ""
+
+
+def _db_lib(lib):
+    """The database "part_files" groups (particles_lib.db_library), or None (none listed / unreadable)."""
+    try:
+        return L.db_library(lib)
+    except Exception as e:
+        print(f"[OpenGOAL] database part_files: {type(e).__name__}: {e}")
+        return None
+
+
+def _rec_lib(lib, grp):
+    """The library a game-kind group's record comes from (its cache key): the install's, else the database's
+    part files'."""
+    if lib is not None and grp in lib.groups:
+        return lib
+    ex = _db_lib(lib)
+    return ex if ex is not None and grp in ex.groups else lib
 
 
 def level_actors(sc):
@@ -1735,7 +1757,8 @@ def _sync_level(ctx, pv, lib, force=False, actor=None):
     groups, the same way: a Multi of that actor alone)."""
     m = _PV["sim"] if isinstance(_PV["sim"], Multi) else None
     now = time.perf_counter()
-    key = ("LEVEL" if actor is None else ("ACTOR", actor.name), CA._GEN[0], pv.seed, id(lib))
+    # (+ the database part files' library: a change in one of them builds the simulations again)
+    key = ("LEVEL" if actor is None else ("ACTOR", actor.name), CA._GEN[0], pv.seed, id(lib), id(_db_lib(lib)))
     if not force and m is not None and key == _PV["key"] and now - _PV["scan_t"] < RESCAN_S:
         return
     sc = ctx.scene
@@ -1765,11 +1788,12 @@ def _sync_level(ctx, pv, lib, force=False, actor=None):
                 if kind != "game" and grp in sc.og_part_groups:
                     r = _rec_entry(fn())         # (the .blend's: read again, edits restart it)
                 else:
-                    r = _RECS.get((id(lib), grp))
+                    ck = (id(_rec_lib(lib, grp)), grp)       # (a database part file's group: read again when it changes)
+                    r = _RECS.get(ck)
                     if r is None:
                         if len(_RECS) > 1000:
                             _RECS.clear()
-                        r = _RECS[(id(lib), grp)] = _rec_entry(fn())
+                        r = _RECS[ck] = _rec_entry(fn())
             except Exception as e:
                 problems.append(f"{name}: can't read {grp}: {e}")
                 continue

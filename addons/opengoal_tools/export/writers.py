@@ -19,6 +19,7 @@ from ..collections import _active_level_col, _level_objects, _get_level_prop
 # Cross-module imports (siblings in the export package)
 from .levels import (
     needed_ags,
+    needed_custom_models,
 )
 from .paths import (
     _game_gp,
@@ -490,7 +491,7 @@ def _deftypes(text: str) -> list[str]:
 
 # Keys collect_actors puts on actor dicts for the build (needed_ags/needed_code)
 # that are not part of the level format — never written to the .jsonc.
-_INTERNAL_ACTOR_KEYS = ("_db_etype", "_export_as", "_edited_obs", "_edited_o", "art_group", "code", "extra_art_groups", "extra_code", "extra_tpages", "_textures")
+_INTERNAL_ACTOR_KEYS = ("_db_etype", "_export_as", "_edited_obs", "_edited_o", "art_group", "custom_models", "code", "extra_art_groups", "extra_code", "extra_tpages", "_textures")
 
 
 def _dumps_with_raw_lumps(data):
@@ -638,6 +639,18 @@ def write_jsonc(name, actors, ambients, camera_actors=None, base_id=10000, scene
             raise RuntimeError(f"Always Include: custom model(s) {', '.join(_miss)}: no "
                                f"custom_assets/jak1/models/custom_levels/<name>.glb")
         _models = _models + [n for n in _incl["custom_models"] if n not in _models]
+    # the DB "custom_model" of the placed actors (database additions: a custom model + the actor's own code)
+    _db_models = [n for n in needed_custom_models(actors) if n not in _models]
+    if _db_models:
+        from .actors_export import glb_path as _ca_glb
+        _miss = [n for n in _db_models if not _ca_glb(n).exists() and not _inc.ignores(_incl, "custom_models", n)]
+        if _miss:
+            _who = {n: next((a.get("_db_etype") or a.get("etype") for a in actors if n in (a.get("custom_models") or [])),
+                            "?") for n in _miss}
+            raise RuntimeError("Database custom_model: " + ", ".join(f"{n} ({_who[n]})" for n in _miss)
+                               + ": no custom_assets/jak1/models/custom_levels/<name>.glb")
+        _models = _models + _db_models
+        log(f"  [custom model] .jsonc custom_models: +{', '.join(_db_models)} (database custom_model)")
     if any(_incl[k] for k in ("json_ag", "json_texture", "actors", "ambients", "cameras", "custom_models")):
         log(f"  [include] .jsonc: +{len(_incl['json_ag'])} art groups, +{len(_incl['json_texture'])} textures, "
             f"+{len(_incl['actors'])} actors, +{len(_incl['ambients'])} ambients, +{len(_incl['cameras'])} cameras, "

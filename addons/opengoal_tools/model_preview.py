@@ -29,6 +29,12 @@ def _glb_path(glb_rel: str) -> Path:
     return _decompiler_path() / glb_rel
 
 
+def _custom_glb_path(glb_rel: str) -> Path:
+    """A DB "custom_glb" path (e.g. 'custom_levels/example.glb') under custom_assets/jak1/models/."""
+    from .export.paths import _data
+    return _data() / "custom_assets" / "jak1" / "models" / glb_rel
+
+
 def models_available() -> bool:
     """Return True if at least one enemy GLB exists (rip_levels was run)."""
     probe = _glb_path("levels/beach/babak-lod0.glb")
@@ -469,7 +475,9 @@ def _attach_custom_preview(ctx, etype: str, actor_empty: bpy.types.Object) -> bo
     off = CA.origin_point(a)
     if tuple(shown.instance_offset) != tuple(off):
         shown.instance_offset = off
-    inst = bpy.data.objects.new(f"{actor_empty.name}_preview", None)
+    # (named PREVIEW_<actor>, not <actor>_preview: an empty named ACTOR_... is taken for a placed actor by the name
+    # checks (actor_etype, volume / entity link pickers): a VOL_ or a link could be given to the preview)
+    inst = bpy.data.objects.new(custom_preview_name(actor_empty.name), None)
     inst.instance_type = "COLLECTION"
     inst.instance_collection = shown
     inst.empty_display_size = 0.01
@@ -489,21 +497,16 @@ def attach_preview(ctx, etype: str, actor_empty: bpy.types.Object) -> bool:
 
     Handles both single-GLB enemies and double-lurker (list of GLBs).
     """
-    from .data import ENTITY_DEFS
     from . import db as _db
 
     if _DUE_PROP in actor_empty:
         del actor_empty[_DUE_PROP]           # (a queued load: done here; deferred again: set again)
     if _attach_custom_preview(ctx, etype, actor_empty):
         return True
-    info = ENTITY_DEFS.get(etype, {})
-    glb_rel = info.get("glb")
-
-    # Variant override: a field marked "variant" (e.g. crate type) can select a
-    # different model per instance, so the preview matches the chosen variant.
-    _var = _db.actor_variant(etype, lambda k, d=None: actor_empty.get(k, d))
-    if _var.get("glb"):
-        glb_rel = _var["glb"]
+    # DB "glb" (decompiler_out/jak1/...) and "custom_glb" (custom_assets/jak1/models/...). Variant override: a field
+    # marked "variant" (e.g. crate type) can select a different model per instance, so the preview matches the
+    # chosen variant.
+    glb_rels = _db.preview_glbs(etype, lambda k, d=None: actor_empty.get(k, d))
 
     if _db.has_panel(etype, "plat-grid"):   # one model per platform slot
         if not special_on(actor_empty):
@@ -542,18 +545,13 @@ def attach_preview(ctx, etype: str, actor_empty: bpy.types.Object) -> bool:
         _apply_db_display(etype, actor_empty, [dup])
         return True
 
-    if not glb_rel:
+    if not glb_rels:
         return False  # etype has no GLB (lightning-mole, ice-cube, etc.)
 
-    # Normalise to list so double-lurker and singles use the same loop
-    if isinstance(glb_rel, str):
-        glb_rels = [glb_rel]
-    else:
-        glb_rels = list(glb_rel)
-
+    # (a list: double-lurker's two models, or a game model + a custom one)
     meshes = []
-    for rel in glb_rels:
-        glb_path  = _glb_path(rel)
+    for rel, custom in glb_rels:
+        glb_path  = _custom_glb_path(rel) if custom else _glb_path(rel)
         mesh_name = Path(rel).stem  # e.g. "babak-lod0-mg"
 
         mesh_obj = _reuse_or_import(ctx, glb_path, mesh_name)
@@ -694,19 +692,15 @@ def attach_waypoint_preview(ctx, etype: str, waypoint_empty: bpy.types.Object) -
 
     Returns True if a preview was attached.
     """
-    from .data import ENTITY_DEFS
+    from . import db as _db
 
-    info    = ENTITY_DEFS.get(etype, {})
-    glb_rel = info.get("glb")
-
-    if not glb_rel:
+    # the actor's first preview model (double-lurker has two GLBs; a DB "custom_glb": under custom_assets)
+    glbs = _db.preview_glbs(etype)
+    if not glbs:
         return False
+    glb_rel, custom = glbs[0]
 
-    # Normalise to list (double-lurker has two GLBs; only take the first for waypoints)
-    if isinstance(glb_rel, list):
-        glb_rel = glb_rel[0]
-
-    glb_path  = _glb_path(glb_rel)
+    glb_path  = _custom_glb_path(glb_rel) if custom else _glb_path(glb_rel)
     mesh_name = Path(glb_rel).stem + "_wp_ghost"  # distinct name so mesh data is separate
 
     # --- Reuse existing ghost mesh data if already in bpy.data.meshes ---
@@ -1029,6 +1023,58 @@ def _is_any_preview(obj) -> bool:
     return bool(obj.get(_PREVIEW_PROP) or obj.get(_WAYPOINT_PREVIEW_PROP))
 
 
+CUSTOM_PREVIEW_PREFIX = "PREVIEW_"
+
+
+def custom_preview_name(actor_name: str) -> str:
+    """The name of a custom actor's preview (the collection instance on its ACTOR_ empty): PREVIEW_<actor name>.
+    Never ACTOR_...: an empty with that name passed for a placed actor (pickers, volume links)."""
+    return CUSTOM_PREVIEW_PREFIX + actor_name
+
+
+def is_custom_preview(o) -> bool:
+    """A custom actor's preview: the collection instance empty on its actor."""
+    return (o is not None and o.type == "EMPTY" and o.instance_type == "COLLECTION" and bool(o.get(_PREVIEW_PROP))
+            and o.parent is not None)
+
+
+def migrate_custom_preview_names() -> int:
+    """Files saved before custom previews were named PREVIEW_<actor>: their previews were <actor>_preview, which the
+    add-on's name checks took for a placed actor (a VOL_ mesh or an entity link could be given to it, and the export
+    then missed the actor's own volume). Renamed, and the VOL_ links / entity links naming one given to its actor.
+    Returns how many were renamed."""
+    old = {}
+    for o in bpy.data.objects:
+        if o.library is None and is_custom_preview(o) and o.name.startswith("ACTOR_"):
+            old[o.name] = o
+    if not old:
+        return 0
+    for o in old.values():
+        o.name = custom_preview_name(o.parent.name)
+    # links naming an old preview -> its actor (an unambiguous fix: the preview is never an entity)
+    owner = {name: o.parent.name for name, o in old.items()}
+    from .export.volumes import _vol_links, _rename_vol_for_links
+    for v in bpy.data.objects:
+        if v.library is not None:
+            continue
+        if v.type == "MESH" and v.name.startswith("VOL_"):
+            hit = False
+            for e in _vol_links(v) or ():
+                t = owner.get(e.target_name)
+                if t is not None:
+                    e.target_name = t
+                    hit = True
+            if hit:
+                _rename_vol_for_links(v)
+                print(f"[OpenGOAL] {v.name}: its link to an actor's preview now goes to the actor")
+        for e in getattr(v, "og_actor_links", ()) or ():
+            t = owner.get(getattr(e, "target_name", ""))
+            if t is not None:
+                e.target_name = t
+                print(f"[OpenGOAL] {v.name}: its entity link to an actor's preview now goes to the actor")
+    return len(old)
+
+
 def remove_preview(actor_empty: bpy.types.Object) -> None:
     """Remove all preview mesh children from the given ACTOR or WAYPOINT empty."""
     children = [c for c in actor_empty.children if _is_any_preview(c)]
@@ -1118,6 +1164,12 @@ def _subscribe_snap(*_args):
                 o.hide_select = False
     except AttributeError:
         pass
+    try:
+        migrate_custom_preview_names()     # (custom previews of older files: <actor>_preview -> PREVIEW_<actor>)
+    except AttributeError:
+        pass
+    except Exception as e:
+        print(f"[OpenGOAL] custom preview names: {type(e).__name__}: {e}")
     bpy.msgbus.subscribe_rna(key=(bpy.types.ToolSettings, "use_snap"), owner=_SNAP_OWNER, args=(),
                              notify=_on_snap_toggle)
 
