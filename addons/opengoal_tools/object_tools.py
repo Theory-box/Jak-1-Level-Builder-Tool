@@ -356,36 +356,54 @@ def _copy_struct(a, b):
             log(f"convert: {k} not copied: {e}")
 
 
-def _copy_rna_props(src, new):
-    """The addon's og_* properties registered on Object, src -> new.
-    Returns their names."""
+def _same(a, b):
+    """a == b for plain property values (anything not comparable: False, so it's set)."""
+    try:
+        return bool(a == b) if isinstance(a, (str, int, float, bool)) or a is None or isinstance(a, bpy.types.ID) \
+            else False
+    except Exception:
+        return False
+
+
+def _og_object_props():
+    """The add-on's og_* properties registered on Object (not the og_preview ones)."""
+    return [p for p in bpy.types.Object.bl_rna.properties
+            if p.identifier.startswith("og_") and not p.identifier.startswith("og_preview")]
+
+
+def _copy_rna_props(src, new, props=None):
+    """The addon's og_* properties registered on Object, src -> new (props: _og_object_props(), worked out once
+    by a caller converting many objects). Returns their names."""
     done = set()
-    for p in bpy.types.Object.bl_rna.properties:
+    for p in (_og_object_props() if props is None else props):
         k = p.identifier
-        if not k.startswith("og_") or k.startswith("og_preview"):
-            continue
         done.add(k)
         try:
             if p.type == "COLLECTION":
-                dst = getattr(new, k)
+                dst, items = getattr(new, k), getattr(src, k)
+                if not len(items) and not len(dst):
+                    continue                   # (most of them: nothing to copy)
                 dst.clear()
-                for it in getattr(src, k):
+                for it in items:
                     _copy_struct(it, dst.add())
             elif p.type == "POINTER" and isinstance(getattr(src, k), bpy.types.PropertyGroup):
                 _copy_struct(getattr(src, k), getattr(new, k))
             elif not p.is_readonly:
-                setattr(new, k, getattr(src, k))
+                v = getattr(src, k)
+                if _same(getattr(new, k), v):
+                    continue                   # (no update callback run for a value it already has)
+                setattr(new, k, v)
         except (AttributeError, TypeError, ValueError) as e:
             log(f"convert: {k} not copied: {e}")
     return done
 
 
-def _repoint(old, new):
-    """Links / name references to `old` point at `new` (volume links, actor
-    links, string properties holding the name, custom lump rows; its helpers,
-    waypoints, path curves and movie positions take the new name: actor_rename)."""
+def _repoint(mapping):
+    """Links / name references to each old name ({old: new}) point at the new one (volume links, actor
+    links, string properties holding the name, custom lump rows; helpers, waypoints, path curves and movie
+    positions take the new name: actor_rename). One pass over the file for all of them."""
     from .actor_rename import apply_renames
-    apply_renames({old: new})
+    apply_renames(mapping)
 
 
 CONVERT_MODES = [("ACTORS", "Actors only", "Convert the selected actors"),
@@ -465,50 +483,73 @@ still apply are kept, previews updated. "All objects" deletes the converted mesh
         if not objs:
             self.report({"WARNING"}, "Nothing to convert in the selection")
             return {"CANCELLED"}
-        from .model_preview import _is_any_preview
-        props = ctx.scene.og_props
-        cursor = ctx.scene.cursor.location.copy()
-        old_type = props.entity_type
-        new_objs = []
-        try:
-            for src in objs:
-                old = src.name
-                for o in list(ctx.selected_objects):
-                    o.select_set(False)        # spawn links what's selected (auto-connect)
-                ctx.scene.cursor.location = src.matrix_world.translation
-                props.entity_type = etype
-                bpy.ops.og.spawn_entity()
-                new = ctx.view_layer.objects.active
-                new.rotation_euler = src.matrix_world.to_euler()
-                # the addon's registered properties (links, paths, nav-mesh, path
-                # mode, lump rows ...) copied as properties; the plain custom ones below
-                rna = _copy_rna_props(src, new)
-                keep = {k: _plain(src[k]) for k in src.keys()
-                        if k not in ("_RNA_UI", _actor_rename.STAMP) and not k.startswith("og_preview") and k not in rna}
-                for k, v in keep.items():
-                    try:
-                        new[k] = v
-                    except (TypeError, ValueError) as e:
-                        log(f"convert: {old}.{k} not copied: {e}")
-                _repoint(old, new.name)
-                for c in [c for c in src.children if _is_any_preview(c)]:
-                    bpy.data.objects.remove(c, do_unlink=True)
-                for c in list(src.children):   # (other children stay where they are)
-                    mw = c.matrix_world.copy()
-                    c.parent = src.parent
-                    c.matrix_world = mw
-                bpy.data.objects.remove(src, do_unlink=True)
-                new_objs.append(new)
-        finally:
-            ctx.scene.cursor.location = cursor
-            try:
-                props.entity_type = old_type
-            except TypeError:
-                pass
-        for o in new_objs:
-            o.select_set(True)
+        new_objs = convert_objects(ctx, objs, etype)
         self.report({"INFO"}, f"Converted {len(new_objs)} to {target_label(etype)}")
         return {"FINISHED"}
+
+
+def convert_objects(ctx, objs, etype):
+    """objs replaced by new actors of etype (named as if spawned, the Spawn panel's variant): same position,
+    rotation and scale, the properties that still apply copied, references repointed. The expensive steps run
+    once for the whole list: the actors are made directly (no Add Entity operator call per object: no undo /
+    selection / auto-connect work each time), the links follow in one pass over the file, the sources go in one
+    batch delete (each single delete scans the whole file). Returns the new actors (selected, the last active)."""
+    from .model_preview import _is_any_preview
+    from .operators.spawn import make_actor
+    from .spawn_items import get_selected_spawn_item
+    props = ctx.scene.og_props
+    # the Spawn panel's variant when its highlighted item is the target type (its list is that item's variants:
+    # another type's variant id would be wrong here)
+    variant = variant_sub = None
+    item = get_selected_spawn_item(ctx.scene)
+    if item is not None and (getattr(item, "etype", None) or getattr(item, "variant_etype", None)) == etype:
+        sv = getattr(props, "spawn_variant", "")
+        ss = getattr(props, "spawn_variant_sub", "")
+        variant = sv if sv and sv != "NONE" else None
+        variant_sub = ss if ss and ss != "NONE" else None
+    og_props = _og_object_props()
+    skip_keys = ("_RNA_UI", _actor_rename.STAMP)
+    mapping, new_objs = {}, []
+    for src in objs:
+        old = src.name
+        loc, rot, scale = src.matrix_world.decompose()
+        new = make_actor(ctx, etype, loc, variant=variant, variant_sub=variant_sub)
+        mode = new.rotation_mode if new.rotation_mode in ("XYZ", "XZY", "YXZ", "YZX", "ZXY", "ZYX") else "XYZ"
+        new.rotation_euler = rot.to_euler(mode)
+        new.scale = scale                      # (kept like the position and rotation)
+        new.pop("_og_no_preview", None)
+        # the addon's registered properties (links, paths, nav-mesh, path
+        # mode, lump rows ...) copied as properties; the plain custom ones below
+        rna = _copy_rna_props(src, new, og_props)
+        for k in src.keys():
+            if k in skip_keys or k.startswith("og_preview") or k in rna:
+                continue
+            try:
+                new[k] = _plain(src[k])
+            except (TypeError, ValueError) as e:
+                log(f"convert: {old}.{k} not copied: {e}")
+        mapping[old] = new.name
+        new_objs.append(new)
+    # the sources go (their previews with them; other children stay where they are), then the links follow
+    gone = []
+    for src in objs:
+        for c in list(src.children):
+            if _is_any_preview(c):
+                gone.append(c)
+                continue
+            mw = c.matrix_world.copy()
+            c.parent = src.parent
+            c.matrix_world = mw
+        gone.append(src)
+    bpy.data.batch_remove(gone)
+    _repoint(mapping)
+    for o in list(ctx.selected_objects):
+        o.select_set(False)
+    for o in new_objs:
+        o.select_set(True)
+    if new_objs:
+        ctx.view_layer.objects.active = new_objs[-1]
+    return new_objs
 
 
 class OGExportDefsSettings(bpy.types.PropertyGroup):
