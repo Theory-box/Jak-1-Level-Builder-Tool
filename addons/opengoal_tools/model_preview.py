@@ -143,6 +143,22 @@ def _import_glb(ctx, glb_path: Path, preview: bool = False) -> list:
     return [o for o in bpy.data.objects if o not in before]
 
 
+def _collision_mesh(obj) -> bool:
+    """A custom model's collision mesh (OpenGOAL extras, on the object, its mesh or its materials):
+    set_collision on without ignore, or set_invisible. The visual meshes have ignore on or set_collision off."""
+    srcs = [obj, obj.data] + [m for m in getattr(obj.data, "materials", []) if m is not None]
+    def on(key):
+        for s in srcs:
+            try:
+                v = s.get(key)
+            except Exception:
+                v = None
+            if v is not None:
+                return bool(v)
+        return False
+    return on("set_invisible") or (on("set_collision") and not on("ignore"))
+
+
 def _strip_and_keep_mesh(new_objs: list, glb_stem: str = "") -> bpy.types.Object | None:
     """From the newly imported objects, keep the primary mesh (matched by GLB stem name).
     Removes the armature modifier, deletes the armature and all other stray objects
@@ -152,9 +168,10 @@ def _strip_and_keep_mesh(new_objs: list, glb_stem: str = "") -> bpy.types.Object
 
     # Pick the mesh whose base name matches the GLB stem.
     # Fall back to any non-Icosphere mesh if no exact match found.
-    for obj in new_objs:
-        if obj.type != "MESH":
-            continue
+    # Custom models: their collision meshes are skipped when the GLB has a visual one.
+    meshes = [o for o in new_objs if o.type == "MESH"]
+    visual = [o for o in meshes if not _collision_mesh(o)]
+    for obj in (visual or meshes):
         obj_base = obj.name.split(".")[0]
         if glb_stem and obj_base == glb_stem:
             mesh_obj = obj
@@ -246,8 +263,12 @@ def _src_key(glb_path):
         st = Path(glb_path).stat()
     except (OSError, TypeError):
         return None
-    return f"{Path(glb_path).stem}-{st.st_size}-{st.st_mtime_ns}"
+    return f"{Path(glb_path).stem}-{st.st_size}-{st.st_mtime_ns}{_custom_tag(glb_path)}"
 
+
+def _custom_tag(glb_path):
+    """(custom_assets models) "-v2": loaded again since the preview skips their collision meshes."""
+    return "-v2" if "custom_assets" in Path(glb_path).parts else ""
 
 
 def _tag_src(obj, src):
@@ -292,7 +313,7 @@ def _cache_file(glb_path: Path):
         st = glb_path.stat()
     except OSError:
         return None
-    return d / f"{glb_path.stem}-{st.st_size}-{st.st_mtime_ns}.blend"
+    return d / f"{glb_path.stem}-{st.st_size}-{st.st_mtime_ns}{_custom_tag(glb_path)}.blend"
 
 
 def _load_cached(path, mesh_name):
