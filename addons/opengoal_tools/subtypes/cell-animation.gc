@@ -12,7 +12,9 @@
 ;;   'trigger-cell <task>: plays with that task's cell (an actor whose Cell animation is
 ;;   "Cell animation actor": the race ring's last ring ...; that actor puts an uncollected
 ;;   cell back itself).
-;;   'busy? answers #t while playing (the actor that triggered it can wait for the end).
+;;   'busy? answers #t while playing (the actor that triggered it can wait for the end): busy
+;;     is set by the trigger itself, as another process's go only runs on this one's next run.
+;;   'trigger-cell while playing answers #f (lt-cell-play-start: the caller gives its own cell).
 (define-extern lt-cell-play-spawn (function process-drawable entity-actor game-task handle))
 (define-extern lt-cell-play-respawn (function process-drawable int game-task handle))
 
@@ -21,6 +23,7 @@
    (dist      float)
    (delay     float)
    (task      uint32)
+   (busy      symbol)
    (trig-vol  vol-control))
   (:states
     __TYPE__-idle
@@ -45,19 +48,24 @@
     (behavior ((proc process) (argc int) (message symbol) (block event-message-block))
       (case message
         (('trigger)
-         (set! (-> self task) (__TYPE__-own-task self))
-         (go __TYPE__-play)
-         #t)
+         (when (not (-> self busy))                ;; (not twice before the go runs)
+           (set! (-> self task) (__TYPE__-own-task self))
+           (set! (-> self busy) #t)
+           (go __TYPE__-play)
+           #t))
         (('trigger-cell)
-         (set! (-> self task) (the-as uint (-> block param 0)))
-         (go __TYPE__-play)
-         #t)
-        (('busy?) #f)))
+         (when (not (-> self busy))
+           (set! (-> self task) (the-as uint (-> block param 0)))
+           (set! (-> self busy) #t)
+           (go __TYPE__-play)
+           #t))
+        (('busy?) (-> self busy))))
   :code
     (behavior ()
       (loop
         (when (__TYPE__-ready? self)
           (set! (-> self task) (__TYPE__-own-task self))
+          (set! (-> self busy) #t)
           (go __TYPE__-play))
         (suspend))))
 
@@ -65,7 +73,7 @@
   :event
     (behavior ((proc process) (argc int) (message symbol) (block event-message-block))
       (case message
-        (('busy?) #t)))
+        (('busy?) (-> self busy))))         ;; ('trigger-cell: #f, already playing)
   :code
     (behavior ()
       (let ((start (current-time))                ;; Delay (Actor Settings)
@@ -87,6 +95,7 @@
          (let ((h (lt-cell-play-spawn self (-> self entity) (the-as game-task (-> self task)))))
            (while (handle->process h)
              (suspend)))))
+      (set! (-> self busy) #f)
       (go __TYPE__-done)))
 
 (defstate __TYPE__-done (__TYPE__)
@@ -94,10 +103,12 @@
     (behavior ((proc process) (argc int) (message symbol) (block event-message-block))
       (case message
         (('trigger-cell)                     ;; another actor's cell: plays again
-         (set! (-> self task) (the-as uint (-> block param 0)))
-         (go __TYPE__-play)
-         #t)
-        (('busy?) #f)))
+         (when (not (-> self busy))
+           (set! (-> self task) (the-as uint (-> block param 0)))
+           (set! (-> self busy) #t)
+           (go __TYPE__-play)
+           #t))
+        (('busy?) (-> self busy))))
   :code
     (behavior ()
       (loop
@@ -111,6 +122,7 @@
   (set! (-> this dist) (res-lump-float arg0 'notice-dist :default 40960.0))
   (set! (-> this delay) (res-lump-float arg0 'delay))
   (set! (-> this task) (__TYPE__-own-task this))
+  (set! (-> this busy) #f)
   (set! (-> this trig-vol) (new 'process 'vol-control this))
   (let ((task (-> this entity extra perm task)))
     (cond

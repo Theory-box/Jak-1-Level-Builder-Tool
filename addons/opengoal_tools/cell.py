@@ -32,6 +32,7 @@ from __future__ import annotations
 import json
 import math
 import struct
+import threading
 
 import bpy
 from bpy.props import EnumProperty, FloatProperty, StringProperty
@@ -122,13 +123,21 @@ def game_point(v):
 # ── the custom actors (template "cell") ─────────────────────────────────────
 
 def _scenes(scene=None):
+    """The scene the Cell animation actors are looked up in: the given one, else the current one (the
+    level's: its export only builds this scene's custom actors, actors_export.level_models, so an actor of
+    another scene is not offered / checked either). Off the main thread (a level export in a thread: no
+    bpy.context) every scene, only for the lumps' cell-end."""
     if scene is not None:
         return [scene]
-    return list(bpy.data.scenes)            # (no bpy.context: a level export can run in a thread)
+    if threading.current_thread() is threading.main_thread():
+        sc = getattr(bpy.context, "scene", None)
+        if sc is not None:
+            return [sc]
+    return list(bpy.data.scenes)
 
 
 def actor(name, scene=None):
-    """The Cell animation custom actor of that name (this .blend), or None."""
+    """The Cell animation custom actor of that name (this scene, _scenes), or None."""
     from .custom_actors import clean
     for sc in _scenes(scene):
         for a in getattr(sc, "og_custom_actors", ()):
@@ -138,7 +147,7 @@ def actor(name, scene=None):
 
 
 def catalogue(scene=None) -> dict:
-    """{actor name: {"anims": [animation names], "label"}}: this .blend's Cell animation custom actors."""
+    """{actor name: {"anims": [animation names], "label"}}: this scene's Cell animation custom actors (_scenes)."""
     from .custom_actors import clean
     from .export.actors_export import anim_name
     out = {}
@@ -377,7 +386,7 @@ def draw(layout, o, field):
     cat = catalogue()
     if n and n not in cat:
         r = box.row(); r.alert = True
-        r.label(text=f"No Cell animation actor '{n}' in this .blend", icon="ERROR")
+        r.label(text=f"No Cell animation actor '{n}' in this scene", icon="ERROR")
     elif n and an not in cat[n]["anims"]:
         r = box.row(); r.alert = True
         r.label(text=f"'{n}' has no exported animation '{an}'", icon="ERROR")
@@ -1052,10 +1061,12 @@ def measure_ends(scene, a):
     frame = scene.frame_current
     tweak = ad.use_tweak_mode
     act, slot = ad.action, getattr(ad, "action_slot", None)
+    stash = stash_slot = None
     out = {}
     try:
         if tweak:
             ad.use_tweak_mode = False
+            stash, stash_slot = ad.action, getattr(ad, "action_slot", None)   # (the active action under the tweak)
         if ad.action is not None:
             ad.action = None
         for x, t in tr:
@@ -1065,10 +1076,13 @@ def measure_ends(scene, a):
             out[anim_name(x)] = game_point(arm.pose.bones["main"].head)
             t.is_solo = False
     finally:
-        for t in ad.nla_tracks:
-            t.is_solo = solo.get(t.name, False)
+        CA.restore_solo(ad, solo)
         try:
             if tweak:
+                if stash is not None and ad.action is None:      # (re-entering stashes ad.action again)
+                    ad.action = stash
+                    if stash_slot is not None and getattr(ad, "action_slot", stash_slot) != stash_slot:
+                        ad.action_slot = stash_slot
                 ad.use_tweak_mode = True
             elif act is not None and ad.action is None:
                 ad.action = act
