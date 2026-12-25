@@ -30,6 +30,27 @@ from ..audit import run_audit
 
 # ─── Module constants (rescued from the original panels.py) ────────────────
 _INC_PARSED = {}                         # the include text's last parse (key: name + text hash)
+_FOREIGN_CACHE: dict = {}                # level name -> (time, [files the add-on didn't write in its goal_src folder])
+
+
+def _draw_foreign_folder(layout, name):
+    """goal_src/jak1/levels/<name>/ holds files the add-on didn't write (a game folder such as test-zone after a
+    rename in the panel, or the user's own code): Remove Level keeps them. The disk is read at most every 2 s."""
+    import time
+    hit = _FOREIGN_CACHE.get(name)
+    if hit is None or time.monotonic() - hit[0] > 2.0:
+        try:
+            from ..export.levels import foreign_level_files
+            files = foreign_level_files(name)
+        except Exception:
+            files = []
+        _FOREIGN_CACHE.clear()
+        hit = _FOREIGN_CACHE[name] = (time.monotonic(), files)
+    if hit[1]:
+        w = layout.column(align=True); w.scale_y = 0.8
+        more = f" (+{len(hit[1]) - 1} more)" if len(hit[1]) > 1 else ""
+        w.label(text=f"goal_src/jak1/levels/{name}/ has files the add-on didn't write:", icon="INFO")
+        w.label(text=f"{hit[1][0].name}{more} (Remove Level keeps them)", icon="BLANK1")
 
 _AUDIT_ICONS = {
     "ERROR":   "ERROR",
@@ -287,6 +308,9 @@ class OG_PT_LevelSettings(Panel):
             body.prop(props, "base_id")
             from ..actor_ids import draw_note as _draw_aid_note
             _draw_aid_note(body, ctx.scene, col)            # (ids in the game's own range: + Move to a free range)
+            from ..actor_ids import draw_overlap_note as _draw_overlap
+            _draw_overlap(body, ctx.scene, col)             # (ids shared with another level: + Move to a free range)
+            _draw_foreign_folder(body, name)
             body.prop(props, "actor_name_nick")
             ch, cb = body.panel("og_lvl_commands", default_closed=True)
             ch.label(text="Commands", icon="CONSOLE")

@@ -14,7 +14,7 @@
 # ---------------------------------------------------------------------------
 from __future__ import annotations
 
-from .export.fileio import atomic_write, write_text_keep
+from .export.fileio import atomic_write, write_text_keep, rewrite
 
 import re
 import bpy
@@ -140,37 +140,35 @@ def apply(scene):
             p = root.joinpath(*parts)
             if not p.exists():
                 continue
-            raw = p.read_bytes()
-            crlf = b"\r\n" in raw
-            txt = raw.decode("utf-8").replace("\r\n", "\n")
             # The line with any value, the rest of the line, and our tag at its end
             # (the tag goes after the whole line: closing parens may follow).
             # Changed only when it holds the vanilla value or carries our tag;
             # each key has its own tag so two settings on the same kind of line
-            # stay apart.
+            # stay apart (a line with another key's tag is that key's, even when
+            # its value is this key's vanilla one).
             tag = f"{_TAG} {key}"
             tag_rx = re.escape(_TAG) + rf" {re.escape(key)}:"
             head, tail = pattern.split(vanilla, 1)
             rx = re.compile(head + f"({_VALUE_RX})" + tail + r"([^\n]*?)" + rf"([ \t]*{tag_rx}[^\n]*)?$",
                             re.M)
 
-            def repl(m):
+            def repl(m, value=value, vanilla=vanilla, tag=tag):
                 g1, cur, g2, rest, old_tag = m.groups()
-                if old_tag is None and cur != vanilla:
+                if old_tag is None and (cur != vanilla or _TAG in rest):
                     return m.group(0)                   # someone else's line
                 if value:
                     return f'{g1}{_gc_string(value)}{g2}{rest} {tag}: was "{vanilla}"'
                 return f"{g1}{vanilla}{g2}{rest}"
-            new, n = rx.subn(repl, txt)
-            if not n:
+            found = [0]
+
+            def fn(txt, rx=rx, repl=repl, found=found):
+                new, found[0] = rx.subn(repl, txt)
+                return new
+            # (fileio.rewrite: under the file's lock, a non-UTF-8 byte kept, the file's own line ends)
+            if rewrite(p, fn):
+                changed.append(p.name)
+            elif not found[0]:
                 log(f"WARNING: {p.name}: the {key} line wasn't found (game version?)")
-                continue
-            if new == txt:
-                continue
-            if crlf:
-                new = new.replace("\n", "\r\n")
-            atomic_write(p, new.encode("utf-8"))
-            changed.append(p.name)
     if changed:
         log(f"Project settings written: {', '.join(changed)}")
     return changed

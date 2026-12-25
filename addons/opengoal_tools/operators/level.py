@@ -75,7 +75,15 @@ def _vanilla_level_names():
     """The game's level names (a custom level with one would replace its level-info entry)."""
     from .. import db
     # (and "lt": the add-on's shared files / types are lt-<name>, a level's types <level>-<name>)
-    return set(db.DB.get("TextureSlots", {})) | {"title", "intro", "demo", "halfpipe", "default-level", "lt"}
+    # ("common": goal_src/jak1/levels/common/ is the game's shared level code, not a level)
+    return set(db.DB.get("TextureSlots", {})) | {"title", "intro", "demo", "halfpipe", "default-level", "lt"} | _GAME_FOLDERS
+
+
+# the game's own goal_src/jak1/levels/ folders (Remove Level would mix with / delete their code)
+_GAME_FOLDERS = frozenset((
+    "beach", "citadel", "common", "darkcave", "demo", "finalboss", "firecanyon", "flut_common", "intro", "jungle",
+    "jungleb", "lavatube", "maincave", "misty", "ogre", "racer_common", "robocave", "rolling", "snow", "sunken",
+    "swamp", "test-zone", "title", "training", "village1", "village2", "village3", "village_common"))
 
 
 def _validate_level(op, scene, raw_name, index, nick, exclude=None):
@@ -108,6 +116,19 @@ def _validate_level(op, scene, raw_name, index, nick, exclude=None):
         op.report({"ERROR"}, err)
         return None
     return name, nick
+
+
+def _warn_ranges(op, scene, col):
+    """After a Base Actor ID is set: a warning when the level's actor id range overlaps another level's (this .blend's
+    or the project's). The value stays (Level Settings shows the warning and Move to a free range)."""
+    try:
+        from ..actor_ids import range_warnings
+        w = range_warnings(scene, col)
+    except Exception:
+        return
+    if w:
+        op.report({"WARNING"}, f"Level '{level_name(col)}': " + "; ".join(w))
+        log(f"[collections] WARNING: {level_name(col)}: " + "; ".join(w))
 
 
 def _init_level_col(ctx, col, name, base_id, index, nick, texture_source):
@@ -186,6 +207,7 @@ class OG_OT_CreateLevel(Operator):
 
         self.report({"INFO"}, f"Created level '{name}' (base ID {self.base_id}, index {self.level_index}, nick '{nick_clean}')")
         log(f"[collections] Created level collection '{name}' base_id={self.base_id} index={self.level_index} nick={nick_clean}")
+        _warn_ranges(self, ctx.scene, col)
         return {"FINISHED"}
 
 class OG_OT_AssignCollectionAsLevel(Operator):
@@ -516,6 +538,7 @@ class OG_OT_EditLevel(Operator):
         # Update active_level reference since collection name changed
         ctx.scene.og_props.active_level = col.name
         self.report({"INFO"}, f"Level updated: '{name}' (ID {self.base_id}, index {self.level_index}, nick '{nick_clean}')")
+        _warn_ranges(self, ctx.scene, col)
         return {"FINISHED"}
 
 

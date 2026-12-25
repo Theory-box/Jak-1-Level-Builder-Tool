@@ -10,7 +10,7 @@ from .fileio import atomic_write, write_text_keep, read_text as _read_text
 
 import bpy, os, re, json, math, mathutils
 from .. import boundary_viz as _bviz
-from .fileio import write_if_changed, same_on_disk
+from .fileio import write_if_changed, same_on_disk, FileLock, decode as _decode, encode as _encode
 from pathlib import Path
 from ..data import MOOD_FUNC_OVERRIDES, GLOBAL_TPAGE_GOS
 from ..collections import _get_level_prop, _level_objects, _active_level_col
@@ -966,28 +966,36 @@ def patch_level_info(name, spawns, scene=None):
              f"       :run-packages '()\n"
              f"       :wait-for-load {_wait_load}))\n"
              f"\n(cons! *level-load-list* '{name})\n")
-    txt = _read_text(p)
     from ..export_filter import allowed as _allowed
     _keep_settings, _keep_cps = _allowed("level_settings", scene), _allowed("checkpoints", scene)
     if not (_keep_settings or _keep_cps):
         return
-    if not (_keep_settings and _keep_cps):
-        # one part filtered: that part comes from the level's current entry
-        _old = level_info_re(name).search(txt)
-        if _old:
-            _cont = re.compile(r":continues\n.*?\n       :tasks", re.DOTALL)
-            _old_c = _cont.search(_old.group(0)).group(0)
-            if _keep_settings:                       # new settings, old checkpoints
-                block = _cont.sub(lambda m: _old_c, block, count=1)
-            else:                                    # old settings, new checkpoints
-                _new_c = _cont.search(block).group(0)
-                block = _cont.sub(lambda m: _new_c, _old.group(0), count=1)
-    _bad = goal_balanced(block)
-    if _bad:
-        raise RuntimeError(f"level-info.gc entry of '{name}' not written: {_bad} (Level Settings: load commands, "
-                           "checkpoint commands / flags, ocean / mood names you typed)")
-    new_txt = place_level_info(txt, name, block)
-    write_if_changed(p, new_txt, wrote="Patched level-info.gc", skipped="Skipped level-info.gc (unchanged)")
+    # (read-change-write under the file's lock: two Blenders exporting at once don't lose each other's entries;
+    # read_text / write_if_changed: a non-UTF-8 byte kept, the file's own line ends)
+    with FileLock(p):
+        txt = _read_text(p)
+        if not (_keep_settings and _keep_cps):
+            # one part filtered: that part comes from the level's current entry
+            _old = level_info_re(name).search(txt)
+            if _old:
+                _cont = re.compile(r":continues\n.*?\n       :tasks", re.DOTALL)
+                _old_m = _cont.search(_old.group(0))
+                if _old_m is None:
+                    # (an entry in another format: hand-edited, an older version's, another tool's)
+                    log(f"WARNING: level-info.gc: the current entry of '{name}' isn't in the add-on's format: "
+                        "the whole new entry is written (the filtered-out part too)")
+                elif _keep_settings:                 # new settings, old checkpoints
+                    _old_c = _old_m.group(0)
+                    block = _cont.sub(lambda m: _old_c, block, count=1)
+                else:                                # old settings, new checkpoints
+                    _new_c = _cont.search(block).group(0)
+                    block = _cont.sub(lambda m: _new_c, _old.group(0), count=1)
+        _bad = goal_balanced(block)
+        if _bad:
+            raise RuntimeError(f"level-info.gc entry of '{name}' not written: {_bad} (Level Settings: load commands, "
+                               "checkpoint commands / flags, ocean / mood names you typed)")
+        new_txt = place_level_info(txt, name, block)
+        write_if_changed(p, new_txt, wrote="Patched level-info.gc", skipped="Skipped level-info.gc (unchanged)")
 
 
 # ---------------------------------------------------------------------------
@@ -1008,14 +1016,33 @@ def _lb_cmd_form(cmd, lev0, lev1, disp, name, level):
     """Return the GOAL (cmd a1 a2) form for a boundary direction, or None.
 
     Level args are emitted as BARE symbols (the macro quotes the whole list).
-    "self" -> this level, ""/"none" -> #f.
+    "self" -> this level, ""/"none" -> #f. A name that isn't a GOAL symbol (spaces, brackets, quotes: the
+    level_settings.goal_symbol_ok check the ocean name uses): the command is skipped with a warning (it would
+    break the shared load-boundary-data.gc).
     """
+    try:
+        return _lb_cmd_form_checked(cmd, lev0, lev1, disp, name, level)
+    except _NotSymbol as e:
+        log(f"WARNING: load boundary of '{level}': '{e}' isn't a level name (no spaces, brackets or quotes): "
+            f"its {(cmd or '').strip()} command is skipped (not written)")
+        return None
+
+
+class _NotSymbol(Exception):
+    pass
+
+
+def _lb_cmd_form_checked(cmd, lev0, lev1, disp, name, level):
+    from ..level_settings import goal_symbol_ok
+
     def _sym(v):
         v = (v or "").strip()
         if v in ("", "none", "#f"):
             return "#f"
         if v == "self":
             return level
+        if not goal_symbol_ok(v):
+            raise _NotSymbol(v)
         return v
     cmd = (cmd or "none").strip()
     if cmd in ("", "none", "invalid"):
@@ -1025,6 +1052,8 @@ def _lb_cmd_form(cmd, lev0, lev1, disp, name, level):
     if cmd == "display":
         d = (disp or "").strip()
         d = "#f" if d in ("", "off", "#f") else d           # display / display-no-wait
+        if not goal_symbol_ok(d):
+            raise _NotSymbol(d)
         return f"(display {_sym(lev0)} {d})"
     if cmd == "vis":
         # (the level's own vis nickname: its override too)
@@ -1103,6 +1132,14 @@ def patch_load_boundaries(name, boundaries, scene=None):
     if not p.exists():
         log(f"WARNING: {p} not found — skipping load boundaries")
         return
+    # (read-change-write under the file's lock: two Blenders exporting at once don't lose each other's blocks)
+    with FileLock(p):
+        return _patch_load_boundaries_locked(p, name, boundaries)
+
+
+def _patch_load_boundaries_locked(p, name, boundaries):
+    """patch_load_boundaries' read-change-write (the caller holds the file's lock; read_text / write_if_changed:
+    a non-UTF-8 byte kept, the file's own line ends)."""
     txt = _read_text(p)
 
     begin = _LB_BEGIN.format(n=name)
@@ -1158,9 +1195,18 @@ def patch_game_gp(name, code_deps=None, scene=None):
         return None
     p = _game_gp()
     if not p.exists(): log(f"WARNING: {p} not found"); return
+    # (read-change-write under game.gp's lock, like its other writers: two Blenders exporting at once don't lose
+    # each other's lines)
+    with FileLock(p):
+        return _patch_game_gp_locked(p, name, code_deps, scene)
+
+
+def _patch_game_gp_locked(p, name, code_deps, scene):
+    """patch_game_gp's read-change-write (the caller holds game.gp's lock). A byte that isn't UTF-8 (a mod's
+    comment saved in another encoding) is kept (fileio.decode / encode), the file's own line ends too."""
     raw  = p.read_bytes()
     crlf = b"\r\n" in raw
-    txt  = raw.decode("utf-8").replace("\r\n", "\n")
+    txt  = _decode(raw, p).replace("\r\n", "\n")
     nick = _effective_nick(scene, name)
     dgo  = f"{nick.upper()}.DGO"
 
@@ -1239,9 +1285,9 @@ def patch_game_gp(name, code_deps=None, scene=None):
     if crlf:
         txt = txt.replace("\n", "\r\n")
     # (mi) goes by file times: an unchanged game.gp must not be rewritten
-    if txt.encode("utf-8") == raw:
+    if _encode(txt) == raw:
         log("game.gp already correct"); return
-    atomic_write(p, txt.encode("utf-8"))
+    atomic_write(p, _encode(txt))
     log(f"Patched game.gp  (extra goal-src: {[gc for _,gc,_ in (code_deps or []) if gc is not None]})")
 
 def export_glb(ctx, name, glb=True):

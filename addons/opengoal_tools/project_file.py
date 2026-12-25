@@ -235,7 +235,7 @@ def blend_section(scene, sec=None):
     return sec
 
 
-def level_record(scene, name, actors=(), spawns=(), boundaries=(), navmesh=(), code=None):
+def level_record(scene, name, actors=(), spawns=(), boundaries=(), navmesh=(), code=None, aid_count=None):
     """A level's record from its export (index, nick, actor ids, checkpoints, load boundaries, the levels they
     load ("neighbours", "load_pairs": particles_export.level_neighbours), the code files its DGO loads ("code":
     shared_code.actors_code), nav-mesh actors, its folders)."""
@@ -251,7 +251,8 @@ def level_record(scene, name, actors=(), spawns=(), boundaries=(), navmesh=(), c
         nb, pairs = [], []
     return {"index": int(col.get("og_level_index", 100)) if col is not None else 100,
             "nick": _resolve_vis_nick(col) if col is not None else "",
-            "base_aid": base, "aid_count": len(actors),
+            # (aid_count: every id the export gives out, with Always Include actors and built-in cameras)
+            "base_aid": base, "aid_count": int(aid_count) if aid_count is not None else len(actors),
             "continue_points": [s.get("name") for s in spawns if isinstance(s, dict) and s.get("name")],
             "load_boundaries": len(boundaries),
             "neighbours": nb,
@@ -906,9 +907,11 @@ def _others_safe(scene):
     return v
 
 
-def conflicts(scene, name, index, nick, base, count):
+def conflicts(scene, name, index, nick, base, count, this_blend=False):
     """What a level of this .blend clashes with in the rest of the project (other .blends' sections and
-    the user section): its name, level index, vis nickname, actor ids. [text] (empty: none)."""
+    the user section): its name, level index, vis nickname, actor ids. [text] (empty: none). this_blend: also
+    the actor id ranges of this .blend's other levels (actor_ids.blend_overlaps; the export only warns about those:
+    an older .blend's levels keep their ids)."""
     u = _others_safe(scene)
     out = []
     if name in u["levels"]:
@@ -922,6 +925,9 @@ def conflicts(scene, name, index, nick, base, count):
             out.append(f"actor ids {base + 1}-{base + max(count, 1)} overlap level '{ln}'s ({b + 1}-{b + max(n, 1)}): "
                        "change Base Actor ID")
             break
+    if this_blend:
+        from .actor_ids import blend_overlaps
+        out += blend_overlaps(scene, name, base, count)
     return out
 
 

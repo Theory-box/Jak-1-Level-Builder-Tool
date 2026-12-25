@@ -121,27 +121,59 @@ def mood_name(col):
     return m
 
 
+_SYMBOL_RX = r"[^\s()\"';]+"
+
+
+def goal_symbol_ok(v) -> bool:
+    """v can be written as a GOAL symbol (no spaces, brackets, quotes or ;): what goes into the shared files
+    (level-info.gc, load-boundary-data.gc) as 'name / name."""
+    import re as _re
+    return bool(v) and _re.fullmatch(_SYMBOL_RX, v) is not None
+
+
+def _not_symbol(what, v, used):
+    from .export.paths import log
+    log(f"WARNING: {what} '{v}' isn't a symbol (no spaces, brackets or quotes): not written, {used} used")
+
+
 def mood_value(col):
-    """level-info :mood symbol."""
+    """level-info :mood symbol (a custom name that isn't a GOAL symbol: village1's, with a warning)."""
     m = str(col.get("og_mood", "village1") or "village1") if col is not None else "village1"
     if m == "custom":
         v = col.og_level.mood_custom.strip().lstrip("'")
         if v.startswith("*"):
-            return f"'{v}"
-    return f"'*{mood_name(col)}-mood*"
+            if goal_symbol_ok(v):
+                return f"'{v}"
+            _not_symbol("Custom mood", v, "*village1-mood*")
+            return "'*village1-mood*"
+    v = mood_name(col)
+    if not goal_symbol_ok(v):
+        _not_symbol("Custom mood", v, "*village1-mood*")
+        return "'*village1-mood*"
+    return f"'*{v}-mood*"
 
 
 def mood_func_value(s, mood_default):
-    if s is None or s.mood_func == "AUTO":
+    """level-info :mood-func symbol (a custom name that isn't a GOAL symbol: skipped with a warning, the
+    default function used)."""
+    def _auto():
         # "Same as mood" with a custom mood: the game has no update-mood-<custom> (a crash at level load):
         # the game's default function
         from .data import MOOD_LEVELS
-        if mood_default not in {x[0] for x in MOOD_LEVELS} | {"village1"}:
+        if mood_default not in {x[0] for x in MOOD_LEVELS} | {"village1"} or not goal_symbol_ok(mood_default):
             return "'update-mood-default"
         return f"'update-mood-{mood_default}"
+    if s is None or s.mood_func == "AUTO":
+        return _auto()
     if s.mood_func == "CUSTOM":
         v = s.mood_func_custom.strip().lstrip("'")
-        return f"'{v}" if v else f"'update-mood-{mood_default}"
+        if v and not goal_symbol_ok(v):
+            out = _auto()
+            _not_symbol("Mood function", v, out.lstrip("'"))
+            return out
+        if v:
+            return f"'{v}"
+        return f"'update-mood-{mood_default}" if goal_symbol_ok(mood_default) else "'update-mood-default"
     return f"'update-mood-{s.mood_func}"
 
 
@@ -152,8 +184,7 @@ def ocean_value(s):
         return "'none"
     if s.ocean == "CUSTOM":
         v = s.ocean_custom.strip().lstrip("'")
-        import re as _re
-        if v and not _re.fullmatch(r"[^\s()\"';]+", v):
+        if v and not goal_symbol_ok(v):
             raise RuntimeError(f"Ocean name '{v}' isn't a symbol (no spaces, brackets or quotes): it goes into the "
                                "shared level-info.gc")
         return f"'{v}" if v else "#f"

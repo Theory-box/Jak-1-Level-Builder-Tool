@@ -52,11 +52,23 @@ def level_files_exist(name):
 
 def remove_level_files(name):
     """Delete a level's generated files (folders only when left empty) and its
-    build registrations. Returns log lines."""
-    from .export.levels import _strip_level_registrations
+    build registrations. Returns log lines. Only the files the add-on wrote (ADDON_MARK, the same check as
+    Remove Level): a goal_src file without it is kept, and when goal_src/jak1/levels/<name>/ holds such files
+    (a game level / a user's) the custom_assets files stay too."""
+    from .export.levels import _strip_level_registrations, _goal_level_files
     from .export.paths import _goal_src, _levels_dir, log
     msgs = []
+    goal_dir = _goal_src() / "levels" / name
+    marks = {str(p): ours for p, ours in _goal_level_files(name)}
+    foreign = any(not ours for ours in marks.values())
     for p in _files(name):
+        in_goal = str(p) in marks or goal_dir in p.parents
+        if in_goal and not marks.get(str(p), False):
+            msgs.append(f"Kept {p} (not written by the add-on)")
+            continue
+        if not in_goal and foreign:
+            msgs.append(f"Kept {p}: {goal_dir} holds files the add-on didn't write")
+            continue
         p.unlink()
         msgs.append(f"Deleted {p}")
     for d in (_levels_dir() / name, _goal_src() / "levels" / name):
