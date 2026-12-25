@@ -2,7 +2,7 @@
 
 # Actor list
 
-Every actor you can place from **Spawn Objects** (260 in all), grouped like its tiles. The search in Spawn Objects finds them by name or etype. Notes: **nav-mesh** = an enemy that needs a nav-mesh to move ([Enemies & nav-meshes](enemies-and-navmesh.md)), **path** = needs a path ([Paths & platforms](paths-and-platforms.md)), **edited** = a vanilla actor made to work in custom levels ([Edited actors](edited-actors-and-goal-code.md)).
+Every actor you can place from **Spawn Objects** (262 in all), grouped like its tiles. The search in Spawn Objects finds them by name or etype. Notes: **nav-mesh** = an enemy that needs a nav-mesh to move ([Enemies & nav-meshes](enemies-and-navmesh.md)), **path** = needs a path ([Paths & platforms](paths-and-platforms.md)), **edited** = a vanilla actor made to work in custom levels ([Edited actors](edited-actors-and-goal-code.md)).
 
 *Generated from the add-on's database by `tools/gen_actor_list.py`.*
 
@@ -247,6 +247,7 @@ Jump to: [Enemies](#enemies) · [Platforms](#platforms) · [Interactive Objects]
 | Starfish Spawner | `villa-starfish` | path | Invisible spawner: while Jak is within 50 m it keeps up to N small starfish (one more every 0.5 s) at random points of its path. |
 | Sunken Fish School | `sunkenfisha` | path | School of fish (each a random one of 3 colours) swimming back and forth along a path and wandering around it. |
 | Swamp Blimp | `swamp-blimp` |  | Lurker blimp roped to its linked actors; rises a little per broken rope. |
+| Tower Top | `towertop` |  | The spinning planets on top of the Jungle tower (the blue eco mirror tower). |
 | Wind Turbine | `windturbine` |  | Small Misty turbine spinning around its local Y axis at a wind-driven speed. |
 | Yellow Tarp | `lavayellowtarp` |  | Small flapping yellow tarp (5 m bounds). |
 
@@ -289,6 +290,7 @@ Jump to: [Enemies](#enemies) · [Platforms](#platforms) · [Interactive Objects]
 
 | Actor | etype | Notes | What it is |
 |---|---|---|---|
+| Cell animation | `cell-animation` | add-on actor | Addon actor (exports as lt-cell-animation, in a shared file): gives a power cell with a custom cell animation (a Cell animation custom actor's animation, OpenGOAL Actors… |
 | Crate | `crate` |  |  |
 | Eco (Blue) | `eco-blue` |  |  |
 | Eco (Green) | `health` |  |  |

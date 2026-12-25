@@ -4,7 +4,7 @@
 
 An **actor** is anything in the game that does something: enemies, platforms, doors, NPCs, power cells, orbs, crates, particle effects. In Blender every actor is an **empty** named `ACTOR_<etype>_<n>` (for example `ACTOR_babak_0`). Its settings live on the empty and are written to the level's `.jsonc` file when you export.
 
-This page covers placing actors and the settings every actor shares. Paths and moving platforms are on [Paths & platforms](paths-and-platforms.md), enemies and nav-meshes on [Enemies & nav-meshes](enemies-and-navmesh.md). There is a list of all 258 spawnable actors on the [Actor list](actor-list.md) page.
+This page covers placing actors and the settings every actor shares. Paths and moving platforms are on [Paths & platforms](paths-and-platforms.md), enemies and nav-meshes on [Enemies & nav-meshes](enemies-and-navmesh.md). There is a list of all 262 spawnable actors on the [Actor list](actor-list.md) page.
 
 ## Spawning an actor
 
