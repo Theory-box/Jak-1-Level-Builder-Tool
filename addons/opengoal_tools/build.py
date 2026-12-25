@@ -1007,6 +1007,15 @@ def write_level_files(name, scene, depsgraph=None, state=None, navmesh=True):
             log(f"WARNING: [shared code] {_t}")
     except Exception as e:
         log(f"[shared code] not checked: {e}")
+    # a part file its .gd lists that another level of the project loads too: a warning (export/part_gd.py)
+    try:
+        from .export import part_gd as _pg
+        for _m in _pg.check(scene, codes={name: _code}).get(name, []):    # (ignore_gd's files: not in the list)
+            log(f"WARNING: [part files] {_m['label']}")
+        from .required import mark_dirty as _md
+        _md()
+    except Exception as e:
+        log(f"[part files] not checked: {e}")
     # particle commands its code uses that only a file it doesn't load defines: a warning (export/part_commands.py)
     try:
         from .export.part_commands import check as _pc_check

@@ -481,6 +481,27 @@ def check_shared_code(scene):
         return []
 
 
+def check_part_gd(scene):
+    """A particle part file this level's .gd lists that another level of the project loads too (its own part file,
+    or its .gd lists it): when both are loaded, the ids are defined twice and freed with the first to unload
+    (export/part_gd.py). A warning: the build goes on. Runs the check again (the soft warning shows its result)."""
+    from .collections import _active_level_col, level_name
+    from .required import ignored
+    from .export import part_gd
+    col = _active_level_col(scene)
+    if col is None:
+        return []
+    res = part_gd.check(scene)
+    if ignored(scene, part_gd.WARNING_TYPE):
+        return []
+    try:
+        from .required import mark_dirty
+        mark_dirty()                    # (the soft count follows the new result)
+    except Exception:
+        pass
+    return [_issue("WARNING", m["label"], None) for m in part_gd.level_items(scene, col)] if res.get(level_name(col)) else []
+
+
 def check_part_commands(scene):
     """A particle command (:func / :birth-func) this level's code uses but only a file it doesn't load defines (or
     none): after a level loading that file unloads, the symbol points at freed code. A warning: the build goes on."""
@@ -632,6 +653,7 @@ _REGISTERED_CHECKS = [
     check_particle_files,
     check_shared_part_files,
     check_shared_code,
+    check_part_gd,
     check_part_commands,
     check_stray_geometry,
     check_scene_summary,   # always last
