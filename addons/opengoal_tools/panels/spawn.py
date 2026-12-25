@@ -300,10 +300,12 @@ class OG_UL_SpawnableItems(bpy.types.UIList):
         # Category icon + main label with tpage suffix in parens. The name is a
         # flat button (og.spawn_list_pick): clicking it selects the row, hovering
         # it shows the item's etype / code / art groups / variants.
+        # (a split: the name's part LEFT-aligned packs the button at its start, like the label it replaced)
         cat_icon = CATEGORY_ICONS.get(sp.category, "EMPTY_DATA")
         row.label(text="", icon=cat_icon)
         display = f"{sp.label} ({sp.tpage_group})" if sp.tpage_group else sp.label
-        name = row.row(align=True)
+        split = row.split(factor=0.76)
+        name = split.row(align=True)
         name.alignment = 'LEFT'
         pick = name.operator("og.spawn_list_pick", text=display, emboss=False)
         pick.spawn_id = item.spawn_id
@@ -311,7 +313,7 @@ class OG_UL_SpawnableItems(bpy.types.UIList):
 
         # Category text, right-aligned. Dimmed via active=False so the main
         # label still reads as the primary content.
-        sub = row.row(align=True)
+        sub = split.row(align=True)
         sub.alignment = 'RIGHT'
         sub.active = False
         sub.label(text=sp.category)
