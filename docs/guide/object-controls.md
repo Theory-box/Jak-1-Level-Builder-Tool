@@ -212,7 +212,8 @@ Turns the selected objects into actors of another type, keeping where they are: 
 Each converted object is replaced by a new actor spawned at the same place, with the same rotation and scale and a
 fresh name, as if you had spawned it. What still applies is kept: paths, entity and volume links, nav-mesh link,
 settings, custom lumps. Links from other objects to the old object now point at the new actor. The old object and
-its preview are deleted, and the new actors are selected.
+its preview are deleted, and the new actors are selected. Each new actor stays in the converted object's own level
+(in that level's sub-collection for its category); an object in no level goes to the active level.
 
 | Option | What it does |
 |---|---|
@@ -283,6 +284,10 @@ Is a path and Is actor link can't both be on. Under the options a box shows what
 
 A value that isn't what the conversion needs (e.g. a number for a link) is reported for that actor and its lump is
 kept.
+
+A lump that several fields share (bit flags such as `movie-mask`) fills every field of that lump. With **Delete
+custom lump after conversion** on, it is only deleted when those fields hold its whole value; otherwise it is kept,
+and the box and the report say so.
 
 ## Export Selected Definitions
 

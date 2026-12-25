@@ -23,8 +23,10 @@ field. The dialog has the same fields as Add Level. The collection is moved to t
 collections it was in, so its objects aren't in two places).
 
 The dialog refuses a name that is empty, longer than 10 characters, not made of letters, digits and dashes (starting
-with a letter), one of the game's levels (or `lt`), or already used by another level of the file or of another .blend
-of the project; a **Level Index** another level uses, and a **Vis Nickname** longer than 3 letters or already used.
+with a letter), one of the game's levels (or `lt`, or one of the game's own `goal_src/jak1/levels/` folders such as
+`common`, `test-zone` or `village_common`), or already used by another level of the file or of another .blend of the
+project; a **Level Index** another level uses, and
+a **Vis Nickname** longer than 3 letters or already used.
 
 ## Several levels in one .blend
 
@@ -55,7 +57,8 @@ The game files written under the old name are still on disk. A box under the nam
 -obs.gc files and its game.gp / level-info.gc / load boundary entries, and changes this .blend's references to the
 old name (load commands, custom level fields, checkpoint names) to the new one. **Clean Now** does it right away.
 This is the **Clean renamed levels** option in **Developer Tools › Addon Settings › Build Settings** (on by
-default). With it off, the old files stay and the box turns red.
+default). With it off, the old files stay and the box turns red. Only the add-on's own files are deleted from the old
+`goal_src/jak1/levels/<old name>/` folder: other files there are kept and listed.
 
 If the new name already has level files that this .blend didn't write (another .blend's level?), a red line warns
 that exporting overwrites them.
@@ -69,7 +72,8 @@ which .blend owns which level).
 Delete the collection in the Outliner. Its game files stay on disk and in the game's build files. To remove them,
 open **Developer Tools › Addon Settings › Build Settings › Leftover levels**: it lists the levels in game.gp that no
 level of this .blend has, each with an **X** button (it asks first). Levels of your other .blend files show there too, so only
-remove the ones you are sure about.
+remove the ones you are sure about. Removing a level only deletes the add-on's own files in its
+`goal_src/jak1/levels/<level>/` folder: other files there (your own code) are kept and listed.
 
 **Developer Tools › Clean Files** deletes the active level's generated files (it lists them and asks first) so the
 next build writes them fresh. See [Developer Tools](developer-tools.md).
@@ -186,6 +190,10 @@ New levels get a Base Actor ID of **25000** or more: the next free range of this
 - **Move to a free range** (under the warning, and in the ⚠ popup) sets the Base Actor ID to the next free range
   above 24579 (this .blend's other levels and the project file's are kept clear). It asks first: the actors' ids
   change, so save files made with the old ids won't match them. Export the level again after.
+
+A level's range counts its actors, cameras, trigger volumes' links, task triggers and the actors / cameras of
+**Always Include**. Two levels of the same .blend whose ranges overlap get a warning under **Base Actor ID** with the
+**Move to a free range** button (the export still runs).
 
 The warning can be turned off in [Developer Tools › Warning Settings](developer-tools.md#warning-settings)
 (**Actor ids overlap the game's own actors' ids**). Base Actor ID goes up to 1000000.
