@@ -13,7 +13,7 @@ This page covers placing actors and the settings every actor shares. Paths and m
 1. Put the **3D cursor** where the actor should go (Shift + right-click in the viewport).
 2. Open **OpenGOAL › Spawn Objects**.
 3. Find the actor: type in the search field (① in the Spawn Objects screenshot), or click a category tile (②).
-4. Click it in the list (③). A box opens under the list with its name, the **Spawn** button (⑤), a **Description**, and any choices to make before spawning, such as a **Variant**.
+4. Click it in the list (③). A box opens under the list with its name and, next to it in grey, its etype (the actor type written to the level, e.g. `(babak)`), the **Spawn** button (⑤), a **Description**, and any choices to make before spawning, such as a **Variant**.
 5. Click **Spawn**. The new empty is placed at the 3D cursor and selected.
 
 The message bar says what the actor still needs. For example: "needs a path", "link it to a nav-mesh", or "prop — idle animation only, no AI/combat".
@@ -25,7 +25,7 @@ The message bar says what the actor still needs. For example: "needs a path", "l
 - **Favorites**: click the star at the start of any row to mark it. The **Favorites** tile then shows only your starred items. Favourites are saved in the .blend.
 - **Sort** (the drop-down above the tiles): **Alphabetical**, or **Tpage Group** to group the actors by the game world their textures come from (Beach, Jungle, ...).
 
-Each row shows the actor's name, its texture group in brackets, and its category on the right.
+Each row shows the actor's name, its texture group in brackets, and its category on the right. Hover the name for the actor's info: its etype on top, the code files (`.o`, "GAME.CGO" when the game always loads it) and art groups (`-ag.go`) it adds to the level, and how many variants it has (and whether some load their own code / art groups).
 
 The tiles are: Enemies, Platforms, Interactive Objects, Obstacles, Buttons and Doors, Visuals, NPCs, Pickups, Effects, Volumes, Triggers, Level Flow, Cameras, Custom Types, Favorites. Volumes, triggers, checkpoints and cameras are not actors. They have their own pages: [Volumes & triggers](volumes-and-triggers.md) and [Level flow](level-flow.md) and [Cameras](cameras.md). The Cameras tile also has one actor, **Camera animation**, which plays a camera shot ([Cameras](cameras.md#camera-animation-actor)). The **Custom Types** tile has **Custom type** (your own GOAL type, below) and, after it, this .blend's custom actors from the **OpenGOAL Actors** tab, by name ([Custom actors](custom-actors.md#placing-them-in-a-level)).
 
@@ -101,6 +101,7 @@ How the fields work:
 - Choice fields show radio buttons, or a searchable drop-down when the list is long.
 - On/off fields are toggle buttons.
 - **Alt+click** a choice or toggle to set it on every selected actor that has the same field, the way Alt works on normal Blender properties.
+- **Right-click › Copy to Selected (OpenGOAL, N)** on any field (text fields such as a Particle Spawner's Code file, Etype and Particle group; numbers; drop-downs; choices; toggles; game tasks with their custom text) copies the active actor's value to the N other selected actors that have that field. Blender's own **Copy to Selected** is greyed on most of these fields: they are the actor's custom properties, often not yet on the other actors (a field is written to an actor when its panel is first shown), or buttons. The entry also works on the add-on's other object settings (Export as, Path Mode ...). Ctrl+Z undoes it.
 - Game task fields open a search with every game task and your own tasks, plus **Custom…** to type a name ([Tasks](tasks.md)).
 - Object fields (an empty or a camera the actor uses) have **Pick** / **Change**, a clear button (X), and for empties a bin (clear and delete the empty, it asks first) and **Add Empty at Cursor**.
 - Colour fields show **Set colour** until you set one.
@@ -182,6 +183,28 @@ message bar warns that the others weren't linked). The link gets a fold like the
 `"my-target-actor": ["string", "<actor name>", ...]`. A name the actor already has as a link is refused; a custom
 lump row with the same name replaces it at export.
 
+**Actor linked on N entities** (collapsed, at the very bottom; only shown when something links to this actor) lists
+the actors and volumes whose links point at it: one row per link, with the link's name (`alt-actor`, `volume` ...)
+and a magnifier that selects and frames that object. The arrow button in its header selects all of them at once.
+It works like the "Used by" lists of a path curve or a nav-mesh.
+
+### Renaming a linked actor
+
+Links store the actor's name, and they **follow a rename**: rename an actor with F2, in the Outliner, or with the
+[Rename Actors](object-controls.md#rename-actors) tools, and every entity link, volume link and field that pointed
+at the old name points at the new one. The same goes for cameras (their `_ALIGN`, `_PIVOT`, `_LOOKAT` helpers),
+checkpoints (their `_CAM`), nav-meshes and helper empties such as a launcher's `DEST_` or a camera's look-at
+target.
+
+What is named after the actor is renamed with it: its waypoints (`<actor>_wp_00` ...), its preview, its path curves
+(`PATH_<actor>_path`) and its movie positions (`MOVIEPOS_<actor>_00`). [Custom Lumps](#custom-lumps) rows that
+contain the actor's old game name (`<nick>-babak-1`, as a whole word) get the new one. GOAL code in Blender text
+blocks is **not** changed: the message bar says which text mentions the old name, so you can edit it yourself.
+
+Renaming `ACTOR_babak_1` to `ACTOR_hopper_1` doesn't turn it into a hopper, and a name without `ACTOR_<type>_` is
+no longer exported as an actor: the links still follow, but you get a warning (also shown in red at the top of its
+Entity Links panel).
+
 ## Options
 
 **Actor Settings › Options** holds the actor's option flags (the `options` lump, from the game's `fact-h.gc`): for example **Has power cell** (drops a cell when killed), **Wrap phase** (for platforms) or **Vent blocked**.
@@ -223,6 +246,8 @@ A **lump** is one named value in an actor's `.jsonc` entry (`"vis-dist"`, `"alt-
 
 **Remove** deletes the selected row.
 
+To add, edit or delete a lump on many actors at once, or turn one into the actor's own setting (a field, a path, entity links), use [Object Controls › Custom Lump Tools](object-controls.md#custom-lump-tools).
+
 | Type | Value |
 |---|---|
 | `float` | Plain numbers, e.g. `4.0 0.0 0.15 0.15` |
@@ -263,7 +288,11 @@ Only pickups (orbs, scout flies, ...) and props (actors that only play an idle a
 - **Duplicating and deleting.** Shift+D / X or **Duplicate** / **Delete** give copies proper names (`ACTOR_babak_3`) and their own preview, and deleting cleans up previews, helpers and volume links. See [Frame, Duplicate and Delete](object-controls.md#frame-duplicate-and-delete).
 - **Convert Entities** turns the selected actors (or empties, or any objects) into another actor type in place, keeping what still applies. See [Convert Entities](object-controls.md#convert-entities).
 - **Set to Floor** drops the selected objects onto the ground below them. See [Set to Floor](object-controls.md#set-to-floor).
+- **Rename Actors** selects every actor of the level, renumbers the selected ones like new spawns, finds and replaces
+  in their names, or renames one; links follow. See [Rename Actors](object-controls.md#rename-actors).
 - **Distribute Along Curve** places the selected objects along a curve. See [Distribute Along Curve](object-controls.md#distribute-along-curve).
+- **Custom Lump Tools** adds, edits or deletes a custom lump on every selected actor, or converts one into a field,
+  a path or entity links. See [Custom Lump Tools](object-controls.md#custom-lump-tools).
 - **Export Selected Definitions** writes the selected actors, cameras, checkpoints and load boundaries as the level files would, to paste elsewhere. See [Export Selected Definitions](object-controls.md#export-selected-definitions).
 
 ---

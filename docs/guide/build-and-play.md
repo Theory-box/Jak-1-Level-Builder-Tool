@@ -34,6 +34,7 @@ The panel's rows, from the top: **Export & Compile** | **Only Export** (the big 
 | **Spawn** | Where Jak starts: **(None — bare launch)** or one of the active level's checkpoints, named `<level>-<checkpoint>` (`start` first). The list only shows checkpoints that exist. |
 | **Boot into spawn (mod-base)** | mod-base only. See [Start checkpoint](#start-checkpoint). On other OpenGOAL kinds it's greyed out with the reason under it. |
 | **Boot** (④) | How the game starts: **Debug Mode**, **Debug Mode (attached debugger)** or **Retail Mode**. See [Boot modes](#boot-modes). |
+| **Boot with console** | Off by default. On: **Launch Game** and **Export, Build & Play** start the game with its console window (the game's log), for debugging. See [Boot modes](#boot-modes). |
 | **GLB Export Settings** | Opens the glTF exporter of the level's Geometry collection (**Properties › Collection › Exporters**). Draco compression and the other glTF options are set there. |
 | **Move to Geometry** | Only shown when some of the level's meshes are outside the Geometry collection (they aren't exported). Moves them to **Geometry**. Meshes the add-on uses for something else (ocean grids, custom actors' meshes ...) aren't counted or moved, see [Geometry](geometry.md#what-isnt-moved-into-geometry). |
 
@@ -107,10 +108,16 @@ If the spawn is sometimes missed, or Launch Game hangs at "Waiting for version�
 | **Debug Mode (attached debugger)** | The game waits at startup; GOALC attaches its debugger and then boots the game. If the game crashes while loading your level, it stops in the debugger and the GOALC console shows where. Use it to hunt crashes. |
 | **Retail Mode** | The game starts without debug mode, the way players will see it. A retail game has no connection to GOALC, so no spawn is sent: to start in your level, set **Level › Settings › Project Settings › Retail Boot Checkpoint** (see [Levels](levels.md)). |
 
+**Boot with console** (the checkbox under **Boot**, off by default) starts the game with its own console window,
+whatever the boot mode. The console shows the game's log while it runs (what it loads, warnings, a crash's last
+lines): useful for debugging. Off, the game starts without it, as before. The console closes with the game. This is
+for Windows; on Linux the game's output goes to the terminal Blender was started from, with or without the option.
+
 ## Logs
 
 - **Blender's status bar** shows each step while it runs; the final message (**Build complete! (…)**) says what was rebuilt, how long it took and the slowest steps.
 - **The GOALC window** shows the compile itself. When a compile fails, the error is there.
+- **The game's console** (with **Boot with console** on, see [Boot modes](#boot-modes)) shows the game's own log.
 - **Blender's system console** gets the add-on's own log, each line starting with `[OpenGOAL]`: what was written, what was skipped, what changed. On Windows: **Window › Toggle System Console**.
 - **Developer Tools › Quick Open › Game logs** opens OpenGOAL's `log` folder, with the compiler and game logs.
 

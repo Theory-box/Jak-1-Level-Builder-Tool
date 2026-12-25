@@ -17,8 +17,9 @@ entity-actor starts a process that does the work. In Blender each actor is an em
 See [Actors](actors.md).
 
 **Actor id (aid)** — The number that identifies an actor in the game. The add-on numbers a level's actors from its
-**Base Actor ID** (**Level › Settings › Others**, default 10000), so each level needs its own range. The current
-nav-mesh system finds each actor's nav-mesh by its id.
+**Base Actor ID** (**Level › Settings › Others**; new levels 25000 or more), so each level needs its own range, above
+the game's own actors' ids (326-24579): the game keeps actors' saved state by id (see
+[Levels › Actor ids](levels.md#actor-ids)). The current nav-mesh system finds each actor's nav-mesh by its id.
 
 **Ambient** — A non-actor entity: sound emitters, music zones, hints (`AMBIENT_` empties). See [Audio](audio.md).
 
@@ -30,6 +31,10 @@ OpenGOAL Actors tab (see [Custom actors](custom-actors.md)).
 
 **bsphere** — Bounding sphere: a centre and radius around something. A level's bsphere (**Level › Settings › Others**)
 tells the game where the level is; without one the add-on computes it from the checkpoints. Entities have one too.
+
+**Cell animation** — The power cell's flight out of the actor that gives it (the race ring's, the happy plant's). Your
+own: a **Cell animation** custom actor, played by a cell-giving actor's **Cell animation** field or a placed **Cell
+animation** actor. See [Custom actors](custom-actors.md#cell-animations).
 
 **Checkpoint** — A `CHECKPOINT_` empty: a place the player can start or respawn. Each one exports as a
 continue point. The one named `start` is where **Build & Play** spawns you. See

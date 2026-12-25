@@ -56,6 +56,8 @@ Nav-mesh fixes are on the [Enemies & nav-meshes](enemies-and-navmesh.md) page.
 | **no nav-mesh: it idles / notices Jak but can't pathfind** | A nav-enemy with no nav-mesh. It doesn't crash, but it can't chase or patrol. | Link a nav-mesh (see [Enemies & nav-meshes](enemies-and-navmesh.md)). |
 | **nav-mesh: N separate parts: enemies can't path from one to another** | The nav-mesh is in pieces that don't share edges. | Join the parts, or use one mesh per area on purpose. |
 | **nav-mesh: N jump area(s) not joining two walkable areas: enemies stop at them** | A jump area should link two walkable areas; this one doesn't. | Connect both sides of the jump area to walkable faces. |
+| **Actor ids N..M overlap the game's own actors' ids (326-24579): …** (the level's line, not an actor's) | The level's **Base Actor ID** gives its actors ids the game's own actors use; the game's saved state of those actors (tasks, crates, collectables) is put on yours. Levels made before 25000 became the default have it. | **Move to a free range** (in the popup or under **Base Actor ID**), then export again ([Levels › Actor ids](levels.md#actor-ids)). Save files made with the old ids won't match the actors. |
+| **CHECKPOINT_… is N m from a base-game load boundary at Blender X …, Y …. Crossing it in game runs its commands: …** / **A base-game load boundary at Blender X …, Y … crosses the level's bounding sphere (radius N m). …** / **… is N m from the level's bounding sphere (radius N m). …** (the level's lines) | A checkpoint is within 50 m (sideways, and between the boundary's bottom - 50 m and top + 50 m) of one of the game's own load boundaries, or one comes within 50 m of the level's bounding sphere. Jak crossing it runs its commands (listed at the end, e.g. `fwd load beach village1`), which can swap your level out and crash. The boundaries are read from the install's load-boundary-data.gc (yours left out). | Move the level away from the vanilla level (the message gives the boundary's nearest point in Blender X / Y). The checkpoint's line has an arrow button to select it, and the checkpoint's Object Settings shows the warning too. If you're close on purpose, hide it in [Developer Tools › Warning Settings](developer-tools.md#warning-settings) (**Near a base-game load boundary**). |
 | Actor-specific texts | Some actors have their own soft warnings, written in the database. Examples: **no Flut Flut egg linked: she only appears at her task's need-reward-speech (vanilla)**, **no Bird Lady (Beach) links this egg and Spill cell is off: its cell never comes**. | Do what the text says, or leave it. |
 
 ---
@@ -145,6 +147,8 @@ Run it before you share a level, and when the game crashes and you don't know wh
 | INFO **Particle file … is also used by vanilla …: if both levels are loaded at the same time, unloading one can break the other's particles.** | Only matters if your level is loaded next to that vanilla level. |
 | ERROR **…: This .blend's particles, but no group picked: the level doesn't build with it.** / **…: no part group '…' in this .blend: the level doesn't build with it.** | Pick the Particle Spawner's **Particle group** (see [Particles](particles.md)). |
 | WARNING **Part file '…' is used by levels … and …, which can be loaded together: when one unloads, the other's particles break. Give each level its own part file (recommended), or set the file to Always loaded.** | See [Particles › Part File](particles.md#part-file). The build goes on. |
+| WARNING **Actor ids N..M overlap the game's own actors' ids (326-24579): … (Level > Settings > Others)** | **Move to a free range** under **Base Actor ID** ([Levels › Actor ids](levels.md#actor-ids)). |
+| WARNING **CHECKPOINT_… is N m from a base-game load boundary at Blender X …, Y …. Crossing it in game runs its commands: …** / **A base-game load boundary at Blender X …, Y … crosses the level's bounding sphere …** / **… is N m from the level's bounding sphere …** | Your level is within 50 m of one of the game's own load boundaries: crossing it loads / displays vanilla levels. Move the level away, or hide the warning in **Warning Settings** if it's on purpose (see the [soft warnings table](#grey-soft)). |
 | WARNING **N mesh(es) outside the Geometry collection aren't exported (…). Build & Play > Move to Geometry.** | Click **Move to Geometry** in Build & Play, or move them yourself (see [Geometry](geometry.md)). |
 | ERROR **'…': Top (X m) must be above Bottom (Y m). The boundary wall has zero or inverted height.** | Fix the load boundary's Top / Bottom (see [Volumes & triggers](volumes-and-triggers.md)). |
 | WARNING **Audit check '…' raised an unexpected error: …** | An add-on bug: please report it with the message. |
@@ -158,6 +162,7 @@ Run it before you share a level, and when the game crashes and you don't know wh
 | Level › Settings | **Level index N collides with another level** | Two levels (of this .blend or of another .blend of the [project](levels.md#the-project-file)) have the same **Level Index**. Give each a unique one (100 and up). |
 | Level › Settings | **Nickname '…' collides with another level** | Two levels (also of another .blend of the project) have the same 3-letter vis nickname. Set a unique **Vis Nickname**. |
 | Level › Settings | **'…' already has level files (another .blend?): exporting overwrites them** | Another level with this name was exported before. Rename yours unless you mean to replace it. |
+| Level › Settings › Others | **Actor ids N..M overlap the game's own actors' ids (326-24579)** (red, under **Base Actor ID**) | The game's saved state of its vanilla actors can override yours. **Move to a free range** (asks first: save files made with the old ids won't match) ([Levels › Actor ids](levels.md#actor-ids)). |
 | Level › Settings › Others | **….gc wasn't written by the addon: exporting overwrites it** | The level's object file exists and is yours (or another tool's). Give the add-on's file another **Object File Name** and add yours with Always Include (see [Your own object file](levels.md#your-own-object-file)). |
 | Level › Settings › Others | **….gc is another file of the level: …-obs.gc is used** | **Object File Name** can't be `<level>`, `<level>-part`, `<level>-nav` or the **Part File Name**: pick another name. |
 | Level › Settings › Others | **….gc wasn't written by the addon: the level's particles overwrite it** | The level's part file exists and is yours (or another tool's). Give the add-on's part file another **Part File Name** (see [Levels › Others](levels.md#others)). Without particles of its own the level leaves it alone. |
@@ -296,12 +301,14 @@ The build runs in the background; its messages show in Blender's status bar.
 | **Level '…' is a level of '…' (another .blend of the project): not exported** | The level belongs to another .blend of the [project](levels.md#the-project-file); exporting it here would overwrite its files. | Rename the level. If this .blend is a copy of that one, see the message (**Name in project**). |
 | **Files of other .blends** dialog | The export would overwrite or remove files of another .blend of the project. | **Export anyway** if that's what you want; close it to cancel ([Build & Play](build-and-play.md#files-of-other-blends)). |
 | **Export failed: Always Include: custom model(s) …: no custom_assets/jak1/models/custom_levels/<name>.glb** | A `custom_models` name in the level's Always Include text has no model file (the level build reads it). | Put the model's `.glb` there, or fix the name ([Always Include](levels.md#always-include)). |
+| **Export failed: Database custom_model: … (…): no custom_assets/jak1/models/custom_levels/<name>.glb** | A placed actor's database record (or its variant choice) names a `custom_model` with no model file (the level build reads it). The actor's type is in brackets. | Put the model's `.glb` there, or fix the record ([Fields for your own actors](developer-tools.md#fields-for-your-own-actors)). |
 | **Export failed: Level mood: its mood … isn't defined …** / **its mood function … isn't defined …** | The level's Custom mood / mood function isn't an exported mood of this .blend or of another .blend of the project (the game would crash loading the level). | Pick an existing one in **Level › Settings › Visuals**, or tick **Export** on that mood ([Moods](moods.md)). |
 | **Export failed: level-info.gc entry of '…' not written: …** / **load-boundary-data.gc block of '…' not written: …** | Text you typed (load commands, checkpoint commands / flags, mood / ocean names, load boundary commands) has an unclosed `(` or `"`, or a `)` too many. These files are shared by every level, so the export stops. | Fix the text the message names. |
 | **GOALC isn't running. Run Export & Compile first …** | **Launch Game** needs a running GOALC. | Click **Export & Compile** first. |
 | **GK launch failed: …** | The game couldn't start. | Check the EXE path; close any stuck game window. |
 | **Tasks: …** | A custom task has a problem. | See [Tasks](tasks.md). |
 | **Custom actor(s) … not exported yet: OpenGOAL Actors tab > Export** | The level places a custom actor with no exported model. | **Export This** on the OpenGOAL Actors tab ([Custom actors](custom-actors.md)). |
+| **Git / GitHub Desktop: "This file uses 'LF' line endings, but Git is configured to convert them to 'CRLF' the next time the file is checked out"** on files the add-on wrote | jak-project's `.gitattributes` is `text=auto`: on Windows (`core.autocrlf=true`) its checkout is CRLF, and files the add-on wrote with LF stand out. | **Developer Tools › Addon Settings › Build Settings › Line endings** on **Auto** (the default: the install's `game.gp`'s line endings) or **CRLF**, then export: the add-on's files are rewritten with them ([Developer Tools](developer-tools.md#build-settings)). A file you wrote with LF yourself: convert it in your editor. |
 
 Notes:
 - The first build after GOALC starts compiles all the game code and takes much longer. Later builds only compile what
@@ -335,6 +342,15 @@ A: They need a matching **Texture source** in **Level › Settings › Visuals**
 **Q: Enemies stand around and don't chase me.**  
 A: They need a nav-mesh (grey ⚠ **no nav-mesh**), or their nav-mesh is in separate parts. See
 [Enemies & nav-meshes](enemies-and-navmesh.md).
+
+**Q: Race rings never appear, crates are already open, collectables are gone (in a fresh game too).**  
+A: The level's actor ids are in the game's own range (326-24579), so vanilla actors' saved state is put on yours.
+Click **Move to a free range** under **Level › Settings › Others › Base Actor ID** and export again
+([Levels › Actor ids](levels.md#actor-ids)).
+
+**Q: Walking somewhere in my level switches to Sandover / the beach (or another vanilla level), or the game crashes there.**  
+A: Your level is over or next to one of the game's own load boundaries. The Level Audit and the level's grey ⚠ warn
+about checkpoints within 50 m of one and boundaries touching the level's bounding sphere: move the level away.
 
 **Q: Launch Game hangs at "Waiting for version...".**  
 A: Raise **Developer Tools › Addon Settings › GK Boot Wait (s)**.

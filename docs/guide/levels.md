@@ -23,8 +23,10 @@ field. The dialog has the same fields as Add Level. The collection is moved to t
 collections it was in, so its objects aren't in two places).
 
 The dialog refuses a name that is empty, longer than 10 characters, not made of letters, digits and dashes (starting
-with a letter), one of the game's levels (or `lt`), or already used by another level of the file or of another .blend
-of the project; a **Level Index** another level uses, and a **Vis Nickname** longer than 3 letters or already used.
+with a letter), one of the game's levels (or `lt`, or one of the game's own `goal_src/jak1/levels/` folders such as
+`common`, `test-zone` or `village_common`), or already used by another level of the file or of another .blend of the
+project; a **Level Index** another level uses, and
+a **Vis Nickname** longer than 3 letters or already used.
 
 ## Several levels in one .blend
 
@@ -55,7 +57,8 @@ The game files written under the old name are still on disk. A box under the nam
 -obs.gc files and its game.gp / level-info.gc / load boundary entries, and changes this .blend's references to the
 old name (load commands, custom level fields, checkpoint names) to the new one. **Clean Now** does it right away.
 This is the **Clean renamed levels** option in **Developer Tools › Addon Settings › Build Settings** (on by
-default). With it off, the old files stay and the box turns red.
+default). With it off, the old files stay and the box turns red. Only the add-on's own files are deleted from the old
+`goal_src/jak1/levels/<old name>/` folder: other files there are kept and listed.
 
 If the new name already has level files that this .blend didn't write (another .blend's level?), a red line warns
 that exporting overwrites them.
@@ -69,7 +72,8 @@ which .blend owns which level).
 Delete the collection in the Outliner. Its game files stay on disk and in the game's build files. To remove them,
 open **Developer Tools › Addon Settings › Build Settings › Leftover levels**: it lists the levels in game.gp that no
 level of this .blend has, each with an **X** button (it asks first). Levels of your other .blend files show there too, so only
-remove the ones you are sure about.
+remove the ones you are sure about. Removing a level only deletes the add-on's own files in its
+`goal_src/jak1/levels/<level>/` folder: other files there (your own code) are kept and listed.
 
 **Developer Tools › Clean Files** deletes the active level's generated files (it lists them and asks first) so the
 next build writes them fresh. See [Developer Tools](developer-tools.md).
@@ -104,7 +108,7 @@ letters) and the **Effective Nick**.
 | **Mood Function** | The update-mood function run every frame. **Same as mood** (default), a vanilla one, or **Custom**; the button next to it picks one of this .blend's mood functions. Warnings under it: a slot used both by the mood's time of day and an effect, or a Light switch / Cave Crystal slot the function doesn't drive. |
 | **Ocean** | The ocean drawn with the level: **None** (default; a neighbour level's ocean still shows), **Village 1**, **Village 2**, **Sunken**, **Custom** (the button next to it picks one of this file's ocean maps) or **Hidden** (no ocean in this level, not even a neighbour's). Warnings under it: no water volume, level past the ocean grid, map missing. See [Oceans](oceans.md). |
 | **Sun Fade** | How much of the sun is drawn (0 to 1). |
-| **Sky** | The vanilla level whose sky is drawn. **None (no sky)** for caves and interiors. **Custom**: type a level name. |
+| **Sky** | The vanilla level whose sky is drawn. **None (no sky)** for caves and interiors. **Custom**: type a level name, or pick one from the field's list of known levels (this .blend's, the project's, the installed and the game's, as for [Respawn Loads](level-flow.md#respawn-loads)). |
 | **Texture Remap** | The vanilla level whose texture remap table and texture pages the level uses. Things drawn with the game's generic textures need it: Flut Flut eyes, water, dark eco pools, dying enemies. Use **None** for a level loaded at the same time as another custom level (two loaded levels sharing one crash). See [Geometry](geometry.md#textures). |
 | **Edit Mood** / **Make a Custom Mood** | Your own fog and actor light: **Edit Mood** opens the level's custom mood in the Moods panel; **Make a Custom Mood** copies the level's current mood (same look) and uses it. See [Moods](moods.md). A file that used the old **Override Mood Fog** shows **Convert to a Custom Mood** (same look). |
 
@@ -129,7 +133,7 @@ letters) and the **Effective Nick**.
 | **Part File Name** | The name of the level part file the add-on writes for the level's own particles, in the same folder and listed in the level's `.gd` and `game.gp` (see [Particles](particles.md)). Blank (default): `<level>-part`. Set it when you have your own `<level>-part.gc`, so the add-on never writes over it or deletes it. A name that is another file of the level (`<level>`, `<level>-obs`, `<level>-nav`, the **Object File Name**) or one of the game's files isn't used (a red line says so). When the file the add-on would write exists and it didn't write it, a red line says *wasn't written by the addon: the level's particles overwrite it*. |
 | **Bounding Sphere** | An empty (sphere) whose position and size are the level's bounding sphere. The game uses it to find the level you are nearest to, which blends the mood and sky between levels. Empty: computed from the checkpoints. |
 | **First particle id** / **First particle group id** | Where the level's own particle ids start (race rings, edited actors, this .blend's groups in no part file and the copies of the game's groups, see [Particles](particles.md#ids-and-the-project-file)). **0** (default): a free block above the game's (ids 2969-3583, groups 709-1023, or up to the project's table sizes), the same as at the last export while it stays free. The ranges are kept in the [project file](#the-project-file), so levels of this and other .blends get different ones. A set id that overlaps another level's or is out of range stops the export. |
-| **Base Actor ID** | The first actor ID of the level. Must be different for every custom level (to avoid "ghost" actors). New levels get the highest one + 1000. |
+| **Base Actor ID** | The level's actors get the ids Base Actor ID + 1, + 2 ... Each level needs its own range, above the game's own actors' ids (326-24579): see [Actor ids](#actor-ids). New levels get the next free range of the [project](#the-project-file), 25000 or more. |
 | **Level nick in actor names** | Exported actor names start with the vis nickname (`<nick>-babak-0`) so they can't clash with vanilla actors or other loaded levels. On by default. |
 | **Commands** | **Load Commands** and **Alt Load Commands**: commands run when the level loads, one per row without the brackets (`special "med-res-level-1" #t`). **Priority**: which of two loaded levels is the main one (lower wins; vanilla 100). **Wait For Load**: show the level only when it is fully loaded. |
 | **Always Include** | Adds the content of a text (Text Editor) to the level on every export, for things no actor in the .blend brings. See below. |
@@ -169,6 +173,31 @@ your file:
 2. Add your own file to the build with **Always Include**: its `.o` in `gd` (`"my-level-obs.o"`) and its
    `game.gp` line in `goal_src` (`["levels/my-level/my-level-obs.gc", "process-drawable"]`).
 
+#### Actor ids
+
+The game keeps each actor's saved state (a task done, a crate opened, a collectable picked up) by its actor id, and
+gives it back to any actor with the same id when a level loads. The game's own actors use the ids **326-24579**, and
+village1 / beach load at boot: a custom actor with one of those ids gets that vanilla actor's state (race rings that
+never appear, crates already open, collectables gone ...).
+
+New levels get a Base Actor ID of **25000** or more: the next free range of this .blend and the
+[project file](#the-project-file). Levels made before (the old default was 10000; a level without one counts as
+10000) keep their ids, since save files made with them use them. For such a level:
+
+- the Level Audit, the grey ⚠ count next to **Export & Compile** and **Others** (under **Base Actor ID**) say
+  *Actor ids N..M overlap the game's own actors' ids (326-24579): the game's saved state of those actors (tasks,
+  crates, collectables) can override yours — Move to a free range*;
+- **Move to a free range** (under the warning, and in the ⚠ popup) sets the Base Actor ID to the next free range
+  above 24579 (this .blend's other levels and the project file's are kept clear). It asks first: the actors' ids
+  change, so save files made with the old ids won't match them. Export the level again after.
+
+A level's range counts its actors, cameras, trigger volumes' links, task triggers and the actors / cameras of
+**Always Include**. Two levels of the same .blend whose ranges overlap get a warning under **Base Actor ID** with the
+**Move to a free range** button (the export still runs).
+
+The warning can be turned off in [Developer Tools › Warning Settings](developer-tools.md#warning-settings)
+(**Actor ids overlap the game's own actors' ids**). Base Actor ID goes up to 1000000.
+
 ## Project Settings
 
 **Level › Settings › Project Settings** (⑤ in the Level screenshot) is for the whole .blend, not the active level.
@@ -182,7 +211,8 @@ vanilla value if you had set one before).
 | **Quit To Menu Checkpoint** | Where **Quit** in the pause menu goes | `title-start` the title screen |
 | **Discord RPC Status** | The text Discord shows while playing your mod | "Playing Jak and Daxter: The Precursor Legacy™" |
 
-The checkpoint fields suggest this .blend's checkpoints (`<level>-<name>`) and the game's. The boot modes of Build &
+The checkpoint fields suggest this .blend's checkpoints (`<level>-<name>`), the other .blends' of the project (as they
+were last exported: the project file keeps them), the installed custom levels' and the game's. The boot modes of Build &
 Play are explained in [Build & Play](build-and-play.md).
 
 ### The project file
@@ -221,10 +251,25 @@ With it, the rest of the project is kept safe:
 **Level › Collections** has one button, **Sort & Clean**: it moves every object of the level into the sub-collection
 it belongs in (meshes to Geometry, `VOL_` meshes to Triggers, actors to Spawnables by category, checkpoints
 to Spawns, waypoints to Waypoints, sound emitters to Sound Emitters, cameras to Cameras, path curves to Paths,
-nav-meshes to NavMeshes). Then it removes orphan previews, empty collections and unused data. Objects it can't place
-stay where they are and are listed in a warning. It only takes objects out of the level's own collections (an object
-also in another level or in a collection of yours stays there too), and only removes the add-on's empty
-sub-collections, not yours. The collections are described in [The interface](interface.md).
+nav-meshes to NavMeshes, preview models to Preview Meshes). Then it removes orphan previews, empty collections and
+unused data. Objects it can't place stay where they are and are listed in a warning. It only takes objects out of
+the level's own collections (an object also in another level or in a collection of yours stays there too), and only
+removes the add-on's empty sub-collections, not yours. The collections are described in
+[The interface](interface.md).
+
+The gear button right of **Sort & Clean** opens its settings (saved in the .blend):
+
+| Setting | What it does |
+|---|---|
+| **Geometry**, **Spawns**, **Triggers**, **Spawnables**, **Preview Meshes**, **Waypoints**, **Cameras**, **Paths**, **NavMeshes**, **Sound Emitters** (all on) | Which kinds of objects are sorted. One turned off is left where it is (**Preview Meshes** off: orphan previews aren't removed either). |
+| **Empty collections**, **Unused data** (on) | The clean-up after the sort. |
+| **Don't sort from disabled collections** (on) | Objects inside a collection with **Disable Export** on (or inside one in such a collection) are left alone, and so are orphan previews and empty collections there. |
+| **Don't sort into disabled collections** (off) | On: an object whose collection has **Disable Export** on (e.g. you disabled **Spawnables**) stays where it is instead of going in. |
+| **Objects outside of levels** (off) | Also sorts this scene's objects that aren't in any level, into the active level. A red warning shows while it's on: everything outside your levels that the add-on recognises (meshes become level geometry!) is moved. Objects it doesn't recognise stay where they are, without a warning. |
+
+The **Preview Meshes** collection no longer has **Disable Export** on: preview models are never exported anyway (the
+level's model is the Geometry collection only). Files made before get it turned off once when opened; tick it again
+in **Disable Export** if you want Sort & Clean to leave the previews alone.
 
 Meshes go into the level's **Geometry** collection itself; a mesh already anywhere inside **Geometry** (in **Solid**
 or a folder of your own) stays where it is. Only plain level geometry goes there: ocean map grids, custom actors'

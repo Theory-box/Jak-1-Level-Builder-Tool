@@ -86,6 +86,22 @@ is missing or has an error the bundled database is used and the status line says
 The preferences' override path is also kept in `opengoal_tools_settings.json` in Blender's config folder, because the
 database is read before Blender loads the preferences.
 
+### Fields for your own actors
+
+An actor record (in an override, or in a **Database additions** file: `database_additions_template.jsonc` in the
+add-on folder has commented examples of all of these) can bring its own model, preview and particles:
+
+| Field | What it does |
+|---|---|
+| `"custom_model"` | A custom model's name (or a list): `custom_assets/jak1/models/custom_levels/<name>.glb`. A level placing the actor lists it in its `.jsonc` `custom_models` (not `art_groups`) and `<name>-ag.go` in its `.gd`. Add its `(build-actor "<name>")` line to `game.gp` yourself, as for [Always Include](levels.md#always-include) › `custom_models`. The export stops if the `.glb` is missing. |
+| `"art_group"` | The game's art groups (`"babak-ag.go"`): the `.jsonc` `art_groups`. An actor can have both fields: one using the game's art groups and a custom model. |
+| `"custom_glb"` | Its preview model (or a list) under `custom_assets/jak1/models/`: `"custom_levels/example.glb"`. `"glb"` is under `decompiler_out/jak1/` (the game's models: `"levels/citadel/citb-arm-c-lod0.glb"`). Both can be there: all are shown. |
+| `"part_files"` | Part files that weren't made with the add-on (`goal_src/jak1` paths like `"levels/my-level/my-part.gc"`, or full paths). The particle preview reads their groups, so the groups the record's `"particles"` names show around the actor. Preview only: the files still go in your level the usual way. |
+
+The same fields work in a variant field's choices. A choice listing `art_group` or `custom_model` replaces both of
+the actor's (a choice switching from the game's model to a custom one); one listing `glb` or `custom_glb` replaces both
+of its previews. A choice listing none of them keeps the actor's.
+
 ---
 
 ## Addon Settings
@@ -116,6 +132,7 @@ How long **Launch Game** / **Build & Play** wait while starting the game. Raise 
 | **Camera system** | Auto | **Auto**: built-in camera entities when this OpenGOAL supports them (v0.3.4+), else the legacy camera actors. **Built-in**: the level .jsonc's `cameras` (pvol / cut-out volumes, flags, path cameras). **Legacy**: `camera-marker` + `camera-trigger` actors, works on any version. The lines under it say what your OpenGOAL supports and what is used. See [Cameras](cameras.md). |
 | **Game particles** | Copy only the used groups into the level | How a level gets the game's particle groups its Particle Spawners / custom actors use. **Copy only the used groups into the level**: the level's own part file (`<level>-part.gc`, loaded before its -obs) gets copies of just those groups, named `<level>-<group>`, with ids from the level's particle range: no game `-part.o` for them, no clash with the vanilla level loaded next to it. Custom actors with their code in their own file / always loaded, or their own code text, and Custom particles spawners keep the game's files. **Include the game's -part files**: the level's .gd lists the game's whole particle files (the old way). See [Particles](particles.md#where-the-code-goes). |
 | **Add-on shared code in GAME.CGO** | On | The add-on's shared code files (`lt-actor-light`, `lt-light-switch`, `lt-camera-animation`, `lt-pov-play`, `lt-part-spawner-rot`, edited actors placed shared) go in GAME.CGO (always loaded) instead of in the DGO of every level using them, so two levels loaded together can't free each other's copy. Only files whose dependencies are in GAME.CGO: the others stay in the levels (a red line under the option says which and why; **In GAME.CGO: …** lists the moved ones). For the whole project (`og-project.jsonc`: every .blend of the install). The levels' `.gd` files follow at once: their lines for those files are commented out, marked `;; og-shared-in-game`, and put back when you turn the option off. GAME.CGO changes: restart the game after the compile. |
+| **Line endings** | Auto | The line endings of the files the add-on writes in the install: a level's `-obs.gc` / `-part.gc` / `-nav.gc` / `.gd` / `.jsonc`, the `lt-*.gc` files (level tools, moods, oceans, particles, tasks, custom actors, edited actors ...), the task text `.json`, `og-project.jsonc`. **Auto**: like the install's own files, the line endings of its `goal_src/jak1/game.gp` (a git checkout of jak-project / mod-base on Windows is CRLF: its `.gitattributes` is `text=auto`, and git warns about every LF file in it). **LF** / **CRLF**: always those. The game's files the add-on only patches (`game.gp`, `game.gd`, `level-info.gc`, `entity.gc`, `load-boundary-data.gc` ...) always keep their own. Changing it rewrites the add-on's files at the next export (once: then unchanged files are left alone again). For the whole project (`og-project.jsonc`: every .blend of the install); the line under it shows what Auto picked. |
 | **Scale export** | Auto | How the scale of actor empties is exported. **Supported actors**: only actors whose own code reads their scale get a `scale` lump (eco-door, citb-plat, orbit-plat, sharkey ...); the others' scale is left out. **As scale-override**: those get `scale`, any other scaled actor gets a `scale-override` lump, which mod-base's `entity.gc` uses to scale any actor. **Scale on all**: every scaled actor gets `scale` (the old way; most actors ignore it). **Auto**: **As scale-override** when this OpenGOAL's `entity.gc` reads `scale-override` (mod-base), else **Supported actors**; the line under it says which. A scale of 1 isn't exported (except on the few actors that always need one). Import Settings copies it with Build Settings. |
 | **Export Filter** *(advanced)* | Off | Leave parts out of the export, for testing. See below. |
 
@@ -204,6 +221,8 @@ level. The settings are saved in the .blend.
 | **Ocean map not found / not exported** | red |
 | **Ocean: no water volume** | grey |
 | **Ocean: level past the ocean grid** | grey |
+| **Actor ids overlap the game's own actors' ids** | grey |
+| **Near a base-game load boundary** | grey |
 
 The red (required) types are shown in red, marked *(required)*: ignoring them hides problems that can crash the
 game or break the build. What each warning means: [Troubleshooting](troubleshooting.md#warning-counts-red-and-grey-).

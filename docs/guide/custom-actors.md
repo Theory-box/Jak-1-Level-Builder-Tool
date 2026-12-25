@@ -5,7 +5,8 @@
 A **custom actor** is an actor you make yourself in Blender: your own model, skeleton and animations (its **art
 group**), and, if you want, generated GOAL code that makes it a platform, an enemy, a button, a crate, a door, a
 collectable, a floating raft, a rope bridge, a body of water with waves (water, mud, tar, lava, dark eco, electric
-water), or a camera shot. You make them on the **OpenGOAL Actors** tab of the 3D
+water), a camera shot, or a power cell's flight out of the actor that gives it (see
+[Cell animations](#cell-animations)). You make them on the **OpenGOAL Actors** tab of the 3D
 viewport's sidebar (next to the **OpenGOAL** tab), then place them in your levels like any other actor.
 
 Custom actors belong to the .blend, not to a level: one custom actor can be placed in several levels.
@@ -140,7 +141,7 @@ Each NLA track of the armature is one animation. The list follows the tracks (ne
 
 ### Collision
 
-For every template but Art group, Water and Camera animation. Collision comes from the `<name>.Collision` collection
+For every template but Art group, Water, Camera animation and Cell animation. Collision comes from the `<name>.Collision` collection
 (with [variants](#variants): the active variant's, named at the top of the panel):
 
 - **Collision meshes**: tick it and the Collision collection's meshes are collision (invisible in game; the model's
@@ -217,7 +218,7 @@ death (it plays its die animation). Export again after adding `_explode` bones.
 
 ### Code
 
-Every template but Art group and Camera animation has code. **Settings › Advanced settings › Code** picks where it
+Every template but Art group, Camera animation and Cell animation has code. **Settings › Advanced settings › Code** picks where it
 goes:
 
 | Code | What it does |
@@ -281,6 +282,7 @@ Settings** are. Each template's panel ends with the code box.
 | **Rope bridge** | `ropebridge` | the common settings |
 | **Water** | `water-vol` | **Water Settings** (its own depths, floor and electric options), a volume link |
 | **Camera animation** | — | not placed: played by cameras (below) |
+| **Cell animation** | — | not placed: played by the actors that give a cell, or a **Cell animation** actor (see [Cell animations](#cell-animations)) |
 
 ### Art group
 
@@ -618,11 +620,80 @@ from that actor's position.
 No mesh is needed. The `camera` bone needs a parent bone: the game reads no FOV on the first bone (a red check;
 **Repair Camera Rig** adds the root).
 
+### Cell animations
+
+A power cell animation of your own (the **Cell animation** template): the cell flying out of the actor that gives
+it, like the game's race ring or happy plant cells. Only the cell and, if you want, the camera move: Jak and other
+actors don't, and it has no meshes of its own (the game draws its own power cell). The cell's shell has one value to
+key, **Open / close**. The animation plays from the giving actor's position and rotation, or at a placed **Cell
+animation** actor; at the end the cell stays where it landed (collectable) or is given to Jak. It has no Collision,
+Idle & Death, Exploder Joints, code or variants.
+
+**Cell Animation** panel:
+
+| Button | What it does |
+|---|---|
+| **Make Cell Rig** | The actor's one rig (its armature, `<name>-rig` at the 3D cursor when it has none): a still `root` bone and the power cell's own skeleton at the game's rest pose (`prejoint`, `main`, `piece1`-`piece4`, `orbit`, `orbitEND`, `cell-camera`), the **Open / close** value with its drivers, and a rough cell `<name>-cell-proxy` in `<name>.Cell` to see it move (Blender only, not exported). Other bones are removed (neither art group would have them). **Repair Cell Rig** once made: puts the bones back at their rest pose. |
+| **Add Camera (Make Camera Rig)** | Adds the shot: a `camera` bone under `root` and a Blender camera `<name>-view` following it, as in the [Camera animation](#camera-animation) rig (its FOV is the bone's X scale). Without it the game's camera stays. **Repair Camera Rig** once added. |
+| **Open / close** + key | The shell: 0 closed, 1 open (the 4 shell pieces slide away from the centre; type more than 1, up to 10, to open it further). The key button (**Key Open / Close**) sets it and keys it at this frame, in the rig's active action or the track you are editing. |
+
+**The rig's bones**: animate `main` (the cell: move and turn it), the **Open / close** value and the `camera` bone,
+in Pose Mode. Leave `root`, `prejoint`, the pieces, `orbit` and `cell-camera` as they are. Each NLA track of the rig
+is one animation (the [Animations](#animations) panel), 2 frames long at least.
+
+1. **+**, a name, **Cell animation**, then **Make Cell Rig** (and **Add Camera** for a shot).
+2. Animate `main` from the cell's start (the rig's origin is the giving actor) to where it should land; key **Open /
+   close** to open the shell on the way and close it again before the end. Push each action to an NLA track.
+3. **Export This**.
+4. In an actor's **Cell animation** choice (below), pick `<name>: <track>`, build the level.
+
+**Export**: the one rig becomes two art groups, both built by GOALC:
+- `<name>.glb` (`<name>-ag.go`): `root` and the `camera` bone only, the animations `<name>-<name>-<track>`.
+- `<name>-cell.glb` (`<name>-cell-ag.go`, built with `:master-art-group "fuel-cell"`): the power cell's bones, the
+  animations `fuel-cell-<name>-<track>` with the **Open / close** baked into the pieces. In game they are linked into
+  the power cell's art group while one plays.
+
+The export also measures where each animation leaves the cell (`main` at its last frame): an earned cell that wasn't
+collected comes back there when the level reloads. The level build writes the skeleton groups of the cell animations
+the project's levels play into `lt-cell-groups.gc` (GAME.CGO), and a level that plays one loads its two art groups.
+
+**How actors play it**:
+- **Actors that give a cell** have a **Cell animation** field: the **Race Ring** (**Cell animation (last ring)**:
+  the purple / blue rings animations, None, **Custom cell animation (a Cell animation custom actor)** or **Cell
+  animation actor (linked: plays with this task's cell)**), the **Seagull Avalanche Rock**, the **Flut Flut Egg**
+  (with Spill cell) and the **Race Start (custom course)** (Direct cell reward): **Default** (the actor's own way),
+  **Custom cell animation (a Cell animation custom actor)** or **Cell animation actor (linked: plays with this task's
+  cell)**.
+- **Custom**: a **Custom cell animation** box: **Animation:** **Pick…** lists every `<actor>: <animation>` of this
+  scene's Cell animation actors, then **Give it to Jak** (off: the cell stays where it lands). It plays from the
+  actor (its position and rotation). On a race ring, **Turn with the last ring** (on) points the animation's front
+  (Blender -Y) the way Jak goes through the last ring, plus **Cell animation rotation (deg)** (an extra turn around
+  the up axis; off: that turn only).
+- **Cell animation actor**: the actor's **Cell animation actor** link: that placed actor plays its own animation where
+  it is, with the giving actor's cell (for example at the finish of a race).
+- The **Cell animation** actor (Spawn Objects, **Pickups**) is placed in a level. Its settings: **Cell animation**
+  (the same box), **Starts** (**Jak enters its volume**: a linked volume, its Volume panel; **Jak comes within a
+  distance**: **Distance (m)**, 10; **Only when another actor triggers it**: `'trigger`, or a giving actor's link),
+  **Delay (s)** (between being started and the animation), and its **game task** (the cell it gives when it starts
+  by itself). Its rotation turns the animation.
+
+While it plays, Jak is held and the rig's `camera` is the view (a Cell animation actor first waits for talking and
+loading to end, and for Jak not being hit). Errors in
+the box: **No Cell animation actor '…' in this scene**, **'…' has no exported animation '…'**; **Export the custom
+actor: the cell's end place (reloads) isn't known** when it wasn't exported since. The box says which art groups the
+level loads.
+
+Limits: only the cell and the camera move (no Jak, no other meshes: the `<name>.Cell` meshes are only for Blender);
+the shell only opens / closes (all 4 pieces together, no free posing). A track that ends with the shell open gets a
+grey check (the cell closes at once when it lands); one that doesn't key `main` leaves the cell at the actor. A Cell
+animation actor already playing doesn't take a second cell: the other actor gives its cell its own way. The game
+plays at most 16 cell animations at once.
+
 ## Variants
 
 One custom actor with several models: the same code, settings and etype, but each variant its own model, collision
-and armature (its own art group, `<name>-<variant>-ag`). For every template with code but Water (Art group and
-Camera animation have none).
+and armature (its own art group, `<name>-<variant>-ag`). For every template with code but Water (Art group,
+Camera animation and Cell animation have none).
 
 1. Tick **Settings › Use variants**, then **Add Variant**: it asks for a name (`v1`, `v2` … by default) and makes
    the variant's own Model / Collision collections under the actor's. The first variant takes the meshes already in
@@ -650,7 +721,7 @@ variants it places. In your own code, `(<name>-variant proc)` returns a placed o
 
 ## Placing them in a level
 
-The .blend's named custom actors (not camera animations) are in **Spawn Objects › Custom Types**, after **Custom
+The .blend's named custom actors (not camera or cell animations) are in **Spawn Objects › Custom Types**, after **Custom
 type**, by name, with their template's icon. Pick one and **Spawn** (or **Settings › Place in Level**): it is placed
 in the active level at the 3D cursor as `ACTOR_<name>_<n>`. An actor with variants shows a **Variant** list to pick
 from first. Export it before building the level.
@@ -708,6 +779,10 @@ The checks show in **Settings**. Red ones stop the export.
 | **a bridge needs a plank collision mesh** / **should follow a plank bone** | Keep the rig's plank collision mesh on a `bridge_pNN` bone. |
 | **needs an armature with a bone named 'camera'** / **the 'camera' bone needs a parent bone** | **Make Camera Rig** / **Repair Camera Rig**. |
 | **no animation: each exported NLA track is a camera shot** | Animate the camera bone in at least one exported track. |
+| **needs its rig: Make Cell Rig** / **the rig '…' isn't root + the fuel cell's bones at the game's rest pose** | Cell animation: **Make Cell Rig** / **Repair Cell Rig** (extra bones are named: neither art group has them). |
+| **the 'camera' bone (the shot) needs 'root' as its parent** | Cell animation: **Repair Camera Rig**. |
+| **no animation: key the rig's 'main' bone (the cell) …** / **'…' is N frame: an animation needs 2 frames or more** | Cell animation: key `main` in a track of 2 frames or more. |
+| **the game already has '…-cell'** | Cell animation: pick another name. |
 | **Exploder joints need an animation** | Add at least one exported animation. |
 | **no water plane / wave rig yet: Generate Water Plane** / **the wave bones must be children of the 'root' bone** / **no animation exported: the rig's 'idle' track …** / **too many wave bones for build-actor** | Water: **Generate Water Plane** (again). |
 | **Use variants: no variant yet** | **Add Variant**, or untick **Use variants**. |
@@ -741,6 +816,7 @@ Grey checks (it exports, but):
 | **a bridge only uses its collision mesh** | Spheres are left out on a bridge. |
 | **power cell / fly crates …** | Use a vanilla crate for those. |
 | **Export origin should be the armature's position** | Water: set it back (Generate Water Plane sets it). |
+| **'…' doesn't move the cell (no keys on 'main'): it stays at the actor** / **'…' ends with the shell open …** | Cell animation: key `main`; close the shell (**Open / close** 0) by the last frame. |
 | **Apply rotation / scale (Ctrl+A) to the water plane and rig: the waves are placed wrong** | Water: the plane or its armature is rotated or scaled. Select both, **Ctrl+A › Rotation & Scale**. |
 | **wave(s) … shorter than 2 bone spacings** | Water: those waves show coarser: a finer Wave resolution, a smaller plane or longer waves. |
 | **waves up to … m, Swim depth … m: swimming on a crest Jak leaves the volume** | Water: lower Global scale, a deeper Swim depth, or link a `VOL_` mesh. |
