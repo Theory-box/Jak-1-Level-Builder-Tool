@@ -348,6 +348,12 @@ def rename_sub_collections(level_col):
     return count
 
 
+def _is_numbered_copy(name: str, base: str) -> bool:
+    """name is base with Blender's ".001" style suffix (a copy / duplicate of it)."""
+    head, _, num = name.rpartition(".")
+    return head == base and len(num) >= 3 and num.isdigit()
+
+
 def _ensure_sub_collection(level_col, *path):
     """Find or create nested sub-collections under a level collection.
 
@@ -365,11 +371,10 @@ def _ensure_sub_collection(level_col, *path):
         # Build a globally unique name: level.Segment or level.Parent.Segment
         accumulated = f"{level_name}.{segment}" if not accumulated else f"{accumulated}.{segment}"
         unique_name = accumulated
-        child = None
-        for c in current.children:
-            if c.name == unique_name:
-                child = c
-                break
+        # (exact, else a copy's: Scene > Full Copy names the copied level's children "<name>.001" while its
+        # og_level_name stays: a new collection per attach otherwise)
+        child = next((c for c in current.children if c.name == unique_name), None) \
+            or next((c for c in current.children if _is_numbered_copy(c.name, unique_name)), None)
         if child is None:
             child = bpy.data.collections.new(unique_name)
             child["skip_export"] = False   # visible in Custom Properties, ready to turn on
