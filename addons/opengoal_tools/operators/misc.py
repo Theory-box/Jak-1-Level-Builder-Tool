@@ -279,7 +279,7 @@ def _on_depsgraph_water(scene, depsgraph):
             if not et or not _wdb.has_panel(et, "water"):
                 continue
             a = bpy.data.objects.get(an)
-            if a is None or a.get("og_water_surface_manual") or not actor_etype(a):
+            if a is None or a.library is not None or a.get("og_water_surface_manual") or not actor_etype(a):
                 continue
             if not _wdb.has_panel(actor_etype(a), "water"):
                 continue

@@ -368,7 +368,23 @@ def _custom_actor_items() -> dict:
 # ---------------------------------------------------------------------------
 # Row tooltips (hovering a Spawn Objects row's name: og.spawn_list_pick's description)
 # ---------------------------------------------------------------------------
-_TOOLTIPS: dict = {}
+_TOOLTIPS: dict = {"gen": 0, "marker": None, "tips": {}}
+
+
+def _db_gen() -> int:
+    """A database generation: goes up after db.reload() / db.invalidate() (they clear db._CACHE, and with it the
+    marker kept there), so a tooltip never outlives the database it was made from (no id(): a freed dict's
+    address can be reused)."""
+    c = getattr(_db, "_CACHE", None)
+    if c is None:
+        return 0
+    m = c.get("spawn_tooltip_marker")
+    if m is None or m is not _TOOLTIPS["marker"]:
+        m = c.setdefault("spawn_tooltip_marker", {})
+        _TOOLTIPS["marker"] = m
+        _TOOLTIPS["gen"] += 1
+        _TOOLTIPS["tips"] = {}
+    return _TOOLTIPS["gen"]
 
 
 def spawn_item_etype(item) -> Optional[str]:
@@ -404,8 +420,10 @@ def spawn_item_tooltip(spawn_id: str) -> str:
     item = get_spawn_index().get(spawn_id)
     if item is None:
         return ""
-    key = (spawn_id, id(item), id(getattr(_db, "DB", None)))
-    tip = _TOOLTIPS.get(key)
+    gen = _db_gen()
+    tips = _TOOLTIPS["tips"]
+    key = (spawn_id, gen, item.etype, item.label, item.description)
+    tip = tips.get(key)
     if tip is None:
         et = spawn_item_etype(item)
         if item.etype:
@@ -416,9 +434,9 @@ def spawn_item_tooltip(spawn_id: str) -> str:
             tip = (f"{et}\n" if et else "") + f"{item.label}: add-on item\n{item.description}"
             if et and _db.actor_has_variant(et):
                 tip += f"\nVariants: {len(_db.variant_choices(et))}"
-        if len(_TOOLTIPS) > 2000:
-            _TOOLTIPS.clear()
-        _TOOLTIPS[key] = tip
+        if len(tips) > 2000:
+            tips.clear()
+        tips[key] = tip
     return tip
 
 

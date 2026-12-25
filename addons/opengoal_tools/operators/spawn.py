@@ -234,12 +234,13 @@ def _object_mode(ctx):
         bpy.ops.object.mode_set(mode="OBJECT")
 
 
-def make_actor(ctx, etype, location, name=None, variant=None, variant_sub=None, preview=True):
+def make_actor(ctx, etype, location, name=None, variant=None, variant_sub=None, preview=True, level=None):
     """A new ACTOR_<etype>_<n> empty at location (in its level sub-collection):
     DB look (shape, size, colour, rotation offset / locks), the variant and its
     default values, every field's default, field drivers and the model
-    preview. name: the uid part (<n>); taken -> <name>-1, -2 ... Used by
-    Add Entity and the GOAL file import."""
+    preview. name: the uid part (<n>); taken -> <name>-1, -2 ... level: the
+    level collection to put it in (Convert Entities: the source's level), else
+    the active level. Used by Add Entity and the GOAL file import."""
     from ..collections import free_object_name, next_actor_name
     info = ENTITY_DEFS.get(etype, {})
     if name:
@@ -260,8 +261,12 @@ def make_actor(ctx, etype, location, name=None, variant=None, variant_sub=None, 
         o.rotation_euler = [math.radians(a) for a in _rot]
     o.lock_rotation = _db.rotation_lock(etype)
     o.show_axis = bool((_db.find_actor(etype) or {}).get("show_axis"))   # DB "show_axis": its rotation matters (Actor Light)
-    ctx.scene.collection.objects.link(o)
-    _link_object_to_sub_collection(ctx.scene, o, *_col_path_for_entity(etype))   # (custom: Custom Types)
+    if level is not None:            # straight into that level's sub-collection (a new object: in no other one)
+        from ..collections import _ensure_sub_collection
+        _ensure_sub_collection(level, *_col_path_for_entity(etype)).objects.link(o)
+    else:
+        ctx.scene.collection.objects.link(o)
+        _link_object_to_sub_collection(ctx.scene, o, *_col_path_for_entity(etype))   # (custom: Custom Types)
     # Variant selection -> the actor's variant field (crate types, bridge variants, ...)
     _vf = _db.variant_field(etype)
     if _vf and variant:

@@ -944,10 +944,18 @@ def default_material(liquid, refl=None):
         et.location = (-400, -300)
         nt.links.new(et.outputs["Color"], bsdf.inputs["Specular Tint"])
     blend = transparent(liquid)                       # (glTF BLEND; else OPAQUE: dark eco only reflects)
-    try:
-        m.surface_render_method = "BLENDED" if blend else "DITHERED"
-    except (AttributeError, TypeError):
-        m.blend_method = "BLEND" if blend else "OPAQUE"
+    done = False
+    if hasattr(m, "surface_render_method"):           # (EEVEE Next, 4.2+)
+        try:
+            m.surface_render_method = "BLENDED" if blend else "DITHERED"
+            done = True
+        except (AttributeError, TypeError):
+            pass
+    if not done and hasattr(m, "blend_method"):       # (legacy EEVEE: may be gone in 5.x)
+        try:
+            m.blend_method = "BLEND" if blend else "OPAQUE"
+        except (AttributeError, TypeError):
+            pass
     m.diffuse_color = tuple(LOOKS[liquid][0]) + (LOOKS[liquid][2],)
     return m
 
@@ -1082,16 +1090,46 @@ def placed_floor(o, w):
     return max(0.1, f)
 
 
+_LINKED_VOLS = {"key": None, "levels": {}, "owner": {}}
+
+
+def _vols_by_target(scene, level_col):
+    """{target name: VOL_ name} of a level, the export's rule (export/actors.collect_actors: the level's exported
+    objects in order, the first VOL_ linking a target wins)."""
+    from .collections import _level_objects
+    from .export.volumes import _vol_link_targets
+    objs = _level_objects(scene, level_col) if level_col is not None else list(scene.objects)
+    m = {}
+    for v in objs:
+        if v.type == "MESH" and v.name.startswith("VOL_"):
+            for tn in _vol_link_targets(v):
+                m.setdefault(tn, v.name)
+    return m
+
+
 def linked_vol(o):
-    """The VOL_ mesh linked to placed actor o (its volume instead of the plane's box), or None."""
+    """The VOL_ mesh linked to placed actor o (its volume instead of the plane's box), or None. The one the export
+    uses (its level's objects, first VOL_ linking it). Cached (panel draws): built again only after an edit
+    (custom_actors._SGEN: links, renames, load / undo; not a click or a move)."""
     sc = getattr(bpy.context, "scene", None)
     if o is None or sc is None:
         return None
-    for v in sc.objects:
-        if v.type == "MESH" and v.name.startswith("VOL_") and any(
-                l.target_name == o.name for l in getattr(v, "og_vol_links", ())):
-            return v
-    return None
+    from .custom_actors import _SGEN
+    key = (sc.name, _SGEN[0], len(bpy.data.objects))
+    c = _LINKED_VOLS
+    if c["key"] != key:
+        c.update(key=key, levels={}, owner={})
+    on = o.name
+    if on not in c["owner"]:
+        from .level_switch import level_of
+        lv = level_of(sc, o)
+        c["owner"][on] = lv.name if lv is not None else None
+    ln = c["owner"][on]
+    if ln not in c["levels"]:
+        lv = bpy.data.collections.get(ln) if ln is not None else None
+        c["levels"][ln] = _vols_by_target(sc, lv)
+    vn = c["levels"][ln].get(on)
+    return bpy.data.objects.get(vn) if vn else None
 
 
 def floor_warnings(o, w, vol=None):

@@ -149,8 +149,11 @@ _CAND = {"n": -1, "rings": [], "place": []}
 def candidates():
     """(race-ring actor names, place-on-path actor names): the only actors the
     depsgraph handlers look at, found by one scan when the number of objects
-    changes (or after invalidate_candidates())."""
-    n = len(bpy.data.objects)
+    or custom_actors._SGEN changes (an edit: Convert Entities, a rename, a
+    property, load / undo; not a click or a move), or after
+    invalidate_candidates()."""
+    from .custom_actors import _SGEN
+    n = (len(bpy.data.objects), _SGEN[0])
     if _CAND["n"] != n:
         rings, place = [], []
         for o in bpy.data.objects:
