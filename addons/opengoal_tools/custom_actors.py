@@ -1629,6 +1629,16 @@ def auto_bounds_cached(a):
 _BOUNDS: dict = {}
 
 
+def restore_solo(ad, solo):
+    """The NLA tracks' solo back ({track name: is_solo}). Setting is_solo (True or False) clears it on every
+    track of the AnimData first: all off, then on for the soloed ones only."""
+    for t in ad.nla_tracks:
+        t.is_solo = False
+    for t in ad.nla_tracks:
+        if solo.get(t.name):
+            t.is_solo = True
+
+
 def measure_anim_reach(scene, a, step=3):
     """How far (m) any bone gets from its rest place in the exported animations (each track played
     alone, every few frames). Leaves the frame and the tracks' solo as they were."""
@@ -1646,9 +1656,11 @@ def measure_anim_reach(scene, a, step=3):
     # (the active action / a tweaked strip would mix into the soloed track: off while measuring)
     tweak = ad.use_tweak_mode
     act, slot = ad.action, getattr(ad, "action_slot", None)
+    stash = stash_slot = None
     try:
         if tweak:
             ad.use_tweak_mode = False
+            stash, stash_slot = ad.action, getattr(ad, "action_slot", None)   # (the active action under the tweak)
         if ad.action is not None:
             ad.action = None
         for t in tr:
@@ -1661,10 +1673,13 @@ def measure_anim_reach(scene, a, step=3):
                     reach = max(reach, (mw @ pb.head - h).length, (mw @ pb.tail - tl).length)
             t.is_solo = False
     finally:
-        for t in ad.nla_tracks:
-            t.is_solo = solo.get(t.name, False)
+        restore_solo(ad, solo)
         try:
             if tweak:
+                if stash is not None and ad.action is None:      # (re-entering stashes ad.action again)
+                    ad.action = stash
+                    if stash_slot is not None and getattr(ad, "action_slot", stash_slot) != stash_slot:
+                        ad.action_slot = stash_slot
                 ad.use_tweak_mode = True            # (sets the tweaked strip's action back itself)
             elif act is not None and ad.action is None:
                 ad.action = act

@@ -140,6 +140,17 @@ def sort_and_clean(scene, level_col, s=None):
             in_levels.update(lv.all_objects)
         known = set(all_objs)
         outside = [o for o in scene.objects if o.library is None and o not in in_levels and o not in known]
+        if s.from_disabled and outside:              # (the user's own Disable Export collections outside the levels)
+            out_off = set()
+
+            def walk_out(c, dis):
+                for ch in c.children:
+                    d = dis or _col_is_no_export(ch)
+                    if d:
+                        out_off.update(ch.objects)
+                    walk_out(ch, d)
+            walk_out(scene.collection, False)
+            outside = [o for o in outside if o not in out_off]
         all_objs += outside
     outside = set(outside)
     scene_cols = [scene.collection] + list(scene.collection.children_recursive)
@@ -150,10 +161,19 @@ def sort_and_clean(scene, level_col, s=None):
     _lv = str(level_col.get("og_level_name", level_col.name))
     _fam = {p: bpy.data.collections.get(f"{_lv}." + ".".join(p)) for p in spawnable_family_paths()}
     target_off = {}                                  # path -> it's (inside) a Disable Export collection
+    # all_objects is worked out on every access: each collection's set built once (an object's own membership
+    # only changes in its own turn; links added below)
+    _members = {}
+
+    def members(c):
+        m = _members.get(c)
+        if m is None:
+            m = _members[c] = set(c.all_objects)
+        return m
 
     def _in_other_family(obj, target_path):
         return any(c is not None and p != target_path and p[:len(target_path)] == target_path
-                   and obj.name in c.all_objects for p, c in _fam.items())
+                   and obj in members(c) for p, c in _fam.items())
 
     for obj in all_objs:
         prev = _is_any_preview(obj)
@@ -182,14 +202,16 @@ def sort_and_clean(scene, level_col, s=None):
 
         # Already in the right collection, or a folder of it (the user's own
         # Geometry folders) — skip
-        if obj.name in target_col.all_objects and not _in_other_family(obj, target_path):
+        if obj in members(target_col) and not _in_other_family(obj, target_path):
             continue
         target_col.objects.link(obj)
+        members(target_col).add(obj)
         # out of the scene root, the level's other collections (other levels', scenes' and the user's own
         # collections keep it; a linked library one can't be changed: skipped, the rest go on); an object from
         # outside the levels: out of this scene's other collections
+        users = set(obj.users_collection)
         for col in (scene_cols if obj in outside else [scene.collection] + level_tree):
-            if col == target_col or col.library is not None or obj.name not in col.objects:
+            if col == target_col or col not in users or col.library is not None:
                 continue
             try:
                 col.objects.unlink(obj)

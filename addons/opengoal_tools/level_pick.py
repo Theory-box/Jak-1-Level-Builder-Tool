@@ -190,14 +190,60 @@ def migrate(*_args):
             if o.name in done or o.library is not None:
                 continue
             done.add(o.name)
-            for prop, (legacy, _c, _k) in FIELDS.items():
-                if prop + "_v" not in o and _raw(o, legacy) is not None:
-                    try:
-                        o[prop + "_v"] = legacy_value(o, prop, sc)
-                        n += 1
-                    except Exception:
-                        pass
+            n += _migrate_obj(o, sc)
+    _remember()
     return n
+
+
+def _migrate_obj(o, sc):
+    """migrate for one object (read with scene sc's levels): how many fields it took."""
+    n = 0
+    for prop, (legacy, _c, _k) in FIELDS.items():
+        if prop + "_v" not in o and _raw(o, legacy) is not None:
+            try:
+                o[prop + "_v"] = legacy_value(o, prop, sc)
+                n += 1
+            except Exception:
+                pass
+    return n
+
+
+_SEEN = {"count": -1, "ptrs": frozenset()}     # the objects at the last check (pointers)
+
+
+def _remember():
+    try:
+        objs = bpy.data.objects
+        _SEEN["ptrs"] = frozenset(o.as_pointer() for o in objs)
+        _SEEN["count"] = len(objs)
+    except Exception:
+        _SEEN["count"] = -1
+
+
+@persistent
+def _on_depsgraph(scene, _depsgraph=None):
+    """Objects appended / linked later from an older .blend (old pick, no <prop>_v): migrated too, only the new
+    ones (O(1) until the object count changes)."""
+    try:
+        n = len(bpy.data.objects)
+    except Exception:
+        return
+    if n == _SEEN["count"]:
+        return
+    if _SEEN["count"] >= 0:
+        old = _SEEN["ptrs"]
+        for o in bpy.data.objects:
+            if o.library is None and o.as_pointer() not in old:
+                _migrate_obj(o, scene)
+    _remember()
+
+
+def _init():
+    try:
+        migrate()
+    except Exception:
+        pass
+    return None
 
 
 # ── the sources ──────────────────────────────────────────────────────────────
@@ -471,16 +517,17 @@ def draw_note(layout, scene, owner, prop, nick=False):
 def register():
     if migrate not in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.append(migrate)
-
-    def _deferred():
-        try:
-            migrate()
-        except Exception:
-            pass
-        return None
-    bpy.app.timers.register(_deferred, first_interval=0.0)
+    if _on_depsgraph not in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.append(_on_depsgraph)
+    if not bpy.app.timers.is_registered(_init):
+        bpy.app.timers.register(_init, first_interval=0.0)
 
 
 def unregister():
     while migrate in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(migrate)
+    while _on_depsgraph in bpy.app.handlers.depsgraph_update_post:
+        bpy.app.handlers.depsgraph_update_post.remove(_on_depsgraph)
+    if bpy.app.timers.is_registered(_init):        # (a pending one would run on the unloaded module)
+        bpy.app.timers.unregister(_init)
+    _SEEN["count"] = -1

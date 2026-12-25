@@ -99,9 +99,11 @@ def _ensure_preview_collection(scene) -> bpy.types.Collection:
 def migrate_preview_collections() -> int:
     """Files saved before: their levels' Preview Meshes collections get Disable Export off (once). Returns how
     many were changed."""
+    import re
     n = 0
+    pat = re.compile(r".+\." + re.escape(_PREVIEW_COL) + r"(\.\d{3,})?")     # (a copied scene's: ".001")
     for c in bpy.data.collections:
-        if c.library is None and c.name.endswith("." + _PREVIEW_COL) and _PREVIEW_COL_V2 not in c.keys():
+        if c.library is None and pat.fullmatch(c.name) and _PREVIEW_COL_V2 not in c.keys():
             n += bool(c.get("skip_export"))
             _preview_col_v2(c)
     return n
@@ -237,6 +239,7 @@ def _reuse_or_import(ctx, glb_path: Path, mesh_name: str) -> bpy.types.Object | 
     cache = _cache_file(glb_path)
     kept = _load_cached(cache, mesh_name)
     if kept is not None:
+        _name_data(kept, mesh_name)
         _tag_src(kept, src)
         ctx.scene.collection.objects.link(kept)
         return kept
@@ -250,9 +253,18 @@ def _reuse_or_import(ctx, glb_path: Path, mesh_name: str) -> bpy.types.Object | 
     kept = _strip_and_keep_mesh(new_objs, glb_stem=mesh_name)
     _drop_import_leftovers(before)
     if kept is not None:
+        _name_data(kept, mesh_name)
         _tag_src(kept, src)
         _write_cache(kept, cache)
     return kept
+
+
+def _name_data(obj, mesh_name) -> None:
+    """The kept mesh data named after the GLB stem, so the next actor finds it (a custom GLB made in Blender has
+    its mesh named "Cube" / "Mesh.001": never matched, a new copy per actor). The game's GLBs already match."""
+    md = getattr(obj, "data", None)
+    if md is not None and md.name != mesh_name and md.name.split(".")[0] != mesh_name:
+        md.name = mesh_name
 
 
 _SRC_KEY = "og_preview_src"          # (preview mesh data) the GLB it was made from: <stem>-<size>-<mtime>
@@ -357,10 +369,11 @@ def _prune_cache(path):
     """The model's older cache files (a GLB extracted again: a new name) go, but the newest _CACHE_KEEP others
     (another install's version of the model)."""
     import re
-    m = re.fullmatch(r"(.+)-\d+-\d+\.blend", path.name)
+    # (custom_assets models: "-v2" before .blend, _custom_tag)
+    m = re.fullmatch(r"(.+)-\d+-\d+(?:-v\d+)?\.blend", path.name)
     if not m:
         return
-    pat = re.compile(re.escape(m.group(1)) + r"-\d+-\d+\.blend")
+    pat = re.compile(re.escape(m.group(1)) + r"-\d+-\d+(?:-v\d+)?\.blend")
     try:
         old = [p for p in path.parent.iterdir() if p != path and pat.fullmatch(p.name)]
         old.sort(key=lambda p: p.stat().st_mtime, reverse=True)
@@ -433,8 +446,19 @@ def clean_level(scene, level_col, previews=True, collections=True, data=True, ke
             walk(ch)
     for sc in bpy.data.scenes:
         walk(sc.collection)
+    # still used though in no scene: a fake user, an object's instance (a custom actor's "<coll>.Preview" before its
+    # Model has meshes, the user's own instances), a Collection Info node ... (users beyond its parent collections)
+    insts = {o.instance_collection for o in bpy.data.objects if o.instance_collection is not None} \
+        if collections else set()
+    parents = {}
+    for p in (list(bpy.data.collections) + [sc.collection for sc in bpy.data.scenes]) if collections else ():
+        for ch in p.children:
+            parents[ch] = parents.get(ch, 0) + 1
+
+    def used(c):
+        return c.use_fake_user or c in insts or c.users - parents.get(c, 0) > 0
     for c in (list(bpy.data.collections) if collections else ()):
-        if c.library is None and not c.all_objects and not c.children and \
+        if c.library is None and not c.all_objects and not c.children and not used(c) and \
                 (c not in linked or c.name.startswith("glTF_not_exported")):
             bpy.data.collections.remove(c)
             out["collections"] += 1
@@ -711,9 +735,15 @@ def _get_or_create_ghost_material() -> bpy.types.Material:
 
     mat = bpy.data.materials.new(name=_WAYPOINT_GHOST_MAT)
     mat.use_nodes = True
-    mat.blend_method = "BLEND"          # Alpha blend in EEVEE
-    mat.shadow_method = "NONE"          # No shadow casting
-    mat.use_backface_culling = False
+    # alpha blend, no shadow: the legacy EEVEE settings (blend_method / shadow_method) and the 4.2+ ones, whichever
+    # this Blender has (as boundary_viz)
+    for attr, val in (("blend_method", "BLEND"), ("shadow_method", "NONE"), ("surface_render_method", "BLENDED"),
+                      ("use_backface_culling", False)):
+        if hasattr(mat, attr):
+            try:
+                setattr(mat, attr, val)
+            except Exception:
+                pass
 
     nodes = mat.node_tree.nodes
     links = mat.node_tree.links
@@ -771,22 +801,37 @@ def attach_waypoint_preview(ctx, etype: str, waypoint_empty: bpy.types.Object) -
     if existing_mesh_data is not None:
         mesh_obj = bpy.data.objects.new(mesh_name, existing_mesh_data)
         ctx.scene.collection.objects.link(mesh_obj)
+        before = None
     else:
         if not glb_path.exists():
             return False
-        new_objs = _import_glb(ctx, glb_path)
-        if not new_objs:
-            return False
+        # as the actor previews: from the preview cache, or imported in preview mode (selection / active object
+        # kept), the importer's leftovers (glTF_not_exported, armature / material / image data) removed
         raw_stem = Path(glb_rel).stem
-        mesh_obj = _strip_and_keep_mesh(new_objs, glb_stem=raw_stem)
-        if mesh_obj is None:
-            return False
+        before = _data_snapshot()
+        cache = _cache_file(glb_path)
+        mesh_obj = _load_cached(cache, raw_stem)
+        if mesh_obj is not None:
+            ctx.scene.collection.objects.link(mesh_obj)
+        else:
+            new_objs = _import_glb(ctx, glb_path, preview=True)
+            mesh_obj = _strip_and_keep_mesh(new_objs, glb_stem=raw_stem) if new_objs else None
+            if mesh_obj is None:
+                _drop_import_leftovers(before)
+                return False
+            _name_data(mesh_obj, raw_stem)
+            _tag_src(mesh_obj, _src_key(glb_path))
+            _write_cache(mesh_obj, cache)        # (before the ghost material: the actor previews read it too)
         # Rename mesh data so future waypoints reuse it cleanly
         mesh_obj.data.name = mesh_name
         mesh_obj.name      = mesh_name
+        if _SRC_KEY in mesh_obj.data:
+            del mesh_obj.data[_SRC_KEY]          # (a ghost: never taken for the actor preview's mesh)
 
     # ---- Apply ghost material (white, 50% alpha, no textures) ----
     _apply_ghost_material(mesh_obj)
+    if before is not None:
+        _drop_import_leftovers(before)           # (the model's own materials / images: unused now)
 
     # ---- Parent to waypoint empty ----
     mesh_obj.location              = (0.0, 0.0, 0.0)
@@ -857,8 +902,27 @@ _QUEUE_DUE = [False]
 _BUDGET = 0.03                    # s of loading per timer run
 
 
+_DUE_FLAG = "_og_preview_due_any"   # (on the scenes) a preview is waiting: undo / redo scans the objects only then
+
+
+def _set_due_flag(on: bool) -> None:
+    """The scenes' "a preview is waiting" mark: in the undo steps with it, so undo / redo knows if any actor of that
+    step still waits (no scan of every object otherwise)."""
+    for sc in bpy.data.scenes:
+        if sc.library is not None or bool(sc.get(_DUE_FLAG)) == on:
+            continue
+        try:
+            if on:
+                sc[_DUE_FLAG] = True
+            else:
+                del sc[_DUE_FLAG]
+        except (AttributeError, RuntimeError, TypeError, KeyError):
+            pass
+
+
 def queue_preview(obj) -> None:
     obj[_DUE_PROP] = True
+    _set_due_flag(True)
     if obj.name not in _QUEUE:
         _QUEUE.append(obj.name)
     if not _DEFER[0]:
@@ -910,6 +974,7 @@ def flush_previews() -> int:
     while _QUEUE:
         _load_one(ctx, _QUEUE.pop(0))
         n += 1
+    _set_due_flag(False)
     return n
 
 
@@ -932,20 +997,38 @@ def _load_queued():
     if _QUEUE:
         return 0.0                   # (the rest after a redraw)
     _QUEUE_DUE[0] = False
+    try:
+        _set_due_flag(False)
+    except Exception:
+        pass
     return None
 
 
 @bpy.app.handlers.persistent
-def _requeue_due(*_a):
-    """Undo / redo / file load: actors whose preview was still loading at that step get it again."""
+def _requeue_due(*_a, full=False):
+    """Undo / redo: actors whose preview was still loading at that step get it again. Only a step with a preview
+    waiting (the scenes' _DUE_FLAG) is scanned (Kuitar: only recompute what changed). full: every object (file load:
+    files saved before the flag)."""
     _QUEUE.clear()
     if not previews_on():
         return
+    if not full and not any(sc.get(_DUE_FLAG) for sc in bpy.data.scenes):
+        return
+    found = False
     for o in bpy.data.objects:
         if o.get(_DUE_PROP) and o.library is None and not any(_is_any_preview(c) for c in o.children):
             queue_preview(o)
+            found = True
+    if not found:
+        _set_due_flag(False)
     if not _DEFER[0]:
         flush_previews()
+
+
+@bpy.app.handlers.persistent
+def _requeue_due_load(*_a):
+    """File load: every object looked at (a file saved before the scenes' flag)."""
+    _requeue_due(full=True)
 
 
 def _select_via_preview() -> bool:
@@ -1244,8 +1327,9 @@ def register_handler() -> None:
         bpy.app.handlers.depsgraph_update_post.append(_on_depsgraph_update)
     for h in _LOAD_HANDLERS:
         hs = getattr(bpy.app.handlers, h)
-        if _requeue_due not in hs:
-            hs.append(_requeue_due)
+        fn = _requeue_due_load if h == "load_post" else _requeue_due
+        if fn not in hs:
+            hs.append(fn)
     _subscribe_snap()
     if _subscribe_snap not in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.append(_subscribe_snap)
@@ -1257,8 +1341,9 @@ def unregister_handler() -> None:
         bpy.app.handlers.depsgraph_update_post.remove(_on_depsgraph_update)
     for h in _LOAD_HANDLERS:
         hs = getattr(bpy.app.handlers, h)
-        if _requeue_due in hs:
-            hs.remove(_requeue_due)
+        for fn in (_requeue_due, _requeue_due_load):
+            if fn in hs:
+                hs.remove(fn)
     if _subscribe_snap in bpy.app.handlers.load_post:
         bpy.app.handlers.load_post.remove(_subscribe_snap)
     bpy.msgbus.clear_by_owner(_SNAP_OWNER)

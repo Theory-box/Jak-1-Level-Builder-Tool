@@ -5,7 +5,7 @@
 # ---------------------------------------------------------------------------
 
 import bpy
-from .export.fileio import atomic_write, write_text_keep
+from .export.fileio import atomic_write, write_text_keep, rewrite
 import os, re, json, socket, subprocess, threading, time
 from pathlib import Path
 from .data import needed_tpages
@@ -120,18 +120,17 @@ def _apply_engine_patches():
     vol_h = _data() / "goal_src" / "jak1" / "engine" / "geometry" / "vol-h.gc"
     if not vol_h.exists():
         return patched
-    text = vol_h.read_text(encoding="utf-8")
-    new_text = text
-    new_text = new_text.replace(
-        "(method-of-type res-lump lookup-tag-idx) (the-as entity-actor s5-1) 'vol 'exact 0.0",
-        "(method-of-type res-lump lookup-tag-idx) (the-as entity-actor s5-1) 'vol 'base 0.0"
-    )
-    new_text = new_text.replace(
-        "(method-of-type res-lump lookup-tag-idx) (the-as entity-actor s5-2) 'cutoutvol 'exact 0.0",
-        "(method-of-type res-lump lookup-tag-idx) (the-as entity-actor s5-2) 'cutoutvol 'base 0.0"
-    )
-    if new_text != text:
-        write_text_keep(vol_h, new_text)
+    def _fn(new_text):
+        new_text = new_text.replace(
+            "(method-of-type res-lump lookup-tag-idx) (the-as entity-actor s5-1) 'vol 'exact 0.0",
+            "(method-of-type res-lump lookup-tag-idx) (the-as entity-actor s5-1) 'vol 'base 0.0"
+        )
+        return new_text.replace(
+            "(method-of-type res-lump lookup-tag-idx) (the-as entity-actor s5-2) 'cutoutvol 'exact 0.0",
+            "(method-of-type res-lump lookup-tag-idx) (the-as entity-actor s5-2) 'cutoutvol 'base 0.0"
+        )
+    # (fileio.rewrite: under the file's lock, a non-UTF-8 byte kept, its own line ends)
+    if rewrite(vol_h, _fn):
         patched.append("vol-h.gc")
         log("  [patch] vol-h.gc patched: 'exact -> 'base for vol-control lookup")
     return patched
@@ -151,16 +150,23 @@ def _apply_actor_light_patch():
     p = _data() / "goal_src" / "jak1" / "engine" / "draw" / "drawable.gc"
     if not p.exists():
         return False
-    text = p.read_text(encoding="utf-8")
-    if _AL_TAG in text:
+    bad = []
+
+    def _fn(text):
+        if _AL_TAG in text:
+            return text
+        new = text.replace("\n(defun dma-add-process-drawable (", "\n" + _AL_DEFINE + "\n\n(defun dma-add-process-drawable (", 1)
+        new = _AL_CALL_RX.sub(lambda m: f"\n{m.group(1)}(if *actor-light-hook* (set! lgt (*actor-light-hook* arg0 lgt cur-lgt))) "
+                                        f"{_AL_TAG}{m.group(0)}", new, count=1)
+        if new.count(_AL_TAG) != 2:
+            bad.append(1)
+            return text
+        return new
+    # (fileio.rewrite: under the file's lock, a non-UTF-8 byte kept, its own line ends)
+    if not rewrite(p, _fn):
+        if bad:
+            log("  [patch] drawable.gc: Actor Light hook not added (the draw code isn't what the addon expects)")
         return False
-    new = text.replace("\n(defun dma-add-process-drawable (", "\n" + _AL_DEFINE + "\n\n(defun dma-add-process-drawable (", 1)
-    new = _AL_CALL_RX.sub(lambda m: f"\n{m.group(1)}(if *actor-light-hook* (set! lgt (*actor-light-hook* arg0 lgt cur-lgt))) "
-                                    f"{_AL_TAG}{m.group(0)}", new, count=1)
-    if new.count(_AL_TAG) != 2:
-        log("  [patch] drawable.gc: Actor Light hook not added (the draw code isn't what the addon expects)")
-        return False
-    write_text_keep(p, new)
     log("  [patch] drawable.gc: Actor Light hook added (full engine compile)")
     return True
 
@@ -645,10 +651,19 @@ def patch_entity_gc(navmesh_actors, scene=None, levels=None):
     if not p.exists():
         log(f"WARNING: entity.gc not found at {p}")
         return
+    # (read-change-write under the file's lock: two Blenders exporting at once don't lose each other's cases)
+    from .export.fileio import FileLock
+    with FileLock(p):
+        return _patch_entity_gc_locked(p, navmesh_actors, scene, levels)
 
+
+def _patch_entity_gc_locked(p, navmesh_actors, scene, levels):
+    """patch_entity_gc's read-change-write (the caller holds entity.gc's lock). A byte that isn't UTF-8 is kept
+    (fileio.decode / encode: surrogateescape), the file's own line ends too."""
+    from .export.fileio import decode as _dec, encode as _enc
     raw  = p.read_bytes()
     crlf = b"\r\n" in raw
-    txt  = raw.decode("utf-8").replace("\r\n", "\n")
+    txt  = _dec(raw, p).replace("\r\n", "\n")
     # the other levels' cases, kept (their level still has its folder; ids of the written levels go)
     levels = levels or {}
     written = {aid for aid, _m in navmesh_actors}
@@ -710,16 +725,16 @@ def patch_entity_gc(navmesh_actors, scene=None, levels=None):
             txt = txt.replace("  (let* ((entity-type (-> this etype))",
                               "  (lt-custom-nav-setup this)\n  (let* ((entity-type (-> this etype))", 1)
         out = txt.replace("\n", "\r\n") if crlf else txt
-        if out.encode("utf-8") != raw:
-            atomic_write(p, out.encode("utf-8"))
+        if _enc(out) != raw:
+            atomic_write(p, _enc(out))
             log("Patched entity.gc: custom-nav hook" + (" (TFL's own hook used)" if _tfl else ""))
         return
 
     if not navmesh_actors and not kept:
         # Nothing to inject — just clean file
         out = txt.replace("\n", "\r\n") if crlf else txt
-        if out.encode("utf-8") != raw:
-            atomic_write(p, out.encode("utf-8"))
+        if _enc(out) != raw:
+            atomic_write(p, _enc(out))
             log("entity.gc: cleaned (no navmesh actors)")
         return
 
@@ -773,10 +788,10 @@ def patch_entity_gc(navmesh_actors, scene=None, levels=None):
     )
 
     out = txt.replace("\n", "\r\n") if crlf else txt
-    if out.encode("utf-8") == raw:
+    if _enc(out) == raw:
         log("Skipped entity.gc (unchanged)")
         return
-    atomic_write(p, out.encode("utf-8"))
+    atomic_write(p, _enc(out))
     log(f"Patched entity.gc with {len(navmesh_actors)} nav-mesh actor(s) (+{len(kept)} of other levels kept)")
 
 def _engine_files():
@@ -915,31 +930,45 @@ def write_level_files(name, scene, depsgraph=None, state=None, navmesh=True):
     from . import project_file as _pf
     from .collections import _active_level_col as _alc, _resolve_vis_nick as _rvn
     _col = _alc(scene)
-    _clash = _pf.conflicts(scene, name, int(_col.get("og_level_index", 100)) if _col is not None else 100,
-                           _rvn(_col) if _col is not None else "", base_id, len(actors) + 64)
     from .moods import level_missing as _lm
     _miss = _lm(scene, _col)
     if _miss:
         raise RuntimeError("Level mood: " + "; ".join(_miss) + " (the game would crash loading the level)")
-    if _clash:
-        raise RuntimeError("Clashes with the project: " + "; ".join(_clash) + ". (That .blend an older copy of "
-                           "this one? Level > Project Settings > Name in project: its name)")
     aggro_actors  = collect_aggro_triggers(scene)
     custom_actors = collect_custom_triggers(scene)
     _trig = cam_actors + trigger_actors + aggro_actors + custom_actors + collect_task_triggers(scene)
+    # every id the .jsonc gives out: actors + triggers + Always Include actors + built-in cameras (build_level numbers
+    # them after the actors); actor_ids.actor_count (next free base, the panels' checks) counts the same objects
+    from .actor_ids import export_aid_count as _eac, actor_count as _ac
+    _aids = max(_eac(scene, len(actors) + len(_trig)), _ac(_col))
+    state["aid_count"] = _aids
+    _clash = _pf.conflicts(scene, name, int(_col.get("og_level_index", 100)) if _col is not None else 100,
+                           _rvn(_col) if _col is not None else "", base_id, _aids + 64)
+    if _clash:
+        raise RuntimeError("Clashes with the project: " + "; ".join(_clash) + ". (That .blend an older copy of "
+                           "this one? Level > Project Settings > Name in project: its name)")
+    from .actor_ids import blend_overlaps as _bo
+    for _w in _bo(scene, name, base_id, _aids):     # (this .blend's other levels: a warning, their ids stay)
+        log(f"WARNING: level {name}: {_w}")
     write_jsonc(name, actors, ambients, _trig, base_id, scene=scene)
     write_nav_gc(name, scene)          # custom-nav system: the level's -nav.gc
     from .export.particles_export import write_level_part
     write_level_part(name, scene)      # the level's own particles: <level>-part.gc (before the .gd lists it)
-    write_gd(name, ags, code_deps, tpages, scene=scene, extras_ags=extras)
     navmesh_actors = _collect_navmesh_actors(scene)
     _lv_objs = _level_objects(scene)
     from .export.level_tools import ensure_level_tools
     ensure_level_tools()              # shared lt-checkpoint (checkpoint triggers)
+    # shared code before the .gd: a shared file that moves to GAME.CGO in this export is left out of the .gd
+    # (and the game.gp lines) now, not only at the next export (the first and second export give the same .gd)
+    from .export.shared_code import sync as _sync_shared, moved as _moved_shared
+    _moved0 = _moved_shared()
     from .export.edited import ensure_shared
     ensure_shared(scene, _lv_objs)    # shared edited actors (lt-<file>.gc)
-    from .export.shared_code import sync as _sync_shared
     _sync_shared()                    # (Add-on shared code in GAME.CGO: game.gd / the levels' .gd follow it)
+    if _moved_shared() != _moved0:
+        code_deps = needed_code(actors)
+        log(f"[code-deps] (shared code moved to / out of GAME.CGO) {code_deps}")
+    write_gd(name, ags, code_deps, tpages, scene=scene, extras_ags=extras)
     write_gc(name, has_triggers=bool(trigger_actors), has_aggro_triggers=bool(aggro_actors), has_custom_triggers=bool(custom_actors), scene=scene)
     from . import pov as _pov
     _pov.write_global(scene, _pov.project_groups(scene))   # (camera animations: GAME.CGO)
@@ -988,7 +1017,7 @@ def write_level_files(name, scene, depsgraph=None, state=None, navmesh=True):
     # the project file: this level's record in this .blend's section (og-project.jsonc)
     from . import project_file as _pf
     _pf.record_level(scene, name, _pf.level_record(scene, name, list(actors) + list(_trig), spawns, _boundaries,
-                                                   navmesh_actors, code=_code))
+                                                   navmesh_actors, code=_code, aid_count=_aids))
     return navmesh_actors
 
 

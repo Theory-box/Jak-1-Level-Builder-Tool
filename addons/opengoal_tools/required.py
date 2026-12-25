@@ -695,9 +695,9 @@ def _rebuild(scene):
     from .collections import _active_level_col
     from . import actor_ids as _aid
     col = _active_level_col(scene)
-    n = sum(1 for o in objs if actor_etype(o))
+    n = _aid.actor_count(col)        # (every id-taking object: actors, cameras, VOL_ links, Always Include)
     text = _aid.level_warning(scene, col, n)
-    if text:
+    if text and col is not None:
         sres[_aid.level_key(col)] = [{"panel": "level", "type": _aid.WARNING_TYPE, "level": True, "label": text,
                                       "range": _aid.id_range(_aid.base_id(col), n)}]
     _CACHE["by_actor"] = res

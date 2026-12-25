@@ -149,14 +149,32 @@ def _rename_together(pairs):
 
 def _game_names(full, scene):
     """{old game name: new game name} of the renamed actors (the 'name lump: <nick>-<etype>-<n>)."""
-    from .collections import actor_lump_name
     out = {}
     for old, new in full.items():
         if is_actor(old) and is_actor(new):
-            g0, g1 = actor_lump_name(old, scene), actor_lump_name(new, scene)
+            pre = _level_prefix(bpy.data.objects.get(new), scene)   # the actor's own level's nick
+            g0, g1 = _lump_name(old, pre), _lump_name(new, pre)
             if g0 != g1:
                 out[g0] = g1
     return out
+
+
+def _level_prefix(o, scene):
+    """actor_name_prefix of the level o is in ("<nick>-" or ""); the active level's without one."""
+    from .collections import actor_name_prefix, _resolve_vis_nick
+    from .level_switch import level_of
+    col = level_of(scene, o) if o is not None else None
+    if col is None:
+        return actor_name_prefix(scene)
+    return _resolve_vis_nick(col) + "-" if bool(col.get("og_actor_name_nick", True)) else ""
+
+
+def _lump_name(obj_name, prefix):
+    """collections.actor_lump_name with a given level prefix."""
+    parts = obj_name.split("_", 2)
+    if len(parts) < 3 or parts[0] != "ACTOR":
+        return obj_name
+    return f"{prefix}{parts[1]}-{parts[2]}"
 
 
 def _token_re(names):
@@ -260,6 +278,7 @@ def _after_change():
             object_sync._STATE["objs"] = object_sync._tracked()      # (pointer -> name: the new names)
         from .custom_actors import bump
         bump()
+        RGEN[0] += 1
         from .required import mark_dirty, _redraw_sidebars
         mark_dirty()
         _redraw_sidebars()
@@ -686,7 +705,11 @@ def _deferred():
     return None
 
 
+RGEN = [0]      # bumped on every object rename signal (and object count change): name caches' key
+
+
 def _schedule(*_a):
+    RGEN[0] += 1
     if not bpy.app.timers.is_registered(_deferred):
         bpy.app.timers.register(_deferred, first_interval=0.0)
 
@@ -754,3 +777,6 @@ def unregister():
         if f in hl:
             hl.remove(f)
     bpy.msgbus.clear_by_owner(_MSGBUS_OWNER)
+    for f in (_deferred, _init):                   # (a pending one would run on the unloaded module)
+        if bpy.app.timers.is_registered(f):
+            bpy.app.timers.unregister(f)

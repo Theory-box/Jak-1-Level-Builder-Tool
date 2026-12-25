@@ -33,6 +33,15 @@
    (done?  symbol))
   (:states __TYPE__-movie-play))
 
+;; the art groups the playing movies linked, one entry per movie: two movies of the same
+;; Cell animation actor share its animations in fuel-cell-ag, unlinked when the last one ends.
+;; (define-perm: kept when the file is loaded again by another level)
+(define-perm *__TYPE__-users* (array art-group)
+  (let ((a (the-as (array art-group) (new 'global 'boxed-array art-group 16))))
+    (dotimes (i (-> a length))
+      (set! (-> a i) (the-as art-group #f)))
+    a))
+
 
 (defun __TYPE__-link ((ag art-group) (link? symbol))
   "The animations of ag into fuel-cell-ag's free slots (link? #t: each once, not when already there) or out of
@@ -61,10 +70,31 @@
                      (set! (-> master data j) (the-as art-element #f))))))))))
     0))
 
+(defun __TYPE__-movie-link ((this __TYPE__-movie) (ag art-group))
+  "ag's animations into fuel-cell-ag for this movie (one *__TYPE__-users* entry)."
+  (let ((users *__TYPE__-users*)
+        (free -1))
+    (dotimes (i (-> users length))
+      (if (and (< free 0) (not (-> users i))) (set! free i)))
+    (if (>= free 0)
+        (set! (-> users free) ag)
+        (format 0 "ERROR: lt-cell-play: more than ~D cell animations at once~%" (-> users length))))
+  (__TYPE__-link ag #t)
+  (set! (-> this ag) ag)
+  0
+  (none))
+
 (defun __TYPE__-movie-unlink ((this __TYPE__-movie))
-  "The cell's animations out of fuel-cell-ag again."
+  "The cell's animations out of fuel-cell-ag again (not while another movie plays them)."
   (when (-> this ag)
-    (__TYPE__-link (-> this ag) #f)
+    (let ((users *__TYPE__-users*)
+          (mine -1)
+          (others #f))
+      (dotimes (i (-> users length))
+        (when (= (-> users i) (-> this ag))
+          (if (< mine 0) (set! mine i) (set! others #t))))
+      (if (>= mine 0) (set! (-> users mine) (the-as art-group #f)))
+      (if (not others) (__TYPE__-link (-> this ag) #f)))
     (set! (-> this ag) (the-as art-group #f)))
   0
   (none))
@@ -123,7 +153,7 @@
   (logior! (-> self skel status) (janim-status spool))   ;; (like pov-camera: othercam follows it)
   (let ((ag (art-group-get-by-name *level* agn)))
     (cond
-      (ag (__TYPE__-link ag #t) (set! (-> self ag) ag))
+      (ag (__TYPE__-movie-link self ag))
       (else (format 0 "ERROR: lt-cell-play: art group ~A not loaded (its level's .gd)~%" agn))))
   (let ((a (lookup-art (-> self draw art-group) anim art-joint-anim)))
     (when (not a)
@@ -143,7 +173,6 @@ rotation: the movie and the cell (task's) are parent's children. Returns the mov
         (agn (res-lump-struct e 'cell-ag string)))
     (cond
       ((and sg anim agn)
-       (if (!= task (game-task none)) (close-specific-task! task (task-status need-reminder)))
        (let ((h (ppointer->handle (process-spawn __TYPE__-movie
                                                  (-> parent root trans)
                                                  (-> parent root quat)
@@ -153,7 +182,9 @@ rotation: the movie and the cell (task's) are parent's children. Returns the mov
                                                  (res-lump-value e 'cell-flags uint)
                                                  :to parent))))
          (let ((m (the-as __TYPE__-movie (handle->process h))))
+           ;; the task closed only when the movie runs (its init failed: the caller's own cell)
            (when m
+             (if (!= task (game-task none)) (close-specific-task! task (task-status need-reminder)))
              (set! (-> m cell)
                    (ppointer->handle (process-spawn fuel-cell :init fuel-cell-init-as-clone h task :to parent)))))
          h))
@@ -164,7 +195,8 @@ rotation: the movie and the cell (task's) are parent's children. Returns the mov
 (defbehavior __TYPE__-start process-drawable ((mode int) (task game-task))
   "Give the task's cell with a cell animation: mode 1 the actor's custom one (from its position /
 rotation), 2 its linked Cell animation actor (cell-actor) plays its own with this task. Returns a
-handle to wait on (__TYPE__-busy?), or #f: nothing played (the caller gives the cell its own way)."
+handle to wait on (__TYPE__-busy?), or #f: nothing played, or the Cell animation actor is already
+playing (the caller gives the cell its own way)."
   (let ((e (-> self entity)))
     (case mode
       ((1) (__TYPE__-spawn self e task))
@@ -172,8 +204,10 @@ handle to wait on (__TYPE__-busy?), or #f: nothing played (the caller gives the 
        (let ((a (entity-actor-lookup e 'cell-actor 0)))
          (cond
            ((and a (-> a extra process))
-            (send-event (-> a extra process) 'trigger-cell task)
-            (process->handle (-> a extra process)))
+            ;; #f back: it's already playing (another actor's cell), the caller gives its own
+            (if (send-event (-> a extra process) 'trigger-cell task)
+                (process->handle (-> a extra process))
+                (the-as handle #f)))
            (else
             (format 0 "ERROR: lt-cell-play: ~A has no Cell animation actor (cell-actor link)~%" (res-lump-struct e 'name string))
             (the-as handle #f)))))

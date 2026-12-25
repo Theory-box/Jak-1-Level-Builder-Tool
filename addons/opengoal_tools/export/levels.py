@@ -182,12 +182,38 @@ def discover_custom_levels():
 
     return list(found.values())
 
+ADDON_MARK = "OpenGOAL Level Tools"      # (in the head of every .gc the add-on writes in goal_src/jak1/levels/<name>/:
+                                          # write_gc's OBS_MARK, the part file's PART_MARK, the -nav.gc ...)
+_TEMP_SUFFIXES = (".oglock", ".og-tmp")   # (fileio's lock / temp files: the add-on's own)
+
+
+def _goal_level_files(name):
+    """[(path, ours)]: every file under goal_src/jak1/levels/<name>/ (ours: written by the add-on, ADDON_MARK in its
+    head, or one of fileio's lock / temp files)."""
+    from .paths import file_not_ours
+    d = _goal_src() / "levels" / name
+    if not name or not d.is_dir():
+        return []
+    out = []
+    for p in sorted(d.rglob("*")):
+        if p.is_file():
+            out.append((p, p.name.endswith(_TEMP_SUFFIXES) or not file_not_ours(p, ADDON_MARK)))
+    return out
+
+
+def foreign_level_files(name):
+    """The files under goal_src/jak1/levels/<name>/ the add-on didn't write (the game's own levels/common/,
+    levels/test-zone/ ..., or a user's): a level with that name would mix with them, Remove Level keeps them."""
+    return [p for p, ours in _goal_level_files(name) if not ours]
+
+
 def remove_level(name):
-    """Remove all files for a custom level and clean game.gp.
+    """Remove the add-on's files for a custom level and clean game.gp.
 
     Deletes:
-      custom_assets/jak1/levels/<name>/   (entire folder)
-      goal_src/jak1/levels/<name>/        (entire folder)
+      goal_src/jak1/levels/<name>/        the files the add-on wrote (ADDON_MARK); the folder only when left empty
+      custom_assets/jak1/levels/<name>/   (entire folder) unless the goal_src folder holds files the add-on didn't
+                                          write (a game level such as test-zone: both folders stay as they are)
 
     Removes from game.gp:
       (build-custom-level "<name>")
@@ -198,30 +224,48 @@ def remove_level(name):
     """
     import shutil
     msgs = []
+    goal_dir = _goal_src() / "levels" / name
+    files = _goal_level_files(name)
+    foreign = [p for p, ours in files if not ours]
 
     # Delete custom_assets folder
     assets_dir = _levels_dir() / name
-    if assets_dir.exists():
+    if foreign:
+        msgs.append(f"Kept {assets_dir}: {goal_dir} holds files the add-on didn't write")
+    elif assets_dir.exists():
         shutil.rmtree(assets_dir)
         msgs.append(f"Deleted {assets_dir}")
     else:
         msgs.append(f"(not found) {assets_dir}")
 
-    # Delete goal_src levels folder
-    goal_dir = _goal_src() / "levels" / name
+    # Delete the add-on's files in the goal_src levels folder (never the game's / a user's)
     if goal_dir.exists():
-        shutil.rmtree(goal_dir)
-        msgs.append(f"Deleted {goal_dir}")
+        for p, ours in files:
+            if ours:
+                p.unlink()
+                msgs.append(f"Deleted {p}")
+        for p in foreign:
+            msgs.append(f"Kept {p} (not written by the add-on)")
+        for d in sorted((x for x in goal_dir.rglob("*") if x.is_dir()), key=lambda x: -len(x.parts)) + [goal_dir]:
+            try:
+                if not any(d.iterdir()):
+                    d.rmdir()
+                    msgs.append(f"Removed empty folder {d}")
+            except OSError:
+                pass
     else:
         msgs.append(f"(not found) {goal_dir}")
 
-    msgs += _strip_level_registrations(name)
+    # (the goal-src lines of the kept files stay: levels/common/... is the game's own)
+    msgs += _strip_level_registrations(name, keep={p.relative_to(goal_dir).as_posix() for p in foreign})
     return msgs
 
 
-def _strip_level_registrations(name):
+def _strip_level_registrations(name, keep=()):
     """Strip a level's build registrations (level-info.gc, game.gp,
-    load-boundary-data.gc) WITHOUT touching any files on disk.
+    load-boundary-data.gc) WITHOUT touching any files on disk. keep: paths
+    under levels/<name>/ whose (goal-src ...) lines stay (files the add-on
+    didn't write).
 
     Shared by remove_level (which also deletes the folders) and by
     prune_orphaned_levels (which only un-registers levels whose files are
@@ -232,11 +276,9 @@ def _strip_level_registrations(name):
     # Patch level-info.gc — strip the define block and cons! entry
     li_path = _level_info()
     if li_path.exists():
-        txt = _read_text(li_path)
         from .writers import level_info_re
-        new_txt = level_info_re(name).sub("", txt)
-        if new_txt != txt:
-            write_text_keep(li_path, new_txt)
+        # (fileio.rewrite: under the file's lock, its own line ends and non-UTF-8 bytes kept)
+        if rewrite(li_path, lambda txt: level_info_re(name).sub("", txt)):
             msgs.append(f"Cleaned level-info.gc entry for '{name}'")
         else:
             msgs.append(f"level-info.gc had no entry for '{name}'")
@@ -251,7 +293,9 @@ def _strip_level_registrations(name):
             txt = re.sub(r'\(custom-level-cgo "[^"]*" "' + re.escape(name) + r'/[^"]+\"\)\n', '', txt)
             # (Always Include goal-src lines can name any path: they go by their "; og-include <level>" tag)
             txt = re.sub(r'(?m)^[^\n]*; og-include ' + re.escape(name) + r'\n', '', txt)
-            return re.sub(r'\(goal-src "levels/' + re.escape(name) + r'/[^"]+\"[^)]*\)\n', '', txt)
+            def drop(m):
+                return m.group(0) if m.group(1) in keep else ""
+            return re.sub(r'\(goal-src "levels/' + re.escape(name) + r'/([^"]+)\"[^)]*\)\n', drop, txt)
         if rewrite(gp_path, strip_level):
             msgs.append(f"Cleaned game.gp entries for '{name}'")
         else:
@@ -263,10 +307,9 @@ def _strip_level_registrations(name):
     lb_path = _load_boundary_data()
     if lb_path.exists():
         from .writers import strip_lb_block, _LB_BEGIN
-        txt = _read_text(lb_path)
-        new_txt = strip_lb_block(txt, name)
-        if _LB_BEGIN.format(n=name) in txt and new_txt != txt:
-            write_text_keep(lb_path, new_txt)
+        def strip_lb(txt):
+            return strip_lb_block(txt, name) if _LB_BEGIN.format(n=name) in txt else txt
+        if rewrite(lb_path, strip_lb):
             msgs.append(f"Cleaned load-boundary-data.gc block for '{name}'")
         else:
             msgs.append(f"load-boundary-data.gc had no boundaries for '{name}'")

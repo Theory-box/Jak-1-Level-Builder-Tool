@@ -246,7 +246,14 @@ def distribute_targets(ctx, curve=None):
     not children of other selected objects."""
     sel = [o for o in ctx.selected_objects if o is not curve and o.type != "CURVE"
            and not (o.get("og_preview_mesh") or o.get("og_waypoint_preview_mesh"))]
-    return [o for o in sel if o.parent not in sel]
+    return _top_level(sel)
+
+
+def _top_level(sel):
+    """sel without the objects whose parent is in sel too (a set of pointers: panel draws with thousands
+    selected)."""
+    ids = {o.as_pointer() for o in sel}
+    return [o for o in sel if o.parent is None or o.parent.as_pointer() not in ids]
 
 
 def _on_active_change():
@@ -321,7 +328,7 @@ def _convertible(o, mode):
 
 def convert_targets(ctx, mode):
     sel = [o for o in ctx.selected_objects if _convertible(o, mode)]
-    return [o for o in sel if o.parent not in sel]
+    return _top_level(sel)
 
 
 def _plain(v):
@@ -508,26 +515,54 @@ def convert_objects(ctx, objs, etype):
         variant = sv if sv and sv != "NONE" else None
         variant_sub = ss if ss and ss != "NONE" else None
     og_props = _og_object_props()
-    skip_keys = ("_RNA_UI", _actor_rename.STAMP)
+    skip_keys = {"_RNA_UI", _actor_rename.STAMP, "_og_no_preview"}
+    if variant:                                # (the Spawn panel's pick wins over a variant key the source has)
+        from . import db as _db
+        from .data import spawn_sub_field
+        vf = _db.variant_field(etype)
+        if vf and vf.get("key"):
+            skip_keys.add(vf["key"])
+            sf = spawn_sub_field(etype, variant) if variant_sub else None
+            if sf and sf.get("key"):
+                skip_keys.add(sf["key"])
+    from . import model_preview as _mp
+    previews = _mp.previews_on()
+    # the new actor stays in its source's level (Kuitar): collection -> level once for the whole list; a source
+    # in two levels: the active one first (like level_switch.level_of); in no level: the active level, as before
+    from .collections import _all_level_collections, _active_level_col
+    act = _active_level_col(ctx.scene)
+    col_level = {}
+    for lv in (_all_level_collections(ctx.scene) if act is not None else ()):
+        col_level[lv] = lv
+        for c in lv.children_recursive:
+            col_level[c] = lv
     mapping, new_objs = {}, []
     for src in objs:
         old = src.name
         loc, rot, scale = src.matrix_world.decompose()
-        new = make_actor(ctx, etype, loc, variant=variant, variant_sub=variant_sub)
+        levels = {col_level[c] for c in src.users_collection if c in col_level}
+        level = None if (not levels or act in levels) else min(levels, key=lambda lv: lv.name)
+        # no preview yet: it's built below from the copied properties (variant, preview offset ...)
+        new = make_actor(ctx, etype, loc, variant=variant, variant_sub=variant_sub, preview=False,
+                         level=level)              # (None: the active level, as Add Entity)
         mode = new.rotation_mode if new.rotation_mode in ("XYZ", "XZY", "YXZ", "YZX", "ZXY", "ZYX") else "XYZ"
         new.rotation_euler = rot.to_euler(mode)
         new.scale = scale                      # (kept like the position and rotation)
-        new.pop("_og_no_preview", None)
         # the addon's registered properties (links, paths, nav-mesh, path
         # mode, lump rows ...) copied as properties; the plain custom ones below
         rna = _copy_rna_props(src, new, og_props)
         for k in src.keys():
-            if k in skip_keys or k.startswith("og_preview") or k in rna:
+            if k in skip_keys or k.startswith(("og_preview", "_og_preview")) or k in rna:
                 continue
             try:
                 new[k] = _plain(src[k])
             except (TypeError, ValueError) as e:
                 log(f"convert: {old}.{k} not copied: {e}")
+        if previews:
+            try:
+                _mp.try_attach_preview(ctx, etype, new, defer=True)
+            except Exception as e:             # (never fails the convert)
+                log(f"convert: {new.name} preview: {e}")
         mapping[old] = new.name
         new_objs.append(new)
     # the sources go (their previews with them; other children stay where they are), then the links follow
@@ -543,6 +578,8 @@ def convert_objects(ctx, objs, etype):
         gone.append(src)
     bpy.data.batch_remove(gone)
     _repoint(mapping)
+    from . import race_rings
+    race_rings.invalidate_candidates()         # (new race-ring / place-on-path actors: found by the handlers)
     for o in list(ctx.selected_objects):
         o.select_set(False)
     for o in new_objs:
