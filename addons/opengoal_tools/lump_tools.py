@@ -118,24 +118,79 @@ def find_field(etype, name):
     return f
 
 
-def to_field(o, etype, f, typed):
-    """Set field f of o from a typed lump value; True when it took it."""
-    from .goal_import_actors import apply_fields, _scalars, _set, _enum_from
+def _lp_lb(f):
     lp = f.get("lump") if isinstance(f.get("lump"), dict) else None
     lb = f.get("lump_bit") if isinstance(f.get("lump_bit"), dict) else None
-    key = (lp or lb or {}).get("key")
+    return lp, lb
+
+
+def field_lump_key(f):
+    """The lump key field f is converted from (its lump or its lump bit), else None."""
+    lp, lb = _lp_lb(f)
+    return (lp or lb or {}).get("key")
+
+
+def _reads_key(f, key):
+    """True when the importer (apply_fields) sets field f from lump key."""
+    lp, lb = _lp_lb(f)
+    return bool((lp and lp.get("key") == key)
+                or (lb and lb.get("key") == key and not lb.get("set_if_link")))
+
+
+def sharing_fields(etype, f, key):
+    """The actor's other convertible fields that read the same lump as f (the bits of one
+    bit-field lump: movie-mask, crystal-flags, cam-flags, options ...; the slots of one vector)."""
+    if not key:
+        return []
+    return [g for g in convertible_fields(etype) if g["key"] != f["key"] and _reads_key(g, key)]
+
+
+def covers(key, typed, fields):
+    """True when these fields (set from lump key) give back its whole value: every bit of a
+    bit-field lump / every slot of a split one. Else the lump holds more than the fields."""
+    from .goal_import_actors import _bits, _scalars
+    mask, slots, bits = 0, set(), False
+    for g in fields:
+        lp, lb = _lp_lb(g)
+        if lp and lp.get("key") == key:
+            if lp.get("type") == "const":
+                continue
+            if lp.get("slot") is None:
+                return True                        # (a field that takes the whole value)
+            slots.add(int(lp["slot"]))
+        elif lb and lb.get("key") == key:
+            bits = True
+            mask |= int(lb.get("bit_value", 0))
+    if slots:
+        return slots >= set(range(len(_scalars(typed))))
+    if bits:
+        n = _bits(key, typed)
+        return n is not None and (n & ~mask) == 0
+    return True
+
+
+def to_field(o, etype, f, typed):
+    """Set field f of o from a typed lump value, and every other field of the actor that
+    reads the same lump (all the bits of a bit-field lump) ->
+    (took it, [the other fields set], whether the fields give back the lump's whole value)."""
+    from .goal_import_actors import apply_fields, _scalars, _set, _enum_from
+    key = field_lump_key(f)
     if key:
-        return key in apply_fields(o, etype, {key: typed}, fields=[f])
+        if key not in apply_fields(o, etype, {key: typed}, fields=[f]):
+            return False, [], False
+        extra = [g for g in sharing_fields(etype, f, key)
+                 if key in apply_fields(o, etype, {key: typed}, fields=[g])]
+        return True, extra, covers(key, typed, [f] + extra)
     vals = _scalars(typed)
     if len(vals) != 1:
-        return False
+        return False, [], False
     v = vals[0]
     if f.get("type") == "enum":
         v = _enum_from(f, v)
         if v is None:
-            return False
+            return False, [], False
     _set(o, f, v)
-    return True
+    return True, [], True
 
 
 # ── Paths ────────────────────────────────────────────────────────────────────
@@ -286,8 +341,16 @@ def make_path(scene, o, etype, name, det, kf=""):
             sp.use_endpoint_u = bool(det.get("endpoint"))
     sp.use_cyclic_u = bool(det.get("cyclic"))
     c = bpy.data.objects.new(cname, cu)
-    scene.collection.objects.link(c)
-    to_paths_collection(scene, c)
+    from .level_switch import level_of
+    lv = level_of(scene, o)
+    if lv is None:                                 # (no level: the active level's Paths, else the scene root)
+        scene.collection.objects.link(c)
+        to_paths_collection(scene, c)
+    else:                                          # the actor's own level's Paths (not the active level's)
+        from .path_curves import TAG
+        from .collections import _ensure_sub_collection, _COL_PATH_PATHS
+        c[TAG] = True
+        _ensure_sub_collection(lv, *_COL_PATH_PATHS).objects.link(c)
     manual = det.get("manual")
     if path_target(o, etype, name) == "main":
         o.og_waypoint_sources.clear()              # (the lump was what got exported: the curve replaces it)
@@ -327,18 +390,29 @@ def link_names(typed):
 
 
 class LinkFinder:
-    """Actors of the active level by their exported name: <nick>-<etype>-<n>
-    and <etype>-<n> (the one matching the level's 'Level nick in actor names'
-    first), their name in imported game files, or the object name."""
+    """Actors of the owner's level (the actor whose lump it is; the active level
+    without one) by their exported name: <nick>-<etype>-<n> and <etype>-<n> (the
+    one matching the level's 'Level nick in actor names' first), their name in
+    imported game files, or the object name. Each level's names are built once."""
 
     def __init__(self, scene):
-        from .collections import _active_level_col, _resolve_vis_nick
-        from .goal_import_actors import level_actor_objects
-        col = _active_level_col(scene)
-        self.nick_on = col is not None and bool(col.get("og_actor_name_nick", True))
+        from .collections import _active_level_col
+        self.scene = scene
+        self.active = _active_level_col(scene)
+        self._orders = {}
+
+    def _order(self, col):
+        k = col.name if col is not None else None
+        if k in self._orders:
+            return self._orders[k]
+        from .collections import _resolve_vis_nick, _level_objects
+        nick_on = col is not None and bool(col.get("og_actor_name_nick", True))
         nick = _resolve_vis_nick(col) if col is not None else ""
+        objs = _level_objects(self.scene, col, exclude_no_export=False) if col is not None else self.scene.objects
         plain, nicked, imported = {}, {}, {}
-        for o in level_actor_objects(scene):
+        for o in objs:
+            if not o.name.startswith("ACTOR_"):
+                continue
             parts = o.name.split("_", 2)
             if len(parts) < 3:
                 continue
@@ -349,13 +423,19 @@ class LinkFinder:
             imp = o.get("og_import_name")
             if isinstance(imp, str):
                 imported.setdefault(imp, o)
-        self.order = (nicked, plain, imported) if self.nick_on else (plain, nicked, imported)
+        order = (nicked, plain, imported) if nick_on else (plain, nicked, imported)
+        self._orders[k] = order
+        return order
 
-    def find(self, name):
+    def find(self, name, owner=None):
         o = bpy.data.objects.get(name)
         if o is not None and actor_etype(o):
             return o
-        for d in self.order:
+        col = self.active
+        if owner is not None:
+            from .level_switch import level_of
+            col = level_of(self.scene, owner) or self.active
+        for d in self._order(col):
             if name in d:
                 return d[name]
         return None
@@ -369,13 +449,17 @@ def to_links(o, etype, key, names, finder):
     for i in reversed(range(len(o.og_actor_links))):
         if o.og_actor_links[i].lump_key == key:
             o.og_actor_links.remove(i)
-    if not _db.link_slot(etype, key, 0) and not any(s.lump_key.strip() == key for s in o.og_custom_link_slots):
-        s = o.og_custom_link_slots.add()           # (no slot of the actor's type: a custom link)
-        s.lump_key = key
-        s.multiple = len(names) > 1
+    if not _db.link_slot(etype, key, 0):
+        s = next((s for s in o.og_custom_link_slots if s.lump_key.strip() == key), None)
+        if s is None:
+            s = o.og_custom_link_slots.add()       # (no slot of the actor's type: a custom link)
+            s.lump_key = key
+            s.multiple = len(names) > 1
+        elif len(names) > 1 and not s.multiple:
+            s.multiple = True                      # (an existing single slot: else only the first is shown)
     out = []
     for i, n in enumerate(names):
-        t = finder.find(n)
+        t = finder.find(n, o)
         _actor_set_link(o, key, i, t.name if t is not None else n)
         out.append((n, t))
     return out
@@ -386,16 +470,24 @@ def to_links(o, etype, key, names, finder):
 _PLAN = {"key": None, "v": None}
 
 
+def _name_gens():
+    """(edit generation, rename generation): a renamed object (the count unchanged) builds the plan again."""
+    from .custom_actors import _SGEN
+    from .actor_rename import RGEN
+    return _SGEN[0], RGEN[0]
+
+
 def convert_plan(context, s):
     """{"n": actors with the lump, "lines": [(level, text)], "skipped": actors without it}
     level: OK / WARN / INFO."""
     name = s.conv_name.strip()
     acts = selected_actors(context)
     have = [o for o in acts if rows_named(o, name)] if name else []
-    key = (name, s.conv_field, s.conv_path, s.conv_link,
+    key = (name, s.conv_field, s.conv_path, s.conv_link, s.conv_delete,
            tuple((o.name, tuple((r.key, r.ltype, r.value) for r in o.og_lump_rows), len(o.og_waypoint_sources),
                   o.og_path_lump) for o in have),
-           len(acts), len(bpy.data.objects), bool(getattr(context.scene.og_props, "actor_name_nick", True)))
+           len(acts), len(bpy.data.objects), bool(getattr(context.scene.og_props, "actor_name_nick", True)),
+           _name_gens())
     if _PLAN["key"] == key:
         return _PLAN["v"]
     lines = []
@@ -427,7 +519,7 @@ def convert_plan(context, s):
                 bad.append(f"{o.name}: {err}")
                 continue
             for n in names:
-                t = finder.find(n)
+                t = finder.find(n, o)
                 if t is not None:
                     found[n] = t.name
                 elif n not in missing:
@@ -445,8 +537,18 @@ def convert_plan(context, s):
                 f = find_field(actor_etype(o), fname)
                 if f is None:
                     lack.append(o.name)
-                else:
-                    lines.append(("OK", f"{o.name} → {_label(f) or f['key']}"))
+                    continue
+                lines.append(("OK", f"{o.name} → {_label(f) or f['key']}"))
+                key = field_lump_key(f)
+                extra = sharing_fields(actor_etype(o), f, key)
+                if extra:
+                    labels = [_label(g) or g["key"] for g in extra]
+                    lines.append(("INFO", f"   + {len(extra)} field(s) of the same lump: " + ", ".join(labels[:4])
+                                  + (" …" if len(labels) > 4 else "")))
+                if key and s.conv_delete:
+                    typed, err = row_value(rows_named(o, name)[-1])
+                    if not err and not covers(key, typed, [f] + extra):
+                        lines.append(("WARN", "   lump kept: its value has bits / parts no field holds"))
             if lack:
                 lines.insert(0, ("WARN", f"{len(lack)} selected actor(s) have no field '{fname}':"))
                 lines[1:1] = [("WARN", "   " + n) for n in lack]
@@ -523,7 +625,8 @@ class OGLumpToolSettings(PropertyGroup):
                                            "(the list: the selected actors' fields)")
     conv_delete: BoolProperty(name="Delete custom lump after conversion", default=True,
                               description="Remove the custom lump from the actors it was converted on "
-                                          "(a custom lump wins over the field / path / links at export)")
+                                          "(a custom lump wins over the field / path / links at export). "
+                                          "A bit-field lump is kept when its value has bits no field holds")
     conv_path: BoolProperty(name="Is a path", default=False, update=_path_update,
                             description="Make a curve through the lump's points, set as the actor's path (the main "
                                         "one, or an extra path of that name); its <name>-k lump picks the path mode "
@@ -575,10 +678,15 @@ class OG_OT_LumpToolEdit(Operator):
         s = context.scene.og_lump_tools
         name = s.edit_name.strip()
         new_key, new_val = s.edit_key.strip(), s.edit_value
-        type_changed = s.edit_type != s.edit_orig_type
+        # (no original type: the lump was typed before any actor had it, the type wasn't picked from a row: kept)
+        type_changed = bool(s.edit_orig_type) and s.edit_type != s.edit_orig_type
         n = 0
+        clash = []
         for o in selected_actors(context):
             rows = rows_named(o, name) if name else []
+            if rows and new_key and new_key != name and rows_named(o, new_key):
+                clash.append(o.name)               # (two rows of new_key: the export keeps only one)
+                continue
             for r in rows:
                 if new_key:
                     r.key = new_key
@@ -587,11 +695,15 @@ class OG_OT_LumpToolEdit(Operator):
                 if new_val.strip():
                     r.value = new_val
             n += bool(rows)
+        skip = (f"; skipped {len(clash)} that already have '{new_key}': " + ", ".join(clash[:3])
+                + (" …" if len(clash) > 3 else "")) if clash else ""
         if not n:
-            self.report({"WARNING"}, f"No selected actor has '{name}'"); return {"CANCELLED"}
+            self.report({"WARNING"}, (f"No selected actor has '{name}'" if not clash else f"'{name}' not edited")
+                        + skip)
+            return {"CANCELLED"}
         if new_key:
             s.edit_name = new_key
-        self.report({"INFO"}, f"'{name}' edited on {n} actor(s)")
+        self.report({"WARNING"} if clash else {"INFO"}, f"'{name}' edited on {n} actor(s)" + skip)
         return {"FINISHED"}
 
 
@@ -628,9 +740,10 @@ class OG_OT_LumpToolConvert(Operator):
         if not (s.conv_path or s.conv_link) and not fname:
             self.report({"WARNING"}, "Pick the destination field"); return {"CANCELLED"}
         finder = LinkFinder(context.scene) if s.conv_link else None
-        done, fails, missing = 0, [], 0
+        done, fails, missing, kept, extras = 0, [], 0, [], 0
         for o in acts:
             et = actor_etype(o)
+            keep = False
             if s.conv_path:
                 det, kf, err = path_plan(o, et, name)
                 if err:
@@ -651,18 +764,29 @@ class OG_OT_LumpToolConvert(Operator):
                     f = find_field(et, fname)
                     if f is None:
                         fails.append(f"{o.name}: no field '{fname}'"); continue
-                    if not to_field(o, et, f, typed):
+                    ok, extra, covered = to_field(o, et, f, typed)
+                    if not ok:
                         fails.append(f"{o.name}: '{fname}' can't take {json.dumps(typed)[:60]}"); continue
+                    extras += len(extra)
+                    keep = not covered
                     o.update_tag()
             if s.conv_delete:
-                remove_rows(o, name)
+                if keep:
+                    kept.append(o.name)
+                else:
+                    remove_rows(o, name)
             done += 1
         msg = f"'{name}' converted on {done} actor(s)"
+        if extras:
+            msg += f" (+{extras} field(s) of the same lump)"
+        if kept:
+            msg += (f"; lump kept on {len(kept)} ({', '.join(kept[:3])}{' …' if len(kept) > 3 else ''}): "
+                    "its value has bits / parts no field holds")
         if missing:
             msg += f"; {missing} link(s) to no actor (shown as missing)"
         if fails:
             msg += f"; {len(fails)} not converted: " + "; ".join(fails[:3]) + (" …" if len(fails) > 3 else "")
-        self.report({"WARNING"} if (fails or missing) else {"INFO"}, msg)
+        self.report({"WARNING"} if (fails or missing or kept) else {"INFO"}, msg)
         _PLAN["key"] = None
         return {"FINISHED"} if done else {"CANCELLED"}
 

@@ -15,6 +15,8 @@ that has the property, or (an actor setting) whose actor type has that field.
 """
 from __future__ import annotations
 
+import re
+
 import bpy
 from bpy.props import StringProperty
 from bpy.types import Operator
@@ -60,9 +62,78 @@ def _actor_has_field(o, key):
         return False
 
 
+_SEG = re.compile(r'\.?([A-Za-z_]\w*)(?:\[(\d+)\]|\["((?:[^"\\]|\\.)*)"\])?')
+
+
+def _target_owner(src, o, path):
+    """The struct at `path` of target o. A collection item (og_extra_paths[1]) is the target's item of the
+    same name as the source's item (not the same index: another actor's [1] can be another path); an item
+    without a name (a waypoint source) -> None (not copied)."""
+    if "[" not in path:
+        return _owner(o, path)
+    if src is None or o is None:
+        return None
+    s_own, t_own, pos = src, o, 0
+    while pos < len(path):
+        m = _SEG.match(path, pos)
+        if m is None or m.end() == pos:
+            return None
+        pos = m.end()
+        attr, idx, key = m.group(1), m.group(2), m.group(3)
+        try:
+            s_c, t_c = getattr(s_own, attr), getattr(t_own, attr)
+        except AttributeError:
+            return None
+        if idx is None and key is None:
+            s_own, t_own = s_c, t_c
+            continue
+        try:
+            if key is not None:
+                nm = key.replace('\\"', '"').replace("\\\\", "\\")
+            else:
+                nm = getattr(s_c[int(idx)], "name", "") or ""
+        except (IndexError, TypeError, KeyError):
+            return None
+        if not nm:
+            return None
+        t_own = next((x for x in t_c if getattr(x, "name", "") == nm), None)
+        s_own = next((x for x in s_c if getattr(x, "name", "") == nm), None)
+        if t_own is None or s_own is None:
+            return None
+    return t_own
+
+
+def _lib_key(idd):
+    """The library filepath of a linked object ("" local): with the name it picks the object."""
+    lib = getattr(idd, "library", None)
+    return lib.filepath if lib is not None else ""
+
+
+def find_object(name, lib=""):
+    """The object of that name in that library ("" = local): a local and a linked object can share a name."""
+    try:
+        return bpy.data.objects.get((name, lib or None))
+    except (TypeError, KeyError, ValueError):
+        return next((o for o in bpy.data.objects if o.name == name and _lib_key(o) == (lib or "")), None)
+
+
 def button_source(context):
     """(object name, path, property, kind) of the hovered button, or None
     when it isn't an add-on setting of an object."""
+    got = button_source_lib(context)
+    return got[:4] if got is not None else None
+
+
+def button_source_lib(context):
+    """button_source + the object's library filepath ("" local)."""
+    got = _button_source(context)
+    if got is None:
+        return None
+    idd, rest = got
+    return rest + (_lib_key(idd),)
+
+
+def _button_source(context):
     ptr = getattr(context, "button_pointer", None)
     prop = getattr(context, "button_prop", None)
     if ptr is not None and prop is not None:
@@ -77,19 +148,19 @@ def button_source(context):
             except (ValueError, AttributeError, TypeError):
                 return None
         if _is_idprop(ptr, name):
-            return idd.name, path, name, "IDPROP"
+            return idd, (idd.name, path, name, "IDPROP")
         if getattr(prop, "type", "") == "COLLECTION":
             return None
         if getattr(prop, "type", "") == "POINTER" and not isinstance(getattr(ptr, name, None), (bpy.types.ID, type(None))):
             return None                                  # (a nested struct: not a value)
         if name.startswith("og_") or path.startswith("og_"):
-            return idd.name, path, name, "RNA"           # (Blender's own entry covers its own properties)
+            return idd, (idd.name, path, name, "RNA")    # (Blender's own entry covers its own properties)
         return None
     op = getattr(context, "button_operator", None)
     key = getattr(op, "prop_key", "") if op is not None else ""
     obj = getattr(context, "active_object", None)
     if key and obj is not None and key in obj.keys() and not getattr(op, "data_path", ""):
-        return obj.name, "", key, "OPKEY"
+        return obj, (obj.name, "", key, "OPKEY")
     return None
 
 
@@ -99,7 +170,7 @@ def copy_targets(context, src, path, prop, kind):
     for o in getattr(context, "selected_objects", None) or ():
         if o == src or o.library is not None:
             continue
-        own = _owner(o, path)
+        own = _target_owner(src, o, path)
         if own is None:
             continue
         if kind == "RNA":
@@ -124,9 +195,9 @@ def _plain(v):
     return v
 
 
-def copy_value(context, src_name, path, prop, kind):
-    """Copy src's value to the targets. Returns (copied, skipped)."""
-    src = bpy.data.objects.get(src_name)
+def copy_value(context, src_name, path, prop, kind, lib=""):
+    """Copy src's value to the targets (lib: src's library filepath, "" local). Returns (copied, skipped)."""
+    src = find_object(src_name, lib)
     s_own = _owner(src, path)
     if s_own is None:
         return 0, 0
@@ -142,7 +213,7 @@ def copy_value(context, src_name, path, prop, kind):
                 pass
         for o in copy_targets(context, src, path, prop, kind):
             try:
-                setattr(_owner(o, path), prop, v)
+                setattr(_target_owner(src, o, path), prop, v)
                 o.update_tag()
                 copied += 1
             except (TypeError, AttributeError, ValueError):
@@ -152,7 +223,7 @@ def copy_value(context, src_name, path, prop, kind):
         return 0, 0
     keys = [prop] + ([prop + s for s in _SIBLINGS if (prop + s) in s_own.keys()] if kind == "OPKEY" else [])
     for o in copy_targets(context, src, path, prop, kind):
-        own = _owner(o, path)
+        own = _target_owner(src, o, path)
         try:
             for k in keys:
                 new = k not in own.keys()
@@ -187,15 +258,16 @@ class OG_OT_CopyToSelected(Operator):
     path: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
     prop: StringProperty(options={"HIDDEN", "SKIP_SAVE"})
     kind: StringProperty(default="IDPROP", options={"HIDDEN", "SKIP_SAVE"})
+    lib: StringProperty(options={"HIDDEN", "SKIP_SAVE"})      # (src's library filepath, "" local)
 
     def execute(self, context):
         if not self.src or not self.prop:
-            got = button_source(context)
+            got = button_source_lib(context)
             if got is None:
                 self.report({"WARNING"}, "No setting under the mouse")
                 return {"CANCELLED"}
-            self.src, self.path, self.prop, self.kind = got
-        n, bad = copy_value(context, self.src, self.path, self.prop, self.kind)
+            self.src, self.path, self.prop, self.kind, self.lib = got
+        n, bad = copy_value(context, self.src, self.path, self.prop, self.kind, self.lib)
         if not n and not bad:
             self.report({"WARNING"}, f"No other selected object has '{self.prop}'")
             return {"CANCELLED"}
@@ -208,12 +280,12 @@ class OG_OT_CopyToSelected(Operator):
 
 def draw_menu(self, context):
     try:
-        got = button_source(context)
+        got = button_source_lib(context)
     except Exception:
         return
     if got is None:
         return
-    src = bpy.data.objects.get(got[0])
+    src = find_object(got[0], got[4])
     n = len(copy_targets(context, src, got[1], got[2], got[3]))
     layout = self.layout
     layout.separator()
@@ -221,7 +293,7 @@ def draw_menu(self, context):
     row.enabled = n > 0
     op = row.operator(OG_OT_CopyToSelected.bl_idname, icon="COPYDOWN",
                       text=f"Copy to Selected (OpenGOAL, {n})" if n else "Copy to Selected (OpenGOAL)")
-    op.src, op.path, op.prop, op.kind = got
+    op.src, op.path, op.prop, op.kind, op.lib = got
 
 
 CLASSES = (OG_OT_CopyToSelected,)
