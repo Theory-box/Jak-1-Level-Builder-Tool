@@ -115,6 +115,17 @@ def _validate_level(op, scene, raw_name, index, nick, exclude=None):
     if err:
         op.report({"ERROR"}, err)
         return None
+    if exclude is None or level_name(exclude) != name:
+        # (a warning only: the folder can be the user's own Always Include code; Remove Level keeps those files)
+        try:
+            from ..export.levels import foreign_level_files
+            foreign = foreign_level_files(name)
+        except Exception:
+            foreign = []
+        if foreign:
+            more = f" (+{len(foreign) - 1} more)" if len(foreign) > 1 else ""
+            op.report({"WARNING"}, f"goal_src/jak1/levels/{name}/ already has files the add-on didn't write "
+                                   f"({foreign[0].name}{more}): the level's code goes next to them")
     return name, nick
 
 
