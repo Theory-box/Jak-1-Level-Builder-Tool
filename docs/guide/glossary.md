@@ -32,6 +32,10 @@ OpenGOAL Actors tab (see [Custom actors](custom-actors.md)).
 **bsphere** — Bounding sphere: a centre and radius around something. A level's bsphere (**Level › Settings › Others**)
 tells the game where the level is; without one the add-on computes it from the checkpoints. Entities have one too.
 
+**Cell animation** — The power cell's flight out of the actor that gives it (the race ring's, the happy plant's). Your
+own: a **Cell animation** custom actor, played by a cell-giving actor's **Cell animation** field or a placed **Cell
+animation** actor. See [Custom actors](custom-actors.md#cell-animations).
+
 **Checkpoint** — A `CHECKPOINT_` empty: a place the player can start or respawn. Each one exports as a
 continue point. The one named `start` is where **Build & Play** spawns you. See
 [Level flow](level-flow.md).
