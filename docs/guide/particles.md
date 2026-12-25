@@ -153,6 +153,14 @@ shared code …: Put it in a part file*. Do that.
 > load boundary (load / display / force-vis) or a continue point names both levels, also in another .blend of the
 > project (its `neighbours` / `load_pairs` in `og-project.jsonc`). The build goes on.
 
+> **A level's .gd listing another level's part file.** When a level's `.gd` lists a part file another level of the
+> project loads too (that level's own `<level>-part.o`, a part file of this tab, or a `-part.o` its `.gd` lists),
+> for example through **Always Include** or a spawner's code file, both levels' memory define its particles: the
+> game crashes in `sp-relaunch-particle-3d` once the first of them unloads. The level's grey ⚠, the Level Audit and
+> the export log warn: *Level …'s .gd lists part file …, which level … also loads …*. If that level is always loaded
+> with this one, **Add … to ignore_gd** (in the warning popup) leaves the file out of this level's `.gd`; otherwise use
+> an **Always loaded** part file. Files in GAME.CGO and the game's own part files only vanilla levels load don't warn.
+
 ### Part Group
 
 | Setting | What it does |
