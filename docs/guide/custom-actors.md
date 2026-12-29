@@ -671,6 +671,10 @@ the project's levels play into `lt-cell-groups.gc` (GAME.CGO), and a level that 
   actor (its position and rotation). On a race ring, **Turn with the last ring** (on) points the animation's front
   (Blender -Y) the way Jak goes through the last ring, plus **Cell animation rotation (deg)** (an extra turn around
   the up axis; off: that turn only).
+- **Purple / blue rings animations** (race ring): they play from the last ring. **Cell animation rotation (deg)** turns
+  the whole animation (the cell's flight and the camera) around the up axis. **Turn with the last ring** (off by
+  default here) also turns it with the way Jak goes through the last ring, measured from the game's Precursor Basin
+  rings: a last ring reached the same way as there plays it as in the game. Off and 0: as in the game.
 - **Cell animation actor**: the actor's **Cell animation actor** link: that placed actor plays its own animation where
   it is, with the giving actor's cell (for example at the finish of a race).
 - The **Cell animation** actor (Spawn Objects, **Pickups**) is placed in a level. Its settings: **Cell animation**

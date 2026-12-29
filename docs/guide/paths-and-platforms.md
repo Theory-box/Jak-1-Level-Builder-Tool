@@ -173,6 +173,7 @@ A **Race Ring** (`race-ring`) with a path becomes a **chain of rings**, one per 
 - **Point Tilt** of a curve point adds yaw (turns that ring).
 - **Point Radius** of a curve point multiplies that ring's time.
 - The rings are linked next / prev. The last ring gets the movie position.
+- The cell animation plays from the last ring: **Cell animation rotation (deg)** and **Turn with the last ring** turn it (purple / blue / custom, see [Custom actors](custom-actors.md)).
 - A red line names any ring that would face edge-on in the game (three points in a straight line). Bend the path a little.
 - The rings' particles use the level's own particle ids (**Level › Settings › Others**, see [Levels](levels.md#others)), so race rings in two levels loaded together don't overwrite each other's.
 

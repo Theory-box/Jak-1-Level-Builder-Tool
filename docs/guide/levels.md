@@ -150,12 +150,36 @@ with these keys, all optional:
 | `json_ag` | the .jsonc art groups |
 | `json_texture` | the .jsonc textures (a texture page, or `[page, texture, ...]`) |
 | `goal_src` | game.gp lines for your own code (`["levels/my-level/my-code.gc", "process-drawable"]`) |
-| `actors`, `ambients`, `cameras` | copied as they are into the .jsonc (game coordinates) |
+| `actors`, `ambients`, `cameras` | copied as they are into the .jsonc (game coordinates); an actor named like one the export writes changes that actor instead (see below) |
 | `custom_models` | your own models by name (`"my-model"`, from `custom_assets/jak1/models/custom_levels/my-model.glb`): added to the .jsonc `custom_models` and as `my-model-ag.go` to the .gd |
 
 For a `custom_models` entry, add its `(build-actor "my-model")` line to `game.gp` yourself: the add-on doesn't
 write one (a line an older version wrote is removed at the next export). The level build reads the model's `.glb`,
 so a missing file stops the export.
+
+An `actors` entry whose lump `"name"` is the name of an actor the export writes (for example `"money-3"` for
+`ACTOR_money_3`) **changes that actor** instead of adding a second one:
+
+- the keys it gives replace the export's (`etype`, `trans`, `quat`, `bsphere`, `vis_id`, `game_task`); the actor
+  keeps its place, so its actor id and the links to it stay;
+- its `lump` keys are merged one by one: a new key is added, a key the export writes is replaced, and `null`
+  deletes that lump (`"movie-pos": null`);
+- everything it doesn't give comes from the export: without `trans`, moving the actor in Blender still moves it.
+  With `trans` but no `bsphere`, the bsphere moves with it (same radius);
+- such an entry only needs the `lump` with its `"name"`: `trans` and `etype` are only required for new actors;
+- a ring chain or a distributed copy (`<name>-1`, `<name>-2` ...) is changed one by one by its own name;
+- a new `etype` doesn't bring its art group or code: add them with `gd` / `json_ag`.
+
+```jsonc
+"actors": [
+  {"lump": {"name": "money-3", "movie-pos": null, "vis-dist": ["meters", 200.0]}}
+]
+```
+
+The actor's **Custom Lumps** panel says what is changed (*Overridden by Always Include: lump movie-pos (deleted),
+lump vis-dist*), the export log has a line per changed actor, and the **Level Audit** lists them, with a warning for
+two entries of one name, ignored keys, an `etype` change, or a name matching no actor that has no `trans` / `etype`
+(skipped).
 
 Under the picker the panel shows a summary of what the text adds, or its errors. For your own GOAL code see
 [Edited actors & GOAL code](edited-actors-and-goal-code.md).
