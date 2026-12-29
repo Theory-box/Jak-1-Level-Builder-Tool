@@ -220,6 +220,56 @@ def _has_commit(root, commit):
     return _cached(("commit", root, commit), _q)
 
 
+# build-actor's bone shift: jak-project #4371 (v0.3.6) made convert_per_vertex_data (common/util/gltf_util.cpp)
+# add 1 to a vertex's glTF joint instead of 2, so every skinned vertex follows the bone one index lower; #4492
+# (commit ef0f1af, release 0.4.0, merged into mod-base too) fixed it.
+BONE_SHIFT_RELEASES = ("0.3.6", "0.4.0")          # [first with the bug, first with the fix)
+BONE_SHIFT_FIX_COMMIT = "ef0f1af"
+_BONE_SHIFT_LINE = "joints[src] + 1;"             # the buggy line (v0.3.5 and older: "+ 2")
+
+
+def _bone_shift_source(g):
+    """A dev / mod-base folder's common/util/gltf_util.cpp, or None."""
+    from .paths_core import data
+    dirs = [Path(g["root"])] if g.get("root") else []
+    try:
+        d = data()
+        dirs += [d, d.parent]
+    except Exception:
+        pass
+    for d in dirs:
+        p = d / "common" / "util" / "gltf_util.cpp"
+        if p.is_file():
+            return p
+    return None
+
+
+def bone_shift_bug():
+    """Does this OpenGOAL's build-actor draw skinned vertices with the bone one index lower? True / False, None
+    when it can't tell. Releases: by version (0.3.6 up to 0.4.0). Dev / mod-base: the clone has commit ef0f1af
+    -> False; else its source: gltf_util.cpp still has the "+ 1" line -> True (an old one with "+ 2" -> False)."""
+    g = game_info()
+    if g["kind"] == "unknown":
+        return None
+    if g["kind"] == "release":
+        if not g["version"]:
+            return None
+        v = (_vtuple(g["version"]) + (0, 0, 0))[:3]
+        lo, hi = (_vtuple(x) for x in BONE_SHIFT_RELEASES)
+        return lo <= v < hi
+    if g.get("root") and _has_commit(g["root"], BONE_SHIFT_FIX_COMMIT) is True:
+        return False
+    p = _bone_shift_source(g)
+    if p is None:
+        return None
+    try:
+        mt = p.stat().st_mtime_ns
+    except OSError:
+        return None
+    return _cached(("probe", "bone_shift", str(p), mt),
+                   lambda: _BONE_SHIFT_LINE in p.read_text(encoding="utf-8", errors="replace"))
+
+
 def _probe(name):
     # with the version set by hand, a probe whose file is missing can't tell
     # (None: the override's version rules decide) instead of saying "no"
