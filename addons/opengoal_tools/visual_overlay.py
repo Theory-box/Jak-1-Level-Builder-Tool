@@ -12,8 +12,15 @@ anisotropic filtering as set in the preferences; nothing uploaded by the add-on)
 (SRGB8_A8) and may premultiply: the shader undoes both, so the game's bytes come out (texture_flags). Closest images:
 texelFetch at full size (the game's GL_NEAREST, no mipmaps); Linear: textureGrad (mipmaps) of the repeated / clamped
 UV. No texture: the builder's 16x16 debug checkerboard. Alpha: the glTF mode Blender's exporter derives from the nodes
-(4.2+: no blend_method; OPAQUE: none; MASK: discard below int(cutoff * 127) / 127; BLEND: src-alpha blend, no depth
-write, drawn last back to front by centre: BLEND objects aren't merged, a chunk each). Blender's own Solid surface of
+(4.2+: no blend_method; asked to Blender's exporter itself: io_scene_gltf2 search_node_tree.gather_alpha_info, a port
+when it can't be imported; OPAQUE: none; MASK: discard below int(cutoff * 127) / 127; BLEND: src-alpha blend, no depth
+write, drawn last back to front by centre: BLEND objects aren't merged, a chunk each). Vertex colours / alpha: the time
+of day layers when the level has them (export_attributes), else COLOR_0 as the exporter writes it (Vertex Color
+"Active": the render layer with alpha when the material reads no colour attribute; the material's colour attribute,
+alpha only when the alpha reads one and the mode isn't OPAQUE; alpha read from a colour attribute but colour not: no
+COLOR_0 at all, the builder's grey 0x80 / alpha 0xff). Game alpha = texture alpha x vertex alpha (the PS2 halvings
+cancel: texture alpha >> 1, palette alpha / 2, x 4 in tfrag3.vert). Meshes: what the GLB export writes
+(export/glb.exported_meshes with render-off ones: use_renderable is off). Blender's own Solid surface of
 a BLEND or MASK mesh sits in the depth buffer (it would hide what's behind a glass / a hole and show its grey through:
 up close, where the depth offset is tiny): when BLEND / MASK chunks are drawn, the level is drawn first into an
 offscreen buffer of our own (opaque / mask, then the blended ones over it) and the BLEND / MASK surfaces copy that
@@ -57,8 +64,15 @@ drawn over everything.) Edge pixels: only the ones the geometry covers are drawn
 the mesh), so the coverage c (0.5-1 there) is stretched to 0-1: the level's average mixed with the background colour
 by 2 c - 1 (the full edge gradient, the silhouette half a pixel in). The buffer is kept per (window, view
 size) and made again only when that or the setting changes; freed when the Game View is turned off / unregistered.
-Off: drawn directly as before (BLEND / MASK surfaces through the scale-1 copy offscreen); with AA on, that copy
-isn't needed (the one buffer holds everything).
+Off: the level is drawn into a scale-1 offscreen and every level surface (all modes, no alpha test) copies it onto
+the view (the cover: Blender's own Solid surface of a level mesh never shows, holes / glass / edges show the game's
+colour: the level behind, else the background / fog colour); with AA on, the resolve is that cover.
+Edges (Cover edges): Blender's Solid surface is anti-aliased by Blender (its sample jitter / filter colours pixels whose
+centre is outside the triangles; the outline option draws next to them), so a cover of the same triangles leaves a
+thin ring of Blender's colour; the cover also draws every triangle edge as a 1-pixel line (GL lines touch the pixels an
+edge passes through: about half a pixel of dilation) with the same shader: there the pixel's own coverage mixes the
+level with the background colour (the AA gradient: coverage c, not stretched).
+Material Preview: drawn there too with "Also in Material Preview" (off by default).
 Building (big levels): the object arrays and chunks are built from the draw within BUILD_BUDGET seconds per frame
 (nearest objects first; a timer redraws until done; chunks drawn as soon as they're full), kept when the Game View is
 turned off (Keep built data) and freed on file load / unregister.
@@ -469,9 +483,9 @@ def _redraw(ui=False, view=True):
         pass
 
 
-def solid_everywhere():
+def solid_everywhere(keep_material=False):
     """Every 3D view of every screen (all windows, all workspaces) in Solid mode (Kuitar: turning the Game View on
-    switches to Solid by itself)."""
+    switches to Solid by itself); keep_material (Also in Material Preview): those stay."""
     n = 0
     try:
         for scr in bpy.data.screens:
@@ -479,7 +493,8 @@ def solid_everywhere():
                 if a.type != "VIEW_3D":
                     continue
                 for s in a.spaces:
-                    if s.type == "VIEW_3D" and s.shading.type != "SOLID":
+                    if s.type == "VIEW_3D" and s.shading.type != "SOLID" and \
+                            not (keep_material and s.shading.type == "MATERIAL"):
                         s.shading.type = "SOLID"
                         n += 1
     except Exception:
@@ -491,7 +506,7 @@ def _enabled_update(self, ctx):
     if not self.enabled:
         pause(write=False)
     else:
-        solid_everywhere()
+        solid_everywhere(self.also_material)
     sync_handlers()
     _redraw(ui=True)
 
@@ -564,6 +579,13 @@ class OGGameView(bpy.types.PropertyGroup):
                      description="Smooth the level's edges: drawn into a bigger buffer of its own (supersampled), "
                                  "then averaged down onto the 3D view (Blender's objects in front still hide it). "
                                  "Costs GPU time and memory per sample; Off draws directly")
+    edge_cover: BoolProperty(name="Cover edges", default=True, update=_upd_redraw,
+                             description="Also draw the level's triangle edges (1-pixel lines) over Blender's own "
+                                         "anti-aliased edge of the meshes: no ring of Blender's Solid colour around "
+                                         "them (one more line draw per chunk)")
+    also_material: BoolProperty(name="Also in Material Preview", default=False, update=_upd_redraw,
+                                description="Draw the Game View in Material Preview too (else Solid only; turning "
+                                            "the Game View on leaves Material Preview views as they are)")
     keep_cache: BoolProperty(name="Keep built data", default=True,
                              description="Keep the meshes' arrays and GPU chunks when the Game View is turned off "
                                          "(turning it on again is instant; uses memory). Freed on file load")
@@ -683,8 +705,10 @@ def _free_aa():
 
 
 def level_objects(scene):
-    """[(level col, [objects])]: each level's exported Geometry meshes that are drawn (not render-off, not
-    invisible collision, not Collision Only). Cached (with the objects themselves: no name lookups per frame); rebuilt
+    """[(level col, [objects])]: each level's meshes the GLB export writes (export/glb.exported_meshes with the
+    render-off ones: the collection exporter runs with use_renderable / use_visible off, so render-off objects and
+    collections are exported and drawn by the game; skip_export folders aren't), without invisible collision
+    (set_invisible) and Collision Only. Cached (with the objects themselves: no name lookups per frame); rebuilt
     when the depsgraph says collections / object properties changed, on undo / load, when the active level or the
     number of objects changed. A rebuild sets _LIST["fresh"] (the chunks sync with it at the next draw)."""
     from .collections import _all_level_collections
@@ -697,7 +721,8 @@ def level_objects(scene):
     for col in _all_level_collections(scene):
         coll_only = find_sub_collection(col, "Geometry", "Collision Only")
         skip = set(coll_only.all_objects) if coll_only is not None else set()
-        objs = [o for o in exported_meshes(col) if o not in skip and not getattr(o, "set_invisible", False)]
+        objs = [o for o in exported_meshes(col, render_off=True)
+                if o not in skip and not getattr(o, "set_invisible", False)]
         for o in objs:
             _MESH_USERS.setdefault(o.data.name, []).append(o.name)
             objs_by[o.name] = o
@@ -733,6 +758,7 @@ def apply_updates(c):
             _VIS["partial"][n] = _VIS["pgen"]
     if c["materials"]:
         _MAT.clear()
+        _ST["c0_check"] = True               # (the vertex colour rules read the materials: checked at the next draw)
     if c["images"]:
         for k in [k for k in _TEX if k[0] in c["images"]]:
             del _TEX[k]
@@ -955,14 +981,20 @@ void main()
       }
     }
   }
-  if (cov <= 0.0) {
+  /* aaScl.w = 0: only pixels whose centre the geometry covers are drawn, c >= ~0.5 at an edge: stretched to the
+     full 0-1 gradient (the rest of the pixel is the background, Blender's own Solid surface of this mesh is under it).
+     aaScl.w = 1 (Cover edges: the triangles' edges are drawn as lines too, the pixels outside the centres as well):
+     the coverage as it is, and a pixel the level doesn't reach shows the background colour (over Blender's own
+     anti-aliased edge of the mesh) */
+  vec3 rgb = behindC.rgb;
+  if (cov > 0.0) {
+    float c = clamp(cov / max(tot, 1e-6), 0.0, 1.0);
+    float k = aaScl.w > 0.5 ? c : clamp(2.0 * c - 1.0, 0.0, 1.0);
+    rgb = mix(behindC.rgb, clamp(sum / cov, 0.0, 1.0), k);
+  }
+  else if (aaScl.w < 0.5) {
     discard;
   }
-  vec3 rgb = clamp(sum / cov, 0.0, 1.0);
-  float c = clamp(cov / max(tot, 1e-6), 0.0, 1.0);
-  /* (only pixels whose centre the geometry covers are drawn, c >= ~0.5 at an edge: stretched to the full 0-1
-     gradient; the rest of the pixel is the background, Blender's own Solid surface of this mesh is under it) */
-  rgb = mix(behindC.rgb, rgb, clamp(2.0 * c - 1.0, 0.0, 1.0));
   if (misc.y < -1.0) {
     rgb += vfog * fogColor.rgb + vec3(vuv, texfx.z); /* (never: keeps the shared uniforms alive) */
   }
@@ -1146,28 +1178,256 @@ def _upstream(sock, want, depth=8):
     return None
 
 
-def _alpha_mode(mat, bsdf):
-    """(mode, cutoff) like Blender's glTF exporter (4.2+ io_scene_gltf2 search_node_tree.gather_alpha_info: from the
-    nodes only, the material's blend method isn't read): alpha not linked and 1: OPAQUE; a Round / 1 - (x Less Than c) /
-    Greater Than math node on the alpha: MASK (its cutoff); alpha 0: MASK 0.5; else BLEND."""
-    inp = bsdf.inputs.get("Alpha") if bsdf is not None else None
-    if inp is None:
-        return "OPAQUE", 0.0
-    if not inp.is_linked:
-        if inp.default_value >= 1.0:
-            return "OPAQUE", 0.0
-        return ("MASK", 0.5) if inp.default_value == 0.0 else ("BLEND", 0.0)
-    n = inp.links[0].from_node
-    if n.type == "MATH":
-        if n.operation == "ROUND":
-            return "MASK", 0.5
-        if n.operation == "GREATER_THAN":
-            return "MASK", float(n.inputs[1].default_value)
-        if n.operation == "SUBTRACT" and n.inputs[1].is_linked:
-            m = n.inputs[1].links[0].from_node
-            if m.type == "MATH" and m.operation == "LESS_THAN":
-                return "MASK", float(m.inputs[1].default_value)
-    return "BLEND", 0.0
+_GLTF = {"mod": None, "tried": False}
+
+
+def _gltf_search():
+    """Blender's own glTF exporter node-tree search (io_scene_gltf2/blender/exp/material/search_node_tree.py, 4.2+:
+    get_socket, gather_alpha_info, gather_color_info): the overlay asks it what the level export asks it. None when
+    it can't be imported (the port below is used)."""
+    if not _GLTF["tried"]:
+        _GLTF["tried"] = True
+        import importlib
+        try:
+            m = importlib.import_module("io_scene_gltf2.blender.exp.material.search_node_tree")
+            if all(hasattr(m, k) for k in ("get_socket", "gather_alpha_info", "gather_color_info")):
+                _GLTF["mod"] = m
+        except Exception:
+            pass
+    return _GLTF["mod"]
+
+
+class _Nav:
+    """A port of the exporter's NodeNav (search_node_tree.py:203; reroutes followed, node groups not)."""
+    __slots__ = ("node", "ins", "outs", "moved")
+
+    def __init__(self, node, ins=None, outs=None):
+        self.node, self.ins, self.outs, self.moved = node, ins, outs, False
+
+    def copy(self):
+        n = _Nav(self.node, self.ins, self.outs)
+        n.moved = self.moved
+        return n
+
+    def assign(self, o):
+        self.node, self.ins, self.outs, self.moved = o.node, o.ins, o.outs, o.moved
+
+    def sel(self, s):
+        if s is None:
+            return
+        if isinstance(s, int):
+            self.ins = self.node.inputs[s]
+        elif isinstance(s, str):
+            if s.startswith("#"):
+                x = next((i for i in self.node.inputs if i.identifier == s[1:]), None)
+                if x is not None:
+                    self.ins = x
+                    return
+            self.ins = self.node.inputs.get(s)
+        else:
+            self.ins = s
+
+    def back(self, s=None):
+        self.moved = False
+        self.sel(s)
+        i = self.ins
+        if i is None or not i.is_linked:
+            return
+        lk = i.links[0]
+        self.node, self.outs, self.ins, self.moved = lk.from_node, lk.from_socket, None, True
+        if self.node.type == "REROUTE":
+            self.back(0)
+
+    def peek(self, s=None):
+        n = self.copy()
+        n.sel(s)
+        n.back()
+        return n
+
+    def const(self, s=None):
+        self.sel(s)
+        i = self.ins
+        if i is None:
+            return None
+        if not i.is_linked:
+            if i.type == "RGBA":
+                return list(i.default_value)[:3]
+            return i.default_value if i.type == "VALUE" else None
+        n = self.peek()
+        if n.moved:
+            if i.type == "RGBA" and n.node.type == "RGB":
+                return list(n.outs.default_value)[:3]
+            if i.type == "VALUE" and n.node.type == "VALUE":
+                return n.outs.default_value
+        return None
+
+
+def _p_alpha_clip(nav):
+    """detect_alpha_clip (search_node_tree.py:536): Round -> 0.5; 1 - (x < c) / 1 - (c > x) -> c; x > c / c < x -> c
+    (nav moves to x)."""
+    n = nav.peek()
+    if not n.moved or n.node.type != "MATH":
+        return None
+    op = n.node.operation
+    if op == "ROUND":
+        n.sel(0)
+        nav.assign(n)
+        return 0.5
+    if op == "SUBTRACT" and n.const(0) == 1.0:
+        n2 = n.peek(1)
+        if n2.moved and n2.node.type == "MATH":
+            in0, in1 = n2.const(0), n2.const(1)
+            if n2.node.operation == "LESS_THAN" and in0 is None and in1 is not None:
+                n2.sel(0)
+                nav.assign(n2)
+                return in1
+            if n2.node.operation == "GREATER_THAN" and in0 is not None and in1 is None:
+                n2.sel(1)
+                nav.assign(n2)
+                return in0
+    in0, in1 = n.const(0), n.const(1)
+    if op == "GREATER_THAN" and in1 is not None:
+        n.sel(0)
+        nav.assign(n)
+        return in1
+    if op == "LESS_THAN" and in0 is not None:
+        n.sel(1)
+        nav.assign(n)
+        return in0
+    return None
+
+
+def _p_mul_factors(nav):
+    """get_multiply_factors (:588): a Mix Multiply (factor 1) on a colour, a Math Multiply on a value."""
+    prev = nav.peek()
+    if prev.moved and nav.ins is not None:
+        nd = prev.node
+        if nav.ins.type == "RGBA":
+            if nd.type == "MIX" and getattr(nd, "data_type", "") == "RGBA" and \
+                    getattr(nd, "blend_type", "") == "MULTIPLY" and prev.copy().const("Factor") == 1:
+                f2 = prev.copy()
+                prev.sel("#A_Color")
+                f2.sel("#B_Color")
+                return prev, f2
+        elif nav.ins.type == "VALUE" and nd.type == "MATH" and nd.operation == "MULTIPLY":
+            f2 = prev.copy()
+            prev.sel(0)
+            f2.sel(1)
+            return prev, f2
+    return None, None
+
+
+def _p_color_attrib(nav):
+    """get_color_attrib (:672): a Color Attribute node (its layer, "" = the active render one) / an Attribute node
+    (Geometry)."""
+    n = nav.peek()
+    if not n.moved:
+        return None
+    if n.node.type == "VERTEX_COLOR":
+        return n.node.layer_name
+    if n.node.type == "ATTRIBUTE" and n.node.attribute_type == "GEOMETRY":
+        return n.node.attribute_name
+    return None
+
+
+def _p_factor_attrib(nav, info, fk, ak):
+    """The two passes of gather_color_info / gather_alpha_info (:414 / :482): [x constant] [x colour attribute]."""
+    for _ in range(2):
+        if info[fk] is None:
+            a = nav.const()
+            if a is not None:
+                info[fk] = a
+                break
+            f1, f2 = _p_mul_factors(nav)
+            if f1 is not None:
+                for x, y in ((f1, f2), (f2, f1)):
+                    a = x.const()
+                    if a is not None:
+                        info[fk] = a
+                        nav.assign(y)
+                        break
+                if info[fk] is not None:
+                    continue
+        if info[ak] is None:
+            a = _p_color_attrib(nav)
+            if a is not None:
+                info[ak] = a
+                break
+            f1, f2 = _p_mul_factors(nav)
+            if f1 is not None:
+                for x, y in ((f1, f2), (f2, f1)):
+                    a = _p_color_attrib(x)
+                    if a is not None:
+                        info[ak] = a
+                        nav.assign(y)
+                        break
+                if info[ak] is not None:
+                    continue
+        break
+    return info
+
+
+def _p_alpha_info(sock):
+    """gather_alpha_info (:455): constant 1 -> OPAQUE; an alpha clip -> MASK (its cutoff); a factor 0 -> MASK 0.5;
+    anything else (an image's alpha, x a colour attribute's alpha, Mix nodes ...) -> BLEND."""
+    info = {"alphaMode": None, "alphaCutoff": None, "alphaFactor": None, "alphaColorAttrib": None}
+    if sock is None:
+        return info
+    nav = _Nav(sock.node, ins=sock)
+    if nav.const() == 1:
+        info["alphaMode"] = "OPAQUE"
+        return info
+    cut = _p_alpha_clip(nav)
+    if cut is not None:
+        info.update(alphaMode="MASK", alphaCutoff=cut)
+    _p_factor_attrib(nav, info, "alphaFactor", "alphaColorAttrib")
+    if info["alphaMode"] is None:
+        if info["alphaFactor"] == 0:
+            info.update(alphaMode="MASK", alphaCutoff=0.5)
+        else:
+            info["alphaMode"] = "BLEND"
+    return info
+
+
+def _p_color_info(sock):
+    """gather_color_info (:403): the colour attribute multiplied into Base Color (None: none)."""
+    info = {"colorFactor": None, "colorAttrib": None}
+    if sock is None:
+        return info
+    return _p_factor_attrib(_Nav(sock.node, ins=sock), info, "colorFactor", "colorAttrib")
+
+
+def gltf_rules(mat, bsdf=None):
+    """What Blender's glTF exporter writes for a material (materials.py:97-105 alphaMode / alphaCutoff from
+    gather_alpha_info of the Principled BSDF's Alpha linked to the active output; pbr_metallic_roughness.py:74-95 the
+    vertex colour use): {"mode": OPAQUE / MASK / BLEND, "cutoff", "alpha_attr", "color_attr" (None: no colour
+    attribute; "": the active render one; else its name), "via": "exporter" / "port"}. No nodes: OPAQUE, no
+    attribute."""
+    out = {"mode": "OPAQUE", "cutoff": 0.5, "alpha_attr": None, "color_attr": None, "via": "none"}
+    if mat is None or not mat.use_nodes or mat.node_tree is None:
+        return out
+    ai = ci = None
+    m = _gltf_search()
+    if m is not None:
+        try:
+            nt = mat.node_tree
+            s = m.get_socket(nt, True, "Alpha")
+            ai = m.gather_alpha_info(s.to_node_nav() if isinstance(s.socket, bpy.types.NodeSocket) else None)
+            s = m.get_socket(nt, True, "Base Color")
+            ci = m.gather_color_info(s.to_node_nav()) if isinstance(s.socket, bpy.types.NodeSocket) else {}
+            out["via"] = "exporter"
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            ai = ci = None
+    if ai is None:
+        ai = _p_alpha_info(bsdf.inputs.get("Alpha") if bsdf is not None else None)
+        ci = _p_color_info(bsdf.inputs.get("Base Color") if bsdf is not None else None)
+        out["via"] = "port"
+    cut = ai.get("alphaCutoff")
+    out.update(mode=ai.get("alphaMode") or "OPAQUE", cutoff=0.5 if cut is None else float(cut),
+               alpha_attr=ai.get("alphaColorAttrib"), color_attr=(ci or {}).get("colorAttrib"))
+    return out
 
 
 def _env_nodes(bsdf):
@@ -1194,7 +1454,7 @@ def material_info(mat):
     material (cached per material)."""
     if mat is None:
         return {"image": None, "mode": "OPAQUE", "alpha_min": 0.0, "filt": 1.0, "wrap": 0.0, "hidden": False,
-                "env": False}
+                "env": False, "color_attr": "", "alpha_attr": "", "via": "none"}
     d = _MAT.get(mat.name)
     if d is not None:
         return d
@@ -1204,9 +1464,11 @@ def material_info(mat):
         bsdf = next((n for n in nodes if n.type == "BSDF_PRINCIPLED"), None)
         if bsdf is not None and bsdf.inputs.get("Base Color") is not None:
             img_node = _upstream(bsdf.inputs["Base Color"], {"TEX_IMAGE"})
-    mode, cutoff = _alpha_mode(mat, bsdf)
+    r = gltf_rules(mat, bsdf)
+    mode, cutoff = r["mode"], r["cutoff"]
     d = _MAT[mat.name] = {
         "image": img_node.image if img_node is not None else None, "mode": mode,
+        "color_attr": r["color_attr"], "alpha_attr": r["alpha_attr"], "via": r["via"],
         "alpha_min": (int(cutoff * 127) / 127.0) if mode == "MASK" else 0.0,      # (aref = cutoff * 127, / 127)
         "filt": 0.0 if img_node is not None and img_node.interpolation == "Closest" else 1.0,
         "wrap": 0.0 if img_node is None or img_node.extension == "REPEAT" else 1.0,
@@ -1251,9 +1513,74 @@ def _info_by_name(name):
 
 # ── per-object batches ──────────────────────────────────────────────────────
 
-def mesh_arrays(me, tod, bits):
+def color0_source(o, me, mat_indices):
+    """COLOR_0 as the level export writes it (Blender's glTF exporter, Vertex Color "Active", primitive_extract.py
+    511-614: the first of the mesh's materials (in index order) that makes one decides): (colour layer, alpha layer or
+    None, alpha written), or None (no COLOR_0: the builder's grey 0x80 / alpha 0xff, gltf_util.cpp:298).
+    - the material reads no colour attribute: the render colour layer, with its alpha (:517-555);
+    - it reads one in Base Color (x a Color Attribute / Mix Multiply): that layer; alpha from the one the Alpha reads,
+      written only when the material isn't OPAQUE (:569-611; else VEC3 -> the builder's 255);
+    - only its Alpha reads one: nothing ("not managing this case", :565-567);
+    - no material: the render layer with its alpha (materials.py:703-709).
+    The render layer: the bake's (bake.use_baked, run by the export: BakedLight, else a time of day layer), else the
+    mesh's own."""
+    from .bake import BAKE_ATTR, TOD_ATTRS
+    cas = me.color_attributes
+    render = next((n for n in (BAKE_ATTR, "_NOON") + TOD_ATTRS if n in cas), None)
+    if render is None:
+        ri = cas.render_color_index
+        render = cas[ri].name if 0 <= ri < len(cas) else None
+    slots = o.material_slots if o is not None else ()
+    for k in sorted(int(x) for x in np.unique(mat_indices)):
+        mat = slots[k].material if k < len(slots) else None
+        if mat is None:
+            ct = at = ""
+            mode = "BLEND"
+        else:
+            r = material_info(mat)
+            ct, at, mode = r.get("color_attr"), r.get("alpha_attr"), r["mode"]
+            if ct is None and at is None:
+                if render is not None:
+                    return render, render, True
+                continue
+        if ct is None:
+            continue
+        cn = render if ct == "" else ct
+        an = None if at is None else (render if at == "" else at)
+        if cn is None:
+            continue
+        return cn, an, an is not None and mode != "OPAQUE"
+    return None
+
+
+def export_colours(o, me, tod, bits, mat_indices):
+    """(corners, 32) u8: the 8 colour layers the builder gets for this mesh: the time of day layers when the level
+    exports them and the mesh has one (palette.mesh_vectors: closest time for the missing ones), else COLOR_0 for all
+    8 (color0_source)."""
+    from .palette import mesh_vectors, _bytes, _corner_colours
+    from .bake import TOD_ATTRS
+    cas = me.color_attributes
+    n = len(me.loops)
+    if tod and any(a in cas for a in TOD_ATTRS):
+        return mesh_vectors(me, True, True, bits)
+    src = color0_source(o, me, mat_indices)
+    rgba = None
+    if src is not None and src[0] in cas:
+        rgba = _bytes(_corner_colours(me, cas[src[0]]), bits)
+        if not src[2]:
+            rgba[:, 3] = 255
+        elif src[1] != src[0]:
+            a = cas.get(src[1])
+            rgba[:, 3] = _bytes(_corner_colours(me, a))[:, 3] if a is not None else 255
+    if rgba is None:
+        rgba = np.tile(np.array([0x80, 0x80, 0x80, 0xFF], np.uint8), (n, 1))
+    return np.tile(rgba, (1, 8))
+
+
+def mesh_arrays(me, tod, bits, obj=None):
     """(positions (loops, 3) f32, uvs (loops, 2) f32, colours (loops, 32) u8, triangles (n, 3) loop indices,
-    material index per triangle) of a mesh."""
+    material index per triangle) of a mesh; obj (its object: the materials): the colours by the export's vertex
+    colour rules (export_colours), else palette.mesh_vectors."""
     from .palette import mesh_vectors
     if hasattr(me, "calc_loop_triangles"):
         try:
@@ -1274,8 +1601,12 @@ def mesh_arrays(me, tod, bits):
     lay = next((l for l in me.uv_layers if l.active_render), None) or me.uv_layers.active
     if lay is not None and nl:
         lay.data.foreach_get("uv", uv.ravel())
-    cols = np.ascontiguousarray(mesh_vectors(me, tod, True, bits), dtype=np.uint8) if nl else \
-        np.zeros((0, 32), np.uint8)
+    if not nl:
+        cols = np.zeros((0, 32), np.uint8)
+    elif obj is not None:
+        cols = np.ascontiguousarray(export_colours(obj, me, tod, bits, mi), dtype=np.uint8)
+    else:
+        cols = np.ascontiguousarray(mesh_vectors(me, tod, True, bits), dtype=np.uint8)
     return pos, uv, cols, tl.reshape(-1, 3), mi
 
 
@@ -1303,15 +1634,28 @@ def _fill(vbo, name, arr):
         vbo.attr_fill(name, arr.tolist())
 
 
-def _index_buf(idx):
+def _index_buf(idx, kind="TRIS"):
     import gpu
     try:
-        return gpu.types.GPUIndexBuf(type="TRIS", seq=np.ascontiguousarray(idx, np.int32))
+        return gpu.types.GPUIndexBuf(type=kind, seq=np.ascontiguousarray(idx, np.int32))
     except Exception:
-        return gpu.types.GPUIndexBuf(type="TRIS", seq=idx.tolist())
+        return gpu.types.GPUIndexBuf(type=kind, seq=idx.tolist())
+
+
+def edge_index(idx):
+    """(m, 2) int32: the distinct edges of triangles (n, 3) (the cover's 1-pixel lines)."""
+    idx = np.asarray(idx)
+    if not len(idx):
+        return np.zeros((0, 2), np.int32)
+    e = idx.astype(np.int64)[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 2)
+    e.sort(axis=1)
+    n = int(e.max()) + 1
+    k = np.unique(e[:, 0] * n + e[:, 1])
+    return np.stack([k // n, k % n], axis=1).astype(np.int32)
 
 
 def _make_batch(pos, uv, cols, idx, nrm=None):
+    """(triangles batch, edges batch or None): one vertex buffer for both."""
     import gpu
     vbo = gpu.types.GPUVertBuf(_vert_format(nrm is not None), len(pos))
     _fill(vbo, "pos", np.ascontiguousarray(pos, np.float32))
@@ -1320,7 +1664,10 @@ def _make_batch(pos, uv, cols, idx, nrm=None):
         _fill(vbo, f"c{k}", np.ascontiguousarray(cols[:, 4 * k:4 * k + 4]))
     if nrm is not None:
         _fill(vbo, "nrm", np.ascontiguousarray(nrm, np.float32))
-    return gpu.types.GPUBatch(type="TRIS", buf=vbo, elem=_index_buf(idx))
+    tri = gpu.types.GPUBatch(type="TRIS", buf=vbo, elem=_index_buf(idx))
+    e = edge_index(idx)
+    lines = gpu.types.GPUBatch(type="LINES", buf=vbo, elem=_index_buf(e, "LINES")) if len(e) else None
+    return tri, lines
 
 
 def _level_bake(col):
@@ -1371,15 +1718,43 @@ def _build_entry(o, bake):
         except Exception:
             me, tmp = o.data, None
     try:
-        pos, uv, cols, tris, mi = mesh_arrays(me, bake[0], bake[1])
+        pos, uv, cols, tris, mi = mesh_arrays(me, bake[0], bake[1], o)
         want_n = any(material_info(s.material)["env"] for s in o.material_slots if s.material is not None)
         nrm = corner_normals(me) if want_n and len(tris) else None
+        mis = tuple(sorted(int(x) for x in np.unique(mi)))
+        c0 = _c0_sig(o, me, bake[0], mis)
     finally:
         if tmp is not None:
             tmp.to_mesh_clear()
     names = _slot_names(o)
     return {"key": _okey(o, bake), "parts": split_parts(pos, uv, cols, tris, mi, names, nrm) if len(tris) else {},
-            "mats": names, "tris": len(tris), "mw": None, "lb": None}
+            "mats": names, "tris": len(tris), "mw": None, "lb": None, "mis": mis, "c0": c0}
+
+
+def _c0_sig(o, me, tod, mis):
+    """Which colour source the object's arrays used ("tod": the time of day layers; else color0_source): a material
+    edit that changes it re-reads the object."""
+    from .bake import TOD_ATTRS
+    if tod and any(a in me.color_attributes for a in TOD_ATTRS):
+        return "tod"
+    return color0_source(o, me, np.array(mis, np.int32))
+
+
+def _recheck_colours():
+    """After a material edit: objects whose COLOR_0 source changed (the exporter's vertex colour rules read the
+    materials) are re-read; the others keep their arrays."""
+    objs, level_of, cols = _LIST.get("objs", {}), _LIST.get("level_of", {}), _LIST.get("cols", {})
+    for n, e in _OBJ.items():
+        o = objs.get(n)
+        col = cols.get(level_of.get(n))
+        if o is None or col is None or e.get("c0") == "tod":
+            continue
+        try:
+            if _c0_sig(o, o.data, _level_bake(col)[0], e.get("mis", ())) != e.get("c0"):
+                _GEN[n] = _GEN.get(n, 0) + 1
+                _DIRTY.add(n)
+        except ReferenceError:
+            continue
 
 
 # ── chunks (static objects merged in world space) ───────────────────────────
@@ -1486,16 +1861,16 @@ def _build_chunk(ch):
         lo, hi = PP.min(0), PP.max(0)
         ch["ctr"] = tuple(float(x) for x in (lo + hi) * 0.5)
         _ST["extent"] = max(_ST["extent"], float(np.abs(lo).max()), float(np.abs(hi).max()))
-        ch["batch"] = _make_batch(PP, np.concatenate(U), np.concatenate(C), np.concatenate(I),
-                                  np.concatenate(N) if ch["nrm"] else None)
+        ch["batch"], ch["lines"] = _make_batch(PP, np.concatenate(U), np.concatenate(C), np.concatenate(I),
+                                               np.concatenate(N) if ch["nrm"] else None)
     else:
-        ch["batch"] = None
+        ch["batch"] = ch["lines"] = None
 
 
 def _loose_batches(e):
-    """{material: (batch, centre (object space), has normals)} of a loose object."""
+    """{material: (batch, edges batch, centre (object space), has normals)} of a loose object."""
     if e["lb"] is None:
-        e["lb"] = {m: (_make_batch(p[0], p[1], p[2], p[3], p[4]), p[5], p[4] is not None)
+        e["lb"] = {m: _make_batch(p[0], p[1], p[2], p[3], p[4]) + (p[5], p[4] is not None)
                    for m, p in e["parts"].items() if len(p[3])}
     return e["lb"]
 
@@ -1667,6 +2042,9 @@ def _update(space, now, rv3d=None, budget=None):
     deadline = None if budget is None else now + budget
     if _LIST.pop("fresh", False):
         _sync_list(now)
+    if _ST.get("c0_check"):
+        _ST["c0_check"] = False
+        _recheck_colours()
     if _ST["regroup"]:
         _ST["regroup"] = False
         for n, o in _LIST.get("objs", {}).items():
@@ -1741,7 +2119,10 @@ def _draw():
     if vo is None or not vo.enabled or not vo.show_geometry:
         return
     space, rv3d = ctx.space_data, getattr(ctx, "region_data", None)
-    if rv3d is None or space is None or getattr(space.shading, "type", "") != "SOLID":
+    if rv3d is None or space is None:
+        return
+    st = getattr(space.shading, "type", "")
+    if st != "SOLID" and not (st == "MATERIAL" and vo.also_material):
         return
     sh = _shader()
     if sh is None:
@@ -1751,6 +2132,8 @@ def _draw():
     depth0, blend0 = gpu.state.depth_test_get(), gpu.state.blend_get()
     mask_get = getattr(gpu.state, "depth_mask_get", None)
     mask0 = mask_get() if mask_get is not None else True
+    lw_get = getattr(gpu.state, "line_width_get", None)
+    lw0 = lw_get() if lw_get is not None else 1.0
     try:
         sc = ctx.scene
         levels = level_objects(sc)
@@ -1786,6 +2169,10 @@ def _draw():
         gpu.state.blend_set(blend0)
         gpu.state.depth_mask_set(mask0)
         gpu.state.depth_test_set(depth0)
+        try:
+            gpu.state.line_width_set(lw0)
+        except Exception:
+            pass
 
 
 def _offscreen(w, h):
@@ -1876,10 +2263,10 @@ def _behind_colour(fog):
 
 def _submit(sc, vo, rv3d, levels, hidden):
     """The frame's draw calls: opaque / mask chunks and loose objects (depth written; envmap materials with the env
-    shader), then the BLEND ones back to front by centre (depth tested, not written). With BLEND / MASK surfaces in
-    the frame the level is drawn first into an offscreen buffer (opaque, then blended over it) and the BLEND / MASK
-    surfaces copy it onto the view (Blender's own Solid surface of the mesh would hide what's behind a glass / hole). Uniforms are set only
-    when they change. Returns the number of draw calls."""
+    shader), then the BLEND ones back to front by centre (depth tested, not written), into an offscreen buffer; then
+    every level surface copies it onto the view (the cover: Blender's own Solid surface of a level mesh never shows:
+    not through a glass / hole, not at its edges with Cover edges: the triangles' edges as lines too). Without the
+    copy shader: drawn directly. Uniforms are set only when they change. Returns the number of draw calls."""
     import gpu
     from mathutils import Vector
     hour = current_hour(vo)
@@ -1901,7 +2288,7 @@ def _submit(sc, vo, rv3d, levels, hidden):
         return -(row[0] * c[0] + row[1] * c[1] + row[2] * c[2] + row[3])
 
     world = (pm, row, vm)
-    solid, blend = [], []                      # (depth, kind, level, info, matrices, batch)
+    solid, blend = [], []                      # (depth, kind, level, info, matrices, batch, edges batch)
     for gk, chunks in _GROUPS.items():
         info = _info_by_name(gk[1])
         if info["hidden"] or gk[0] not in lv:
@@ -1913,9 +2300,9 @@ def _submit(sc, vo, rv3d, levels, hidden):
                 continue
             kind = "env" if info["env"] and ch.get("nrm") else "base"
             if isb:
-                blend.append((depth_of(ch.get("ctr", (0.0, 0.0, 0.0))), kind, gk[0], info, world, b))
+                blend.append((depth_of(ch.get("ctr", (0.0, 0.0, 0.0))), kind, gk[0], info, world, b, ch.get("lines")))
             else:
-                solid.append((0.0, kind, gk[0], info, world, b))
+                solid.append((0.0, kind, gk[0], info, world, b, ch.get("lines")))
     solid.sort(key=lambda t: t[1] == "env")    # (stable: groups stay together, one shader switch)
     if _LOOSE:
         objs, level_of = _LIST.get("objs", {}), _LIST.get("level_of", {})
@@ -1930,15 +2317,15 @@ def _submit(sc, vo, rv3d, levels, hidden):
             mw = o.matrix_world
             mvm = vm @ mw
             m = (pm @ mw, tuple(mvm[2]), mvm)
-            for mname, (b, ctr, has_n) in _loose_batches(e).items():
+            for mname, (b, lb, ctr, has_n) in _loose_batches(e).items():
                 info = _info_by_name(mname)
                 if info["hidden"]:
                     continue
                 kind = "env" if info["env"] and has_n else "base"
                 if info["mode"] == "BLEND":
-                    blend.append((depth_of(mw @ Vector(ctr)), kind, lvl, info, m, b))
+                    blend.append((depth_of(mw @ Vector(ctr)), kind, lvl, info, m, b, lb))
                 else:
-                    solid.append((0.0, kind, lvl, info, m, b))
+                    solid.append((0.0, kind, lvl, info, m, b, lb))
     blend.sort(key=lambda t: -t[0])            # (far first)
     # MASK surfaces: drawn with the solid ones (alpha tested, depth written), then their whole surface copies the
     # offscreen / supersampled level like BLEND: Blender's own Solid surface of the mesh is opaque in the depth
@@ -1946,7 +2333,9 @@ def _submit(sc, vo, rv3d, levels, hidden):
     # behind won anyway; up close it's a fraction of a millimetre: Blender's colour showed through the holes)
     cut = [t for t in solid if t[3]["mode"] == "MASK"]
 
+    cover = bool(getattr(vo, "edge_cover", True))
     cur = {"sh": None, "kind": None, "lvl": None, "info": None, "m": None, "behind": None,
+           "cover": 1.0 if cover else 0.0,
            "misc": (misc[0], 0.0, misc[2], misc[3])}   # (offscreen: display values, blended like the game's bytes)
     origin = (0.0, 0.0)
 
@@ -1976,12 +2365,18 @@ def _submit(sc, vo, rv3d, levels, hidden):
                 sh.uniform_sampler("aaDep", aa["dep"])
         return sh
 
-    def run(items, comp=False, noat=False):
-        """comp: True = the BLEND / MASK copy shader, "aa" = the Anti-aliasing resolve (every item with the aares
-        shader); noat: no alpha test (the depth-only pass of the see-through surfaces)."""
+    def run(items, comp=False, noat=False, lines=False):
+        """comp: True = the copy shader (the cover), "aa" = the Anti-aliasing resolve (every item with the aares
+        shader); noat: no alpha test (the depth-only pass of the see-through surfaces); lines: the items' edges
+        (1-pixel lines) instead of their triangles."""
         n = 0
         cur["info"] = None                     # (params set again: noat changes them)
-        for _d, kind, lvl, info, m, b in items:
+        for it in items:
+            _d, kind, lvl, info, m, b = it[:6]
+            if lines:
+                b = it[6]
+                if b is None:
+                    continue
             sh = use("aares" if comp == "aa" else "comp" if comp else kind)
             if sh is None and kind == "env" and not comp:
                 sh = use("base")
@@ -2000,7 +2395,7 @@ def _submit(sc, vo, rv3d, levels, hidden):
                     p = info["params"]
                     sh.uniform_float("params", (0.0, p[1], p[2], p[3]) if noat else p)
                     if k == "aares":         # (no alpha test: the buffer holds the level behind a MASK hole)
-                        sh.uniform_float("aaScl", (cur["aa"]["scl"][0], cur["aa"]["scl"][1], 0.0, 0.0))
+                        sh.uniform_float("aaScl", (cur["aa"]["scl"][0], cur["aa"]["scl"][1], 0.0, cur["cover"]))
                     sh.uniform_float("texfx", info["fx"])
                     sh.uniform_sampler("image", info["tex"])
                     if k == "env":
@@ -2039,7 +2434,7 @@ def _submit(sc, vo, rv3d, levels, hidden):
         _ST["offscreen"] = True
         return draws + _submit_aa(aa, run, cur, solid, blend, cut, fog, misc, origin, vo, (vx, vy, vw, vh))
     offs = None
-    if (blend or cut) and _shader("comp") is not None:
+    if (solid or blend) and _shader("comp") is not None:    # (every frame: the cover copies it, all modes)
         try:
             vx, vy, vw, vh = gpu.state.viewport_get()
             origin = (float(vx), float(vy))
@@ -2065,11 +2460,20 @@ def _submit(sc, vo, rv3d, levels, hidden):
     gpu.state.blend_set("NONE")
     gpu.state.depth_test_set("LESS_EQUAL")
     gpu.state.depth_mask_set(True)
-    draws += run(solid)
     if offs is not None:
+        # the cover: every level surface (no alpha test) copies the offscreen (no order needed: every one shows the
+        # final level there; Blender's objects in front still win the depth test); its edges too (Cover edges)
+        draws += run(solid, comp=True)
+        if cover:
+            gpu.state.line_width_set(1.0)
+            draws += run(solid, comp=True, lines=True)
         gpu.state.depth_mask_set(False)
-        draws += run(cut + blend, comp=True)   # (the copy: no order needed, every one shows the final offscreen)
-    elif blend:
+        draws += run(blend, comp=True)
+        if cover:
+            draws += run(blend, comp=True, lines=True)
+        return draws
+    draws += run(solid)                        # (no copy shader: drawn directly)
+    if blend:
         gpu.state.depth_mask_set(False)
         gpu.state.blend_set("ALPHA")
         draws += run(blend)
@@ -2120,14 +2524,20 @@ def _submit_aa(aa, run, cur, solid, blend, cut, fog, misc, origin, vo, vp):
     draws += run(solid, comp="aa")
     if blend:
         draws += run(blend, comp="aa")
+    if cur["cover"] > 0.5:                     # (Cover edges: the pixels the edges touch, outside the centres too)
+        gpu.state.line_width_set(1.0)
+        draws += run(solid + blend, comp="aa", lines=True)
     return draws
 
 
 def stats():
     """The Game View's counters (also printed by the panel's Print timings button)."""
-    return {k: _ST[k] for k in ("objects", "tris", "chunks", "loose", "draws", "draw_ms", "submit_ms", "build_ms",
-                                "first_ms", "build_frames", "build_wall_ms", "pending", "built", "total", "offscreen",
-                                "aa", "aa_size")}
+    out = {k: _ST[k] for k in ("objects", "tris", "chunks", "loose", "draws", "draw_ms", "submit_ms", "build_ms",
+                               "first_ms", "build_frames", "build_wall_ms", "pending", "built", "total", "offscreen",
+                               "aa", "aa_size")}
+    vo = settings()
+    out["cover_edges"] = bool(getattr(vo, "edge_cover", False)) if vo is not None else False
+    return out
 
 
 # ── handlers on / off ───────────────────────────────────────────────────────
@@ -2239,8 +2649,8 @@ def draw_panel(layout, ctx):
         _grey(layout, f"Playing: {hour_text(hour)}", "TIME")
     space = getattr(ctx, "space_data", None)
     if vo.enabled and space is not None and getattr(space, "type", "") == "VIEW_3D" \
-            and space.shading.type != "SOLID":
-        _grey(layout, "Shown in Solid mode only", "INFO")
+            and space.shading.type != "SOLID" and not (vo.also_material and space.shading.type == "MATERIAL"):
+        _grey(layout, "Shown in Solid mode (and Material Preview if ticked) only", "INFO")
     head, body = layout.panel("og_game_view_features", default_closed=True)
     head.label(text="Features")
     if body is not None:
@@ -2253,6 +2663,10 @@ def draw_panel(layout, ctx):
         r.prop(vo, "aa")
         if _GPU["aa_bad"] and vo.aa != "OFF":
             _grey(body, str(_GPU["aa_bad"]), "ERROR")
+        r = body.row()
+        r.active = vo.show_geometry
+        r.prop(vo, "edge_cover")
+        body.prop(vo, "also_material")
         body.prop(vo, "keep_cache")
         body.prop(vo, "linear_fix")
     from .collections import _active_level_col
