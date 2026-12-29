@@ -293,6 +293,72 @@ def ignored_gd(col):
     return frozenset(col_data(col)["ignore"]["gd"])
 
 
+def _mask_comments(text):
+    """text with its // and /* */ comments (outside strings) blanked, same length (positions kept)."""
+    out, i, n, in_str = list(text), 0, len(text), False
+    while i < n:
+        c = text[i]
+        if in_str:
+            if c == "\\":
+                i += 2; continue
+            if c == '"':
+                in_str = False
+            i += 1; continue
+        if c == '"':
+            in_str = True; i += 1; continue
+        if text.startswith("//", i) or text.startswith("/*", i):
+            j = (text.find("\n", i) if text[i + 1] == "/" else text.find("*/", i + 2))
+            j = n if j < 0 else (j if text[i + 1] == "/" else j + 2)
+            for k in range(i, j):
+                if out[k] != "\n":
+                    out[k] = " "
+            i = j; continue
+        i += 1
+    return "".join(out)
+
+
+def add_ignore(col, value, cat="gd"):
+    """Add value to the level's Always Include ignore_<cat> (Level Audit: "Add to ignore"). Without an include text: one
+    is made from the template; a disabled include is turned on (its other entries apply then). Returns a note (str)
+    or raises RuntimeError (the text doesn't parse)."""
+    key = f"ignore_{cat}"
+    note = ""
+    t = bpy.data.texts.get(str(col.get("og_include_text", "") or ""))
+    if t is None:
+        from ..collections import level_name
+        t = bpy.data.texts.new(f"{level_name(col)}-include.jsonc")
+        t.from_string(TEMPLATE)
+        t.use_fake_user = True
+        col["og_include_text"] = t.name
+        note = f"made include text '{t.name}'"
+    if not col.get("og_include_enabled", False):
+        col["og_include_enabled"] = True
+        note = (note + "; " if note else "") + "Always Include turned on"
+    text = t.as_string()
+    data, errs = parse(text)
+    if errs and any(e.startswith("JSON error") or e.startswith("Top level") for e in errs):
+        raise RuntimeError(f"{t.name}: {errs[0]} (fix the text first)")
+    if value in data["ignore"].get(cat, ()):
+        return note or f"{value} already in {key}"
+    entry = json.dumps(value)
+    masked = _mask_comments(text)
+    m = re.search(r'"' + re.escape(key) + r'"\s*:\s*\[', masked)
+    if m:
+        new = text[:m.end()] + f"\n    {entry}," + text[m.end():]
+    else:
+        i = masked.find("{")
+        if i < 0:
+            new = "{\n  " + f'"{key}": [{entry}]' + "\n}\n" + text
+        else:
+            new = text[:i + 1] + f'\n  "{key}": [{entry}],' + text[i + 1:]
+    d2, _e = parse(new)
+    if value not in d2["ignore"].get(cat, ()):
+        raise RuntimeError(f"{t.name}: couldn't add {value} to {key} (edit the text by hand)")
+    t.from_string(new)
+    _COL.pop(col.name, None)
+    return note
+
+
 # ── Scene access ────────────────────────────────────────────────────────────
 
 def include_text(scene):

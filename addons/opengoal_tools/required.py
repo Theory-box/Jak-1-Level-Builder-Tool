@@ -50,6 +50,8 @@ WARNING_TYPES = (
     ("aid_vanilla", "Actor ids overlap the game's own actors' ids", False),
     # checkpoints / bounding sphere near the game's own load boundaries (vanilla_lb.py)
     ("vanilla_lb", "Near a base-game load boundary", False),
+    # a part file the level's .gd lists that another level of the project loads too (export/part_gd.py)
+    ("part_gd", "Part file another level loads too", False),
 )
 
 
@@ -558,6 +560,9 @@ class OG_OT_RequiredLevelPopup(bpy.types.Operator):
                     draw_two_lines(col, m["label"], button=_select_button(m.get("obj")))
                     if m.get("type") == "aid_vanilla":
                         box.operator("og.level_move_aid_range", text="Move to a free range", icon="FORWARD")
+                    elif m.get("type") == "part_gd":
+                        op = box.operator("og.part_gd_ignore", text=f"Add {m['file']} to ignore_gd", icon="ADD")
+                        op.col_name = m.get("col", ""); op.file = m["file"]
             return
         layout.label(text="Click an actor to select it; its header warning fills the fields in", icon="INFO")
         for name, items in by_actor.items():
@@ -633,7 +638,32 @@ def draw_object_notes(layout, scene, obj):
                 first = False
 
 
-CLASSES = (OGWarningSettings, OG_OT_RequiredPopup, OG_OT_RequiredLevelPopup)
+class OG_OT_PartGdIgnore(bpy.types.Operator):
+    """Add the part file to this level's Always Include ignore_gd: its .gd no longer lists it (do it when the level
+    that loads the file is always loaded with this one). Makes / turns on the include text when needed"""
+    bl_idname = "og.part_gd_ignore"
+    bl_label = "Add to ignore_gd"
+    bl_options = {"REGISTER", "UNDO"}
+    col_name: bpy.props.StringProperty(options={"SKIP_SAVE"})
+    file: bpy.props.StringProperty(options={"SKIP_SAVE"})
+
+    def execute(self, ctx):
+        from .export.includes import add_ignore
+        col = bpy.data.collections.get(self.col_name)
+        if col is None or not self.file:
+            self.report({"WARNING"}, "Level not found")
+            return {"CANCELLED"}
+        try:
+            note = add_ignore(col, self.file)
+        except RuntimeError as e:
+            self.report({"ERROR"}, str(e))
+            return {"CANCELLED"}
+        self.report({"INFO"}, f"{self.file} added to ignore_gd" + (f" ({note})" if note else "")
+                    + ": export the level again")
+        return {"FINISHED"}
+
+
+CLASSES = (OGWarningSettings, OG_OT_RequiredPopup, OG_OT_RequiredLevelPopup, OG_OT_PartGdIgnore)
 
 
 # ── level-wide, cached ──────────────────────────────────────────────────────
@@ -700,6 +730,17 @@ def _rebuild(scene):
     if text and col is not None:
         sres[_aid.level_key(col)] = [{"panel": "level", "type": _aid.WARNING_TYPE, "level": True, "label": text,
                                       "range": _aid.id_range(_aid.base_id(col), n)}]
+    # level-wide: part files its .gd lists that another level loads too (export/part_gd.py: the last export /
+    # audit's result, computed here only once after a file load)
+    if col is not None and not ignored(scene, "part_gd"):
+        try:
+            from .export import part_gd as _pg
+            items = [{"panel": "level", "type": _pg.WARNING_TYPE, "level": True, "label": m["label"],
+                      "file": m["file"], "col": col.name} for m in _pg.level_items(scene, col)]
+            if items:
+                sres.setdefault(_aid.level_key(col), []).extend(items)
+        except Exception as e:
+            print(f"[OpenGOAL] part files not checked: {e}")
     _CACHE["by_actor"] = res
     _CACHE["soft"] = sres
     _CACHE["names"] = {o.name for o in objs}
@@ -834,6 +875,11 @@ def _redraw_sidebars():
 @bpy.app.handlers.persistent
 def _on_load(*_a):
     _CACHE["dirty"] = True
+    try:                                # (the part file check runs again: another file / undo)
+        from .export import part_gd
+        part_gd.clear()
+    except Exception:
+        pass
 
 
 _HANDLERS = lambda: ((bpy.app.handlers.depsgraph_update_post, _on_depsgraph), (bpy.app.handlers.load_post, _on_load),
