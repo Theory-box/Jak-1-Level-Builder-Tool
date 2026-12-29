@@ -7,9 +7,20 @@ never touched): each level's exported Geometry meshes as the game draws its back
 The slot weights w_k come from the level's mood at the hour (mood.gc update-mood-palette: two slots at a time, rounded
 to 1/64; fixed-slot mood functions: one slot), the fog from the active level's mood (update-mood-fog: unrounded lerp of
 the fog table; clear = lerp(clear at start, clear at end) over start..end, clamped; mix = (255 - clear) / 255).
-Textures: the material's Base Color image, raw bytes (Image.pixels), sampled like the game (nearest / linear by the
-image node, repeat / clamp); no texture: the builder's 16x16 debug checkerboard. Alpha: the glTF mode the exporter
-derives from the material (OPAQUE: none; MASK: discard below int(cutoff * 127) / 127; BLEND: blended, no depth write).
+Textures: Blender's own GPU texture of the material's Base Color image (gpu.texture.from_image: Blender's mipmaps and
+anisotropic filtering as set in the preferences; nothing uploaded by the add-on); Blender decodes sRGB images to linear
+(SRGB8_A8) and may premultiply: the shader undoes both, so the game's bytes come out (texture_flags). Closest images:
+texelFetch at full size (the game's GL_NEAREST, no mipmaps); Linear: textureGrad (mipmaps) of the repeated / clamped
+UV. No texture: the builder's 16x16 debug checkerboard. Alpha: the glTF mode Blender's exporter derives from the nodes
+(4.2+: no blend_method; OPAQUE: none; MASK: discard below int(cutoff * 127) / 127; BLEND: src-alpha blend, no depth
+write, drawn last back to front by chunk centre). Blender's own Solid surface of a BLEND mesh sits in the depth buffer
+(it would hide what's behind and show its grey through): when BLEND chunks are drawn, the level is drawn first into an
+offscreen buffer of our own (opaque, then the blended ones over it) and the BLEND surfaces copy that buffer onto the
+view (depth tested against Blender's depth: Blender's objects in front stay; one behind a BLEND surface is hidden).
+Environment maps (gltf_mesh_extract.cpp: a material with KHR_materials_specular = Specular Tint image (what is
+reflected) and a metallic-roughness texture (Metallic image's blue / 4 = the reflection strength) becomes a TIE draw +
+an ETIE second draw): added in the same pass, the game's etie.vert sphere-map UV from the camera-space normal and
+position, x the mood's current-sun env colour (x 128/255, / 128 x 2) x the base draw's alpha (DST_ALPHA blend).
 
 Speed (Kuitar: only recompute what was edited; big levels: thousands of objects): each object's mesh is read once into
 numpy arrays per material (positions, UVs, the 8 colour layers as U8x4), keyed by (mesh pointer, loops, an edit
@@ -23,12 +34,19 @@ back (their chunks rebuilt once). Hidden objects (per 3D view: local view, viewp
 only when the depsgraph says something other than a move changed, never on navigation. The hour, the weights and the
 fog are uniforms (playing the clock rebuilds nothing). Textures cached per image, material info per material, the
 object list per level, the mood tables per level. Nothing here writes properties or tags redraws from the draw.
-Depth: the overlay writes depth and tests LESS_EQUAL (opaque / mask first, blend last without depth writes), with a
-small offset toward the camera (DEPTH_BIAS, NDC) so it wins over Blender's own Solid surfaces of the same meshes (Solid
-mode leaves the scene depth in the buffer at POST_VIEW: checked on 4.4). The offset alone let walls up to
-DEPTH_BIAS * d^2 / (2 * clip start) behind Blender's own walls through (metres at 50-100 m with clip start 0.01): with
-our own depth writes the level meshes hide each other correctly; Blender's other objects (actors, empties) still test
-against Blender's depth. No backface culling: the game's renderer (tfrag3 / tie3, opengl_renderer) never enables it.
+Depth: the overlay writes depth and tests LESS_EQUAL (opaque / mask first, blend last without depth writes), each
+vertex pulled toward the camera so it wins over Blender's own Solid surfaces of the same meshes (Solid mode leaves the
+scene depth in the buffer at POST_VIEW: checked on 4.4): a constant DEPTH_BIAS (NDC: depth-buffer precision far away)
+plus the depth of BIAS_M + BIAS_REL x the level's size in metres (-B c / w^2 in NDC: the chunks are in world space,
+float32 rounding of world coordinates differs from Blender's object x matrix by about that much: near the camera a
+constant NDC offset is a tiny distance and Blender's surface showed through), clamped half way to the near plane
+(never clipped). Both grow with distance monotonically: the level's own depth order is kept. No backface culling: the
+game's renderer (tfrag3 / tie3, opengl_renderer) never enables it.
+Building (big levels): the object arrays and chunks are built from the draw within BUILD_BUDGET seconds per frame
+(nearest objects first; a timer redraws until done; chunks drawn as soon as they're full), kept when the Game View is
+turned off (Keep built data) and freed on file load / unregister.
+Play: the clock runs in the add-on; the panel's Hour slider shows a window-manager copy written LIVE_INTERVAL (no scene
+property write: no depsgraph update, no add-on handlers run).
 """
 from __future__ import annotations
 
@@ -47,8 +65,12 @@ GAME_HOURS_PER_SECOND = 1.0 / 60.0
 SLOT_COUNT = 8
 DEPTH_BIAS = 5e-6           # NDC z offset toward the camera (x w in clip space): against z-fighting with Blender's
                             # surfaces (4.4 check: 49 fighting pixels at 0, none at 2e-5; was 2e-5 before depth writes)
+BIAS_M = 1e-4               # + this many metres toward the camera (perspective views) ...
+BIAS_REL = 5e-7             # ... + this x the largest world coordinate of the level (float32 rounding of world space)
 PLAY_INTERVAL = 1.0 / 30.0  # play timer (s); redraws only when the drawn result changes
-UI_INTERVAL = 0.5           # the panel's clock label while playing
+LIVE_INTERVAL = 0.1         # the panel's live Hour slider while playing (window-manager property, ~10 Hz)
+BUILD_BUDGET = 0.010        # s of building per frame (objects' arrays, chunks): the rest in the next frames
+BUILD_TICK = 1.0 / 60.0     # redraw timer while building
 CHECKER = (0x30, 0xE0)      # gltf_util.cpp texture_pool_debug_checker: 16x16, 4-pixel cells (material without texture)
 CHUNK_TRIS = 32768          # merged world-space chunk size (triangles) per (level, material)
 COMPACT_DELAY = 1.5         # s without changes before loose (moved / edited) objects are merged back into chunks
@@ -59,8 +81,12 @@ SPACE_FORGET = 60.0         # s: a 3D view not drawn for this long stops keeping
 _ST = {"handle": None, "playing": False, "h0": 0.0, "t0": 0.0, "speed": 1.0, "sig": None, "ui_t": 0.0,
        "error": "", "build_ms": 0.0, "draw_ms": 0.0, "submit_ms": 0.0, "first_ms": 0.0, "tris": 0, "objects": 0,
        "draws": 0, "chunks": 0, "loose": 0, "timer": False, "last_change": 0.0, "validate": False,
-       "regroup": False}
-_GPU = {"shader": None, "failed": False, "checker": None, "white": None, "fmt": None}
+       "regroup": False, "pending": False, "initial": False, "order": None, "btimer": False, "bui_t": 0.0,
+       "session": False, "build_frames": 0, "build_t0": 0.0, "build_wall_ms": 0.0, "extent": 0.0, "live_guard": False,
+       "built": 0, "total": 0, "env_dirty": set(), "offscreen": False}
+_GPU = {"shader": None, "env": None, "comp": None, "failed": False, "checker": None, "white": None, "fmt": None,
+        "fmt_n": None, "offs": {}}
+_ENV_SEEN: dict = {}   # material name -> its envmap state the objects' arrays were built with (normals or not)
 _LIST: dict = {}       # "levels": [(level col name, [object names])], "key", "out": [(col, [objects])],
                        # "objs": {name: object}, "cols": {name: col}, "level_of": {object name: level col name}
 _MESH_USERS: dict = {}  # mesh name -> object names (depsgraph Mesh updates -> those objects)
@@ -153,6 +179,51 @@ def fog_mix(depth, fog):
     return min(1.0, max(0.0, (255.0 - clear) / 255.0))
 
 
+def env_at(rows, table, hour, fixed=None):
+    """The envmap tint at an hour (Tie3 envmap_tod_tint): the mood's current-sun env colour (update-mood-sky-texture:
+    the sun table lerped by the sky hour table, unrounded; fixed: that slot), x 0.5019608 (time-of-day.gc), / 128 x 2
+    (Tie3.cpp, Jak 1) -> (r, g, b, 0) multipliers. table: [(r, g, b) bytes or None] x 8."""
+    if fixed is not None:
+        c = table[int(fixed)] or (0.0, 0.0, 0.0)
+    else:
+        s1, s2, f = _row_at(rows, hour)
+        a, b = table[s1] or (0.0, 0.0, 0.0), table[s2] or (0.0, 0.0, 0.0)
+        c = tuple(x + (y - x) * f for x, y in zip(a, b))
+    k = 0.5019608 / 128.0 * 2.0
+    return (c[0] * k, c[1] * k, c[2] * k, 0.0)
+
+
+_LINEAR_SPACES = ("Non-Color", "Raw", "Generic Data", "ACEScg", "ACES2065-1", "Utility - Raw")
+
+
+def texture_flags(fmt, is_float, space, alpha_mode):
+    """(decode, unpremultiply) for Blender's GPU texture of an image (gpu.texture.from_image: "colors in scene linear,
+    premultiplied or straight matching the image's alpha mode"), so the shader gets the stored values back (what the
+    GLB carries): SRGB8_A8 (8-bit sRGB images): linear -> sRGB; a float texture of a non-linear image (Blender
+    converted it): linear -> sRGB; RGBA8 (Non-Color / data bytes) or linear images: as is. Premultiplied
+    (BKE_image_has_gpu_texture_premultiplied_alpha): float buffers unless Straight, byte buffers when Premultiplied."""
+    fmt = str(fmt or "").upper()
+    linear_space = str(space).startswith("Linear") or str(space) in _LINEAR_SPACES
+    if fmt.startswith("SRGB"):
+        dec = 1.0
+    elif (fmt.endswith("F") or is_float) and not linear_space:
+        dec = 1.0
+    else:
+        dec = 0.0
+    pre = (alpha_mode != "STRAIGHT") if is_float else (alpha_mode == "PREMUL")
+    return dec, 1.0 if pre else 0.0
+
+
+def depth_offset(zn, w, neg_b, metres, bias=None):
+    """The vertex shader's depth offset (NDC z after the offset) of a point at NDC z zn, clip w (= view depth in a
+    perspective view): zn - DEPTH_BIAS - (-B) x metres / w^2 (the depth of `metres` closer at this distance; B: the
+    projection's [2][3]), never past half way to the near plane. neg_b 0 (orthographic): the constant only."""
+    bias = DEPTH_BIAS if bias is None else bias
+    if neg_b > 0.0 and w > 1e-6:
+        return max(zn - bias - neg_b * metres / (w * w), 0.5 * (zn - 1.0))
+    return zn - bias
+
+
 def clock_hour(h0, seconds, speed):
     """The play clock: the hour after this many real seconds at this speed (1 = the game's clock)."""
     return (h0 + seconds * speed * GAME_HOURS_PER_SECOND) % 24.0
@@ -174,7 +245,7 @@ def classify(updates):
         if kind == "Collection":
             out["list"] = True
         elif kind == "Scene":
-            out["moods"] = True
+            out["moods"] = True                 # (the playing clock writes no scene property: not from playing)
         elif kind == "Object":
             if geom or shading:
                 out["objects"].add(name)
@@ -239,8 +310,35 @@ def _custom_fog_table(scene, m, v, seen=()):
     return out
 
 
+def _vanilla_env(rows):
+    return [tuple(float(x) for x in e["env_color"][:3]) if e and e.get("env_color") else None
+            for e in (rows or [None] * 8)]
+
+
+def _custom_env_table(scene, m, v, seen=()):
+    """The env colours (bytes) of a custom mood's sun table (export/moods_export: e.env x 255; disabled: None)."""
+    from .moods import table_source
+    src = table_source(m, "sun")
+    if src.startswith("vanilla:"):
+        return _vanilla_env(v.get("sun", {}).get(src[8:]))
+    if src.startswith("mood:"):
+        o = next((x for x in scene.og_moods if x.name == src[5:]), None)
+        if o is not None and o.name not in seen:
+            return _custom_env_table(scene, o, v, seen + (m.name,))
+        return [None] * 8
+    out = []
+    for i in range(8):
+        if i >= len(m.sun):                    # (a new mood's missing slots: the defaults)
+            out.append((255.0, 0.88 * 255, 0.38 * 255))
+            continue
+        e = m.sun[i]
+        out.append(tuple(c * 255.0 for c in e.env) if e.enabled else None)
+    return out
+
+
 def resolve_mood(scene, col):
-    """{label, palette, fog_rows, fog, fixed, lock} of a level: its custom mood (this file) or the game's mood by name;
+    """{label, palette, fog_rows, fog, sky_rows, env, fixed, lock} of a level: its custom mood (this file) or the game's
+    mood by name;
     fixed: the slot of a fixed-time mood function (bake.FIXED_TIME_MOODS: update-mood-quick slot 0); lock: a custom
     mood function's Lock time hour."""
     from . import db, moods
@@ -252,7 +350,8 @@ def resolve_mood(scene, col):
     m = moods.level_mood(scene, col)
     if m is not None:
         out = dict(label=f"{m.name} (this file)", palette=_interp(v, m.palette_interp, m),
-                   fog_rows=_interp(v, m.fog_interp, m), fog=_custom_fog_table(scene, m, v))
+                   fog_rows=_interp(v, m.fog_interp, m), fog=_custom_fog_table(scene, m, v),
+                   sky_rows=_interp(v, m.sky_interp, m), env=_custom_env_table(scene, m, v))
     else:
         name = mood_name(col)
         info = v.get("moods", {}).get(name)
@@ -262,7 +361,9 @@ def resolve_mood(scene, col):
             label = f"{name} (not a game mood: the default one)"
         out = dict(label=label, palette=interp.get(info.get("palette-interp"), default_rows),
                    fog_rows=interp.get(info.get("fog-interp"), default_rows),
-                   fog=[_vanilla_fog(e) for e in (v.get("fog", {}).get(info.get("mood-fog-table", name)) or [None] * 8)])
+                   fog=[_vanilla_fog(e) for e in (v.get("fog", {}).get(info.get("mood-fog-table", name)) or [None] * 8)],
+                   sky_rows=interp.get(info.get("sky-texture-interp"), default_rows),
+                   env=_vanilla_env(v.get("sun", {}).get(info.get("mood-sun-table", name))))
     out["fixed"] = out["lock"] = None
     try:
         fn = mood_func_value(getattr(col, "og_level", None), mood_name(col)).lstrip("'")
@@ -291,6 +392,13 @@ def level_state(scene, col, hour):
     return palette_weights(d["palette"], h, d["fixed"]), fog_at(d["fog_rows"], d["fog"], h, d["fixed"])
 
 
+def level_env(scene, col, hour):
+    """The envmap tint of a level at an hour (env_at)."""
+    d = level_mood(scene, col)
+    h = d["lock"] if d["lock"] is not None else hour
+    return env_at(d["sky_rows"], d["env"], h, d["fixed"])
+
+
 # ── scene properties ─────────────────────────────────────────────────────────
 
 def _upd_redraw(self, context):
@@ -298,14 +406,14 @@ def _upd_redraw(self, context):
     _redraw()
 
 
-def _redraw(ui=False):
+def _redraw(ui=False, view=True):
     try:
         for w in bpy.context.window_manager.windows:
             for a in w.screen.areas:
                 if a.type != "VIEW_3D":
                     continue
                 for r in a.regions:
-                    if r.type == "WINDOW" or (ui and r.type == "UI"):
+                    if (view and r.type == "WINDOW") or (ui and r.type == "UI"):
                         r.tag_redraw()
     except Exception:
         pass
@@ -351,6 +459,29 @@ def _speed_update(self, ctx):
     _redraw()
 
 
+def _live_update(self, ctx):
+    """The live Hour slider (window manager) dragged while playing: the clock goes on from there (the timer's own
+    writes are ignored)."""
+    if _ST["live_guard"] or not _ST["playing"]:
+        return
+    _ST["h0"], _ST["t0"] = float(self.og_game_view_hour) % 24.0, time.perf_counter()
+    _redraw()
+
+
+def _set_live(h):
+    """Write the live Hour (window-manager property: not in the depsgraph, so no depsgraph update / handlers)."""
+    wm = getattr(bpy.context, "window_manager", None)
+    if wm is None or not hasattr(wm, "og_game_view_hour"):
+        return
+    _ST["live_guard"] = True
+    try:
+        wm.og_game_view_hour = h % 24.0
+    except Exception:
+        pass
+    finally:
+        _ST["live_guard"] = False
+
+
 class OGGameView(bpy.types.PropertyGroup):
     """Game View: the scene's overlay settings (saved with the file)."""
     enabled: BoolProperty(name="Game View", default=False, update=_enabled_update,
@@ -368,6 +499,9 @@ class OGGameView(bpy.types.PropertyGroup):
                                 description="The levels' exported Geometry meshes: texture x vertex colours")
     show_fog: BoolProperty(name="Fog", default=True, update=_upd_redraw,
                            description="The active level's mood fog at the hour (distance from the view)")
+    keep_cache: BoolProperty(name="Keep built data", default=True,
+                             description="Keep the meshes' arrays and GPU chunks when the Game View is turned off "
+                                         "(turning it on again is instant; uses memory). Freed on file load")
     linear_fix: BoolProperty(name="Linear framebuffer", default=True,   # (checked: linear on 4.4 OpenGL and 5.3 Vulkan)
                              update=_upd_redraw,
                              description="Developer: the 3D view's draw buffer is linear on this Blender / GPU: the "
@@ -390,7 +524,8 @@ def current_hour(vo, now=None):
 def play(vo):
     if _ST["playing"]:
         return
-    _ST.update(playing=True, h0=vo.hour % 24.0, t0=time.perf_counter(), speed=vo.speed, sig=None)
+    _ST.update(playing=True, h0=vo.hour % 24.0, t0=time.perf_counter(), speed=vo.speed, sig=None, ui_t=0.0)
+    _set_live(vo.hour)
     if not _ST["timer"] and not bpy.app.background:
         _ST["timer"] = True
         bpy.app.timers.register(_tick, first_interval=0.0)
@@ -431,13 +566,15 @@ def _tick():
             _ST["playing"] = _ST["timer"] = False
             return None
         now = time.perf_counter()
-        sig = _signature(sc, current_hour(vo, now))
+        hour = current_hour(vo, now)
+        sig = _signature(sc, hour)
         if sig != _ST["sig"]:
             _ST["sig"] = sig
             _redraw()
-        if now - _ST["ui_t"] >= UI_INTERVAL:
+        if now - _ST["ui_t"] >= LIVE_INTERVAL:      # (the live Hour slider: a window-manager property, ~10 Hz)
             _ST["ui_t"] = now
-            _redraw(ui=True)
+            _set_live(hour)
+            _redraw(ui=True, view=False)
     except Exception:
         import traceback
         traceback.print_exc()
@@ -450,9 +587,20 @@ def _tick():
 
 def clear_caches():
     _LIST.clear(); _MESH_USERS.clear(); _OBJ.clear(); _MAT.clear(); _TEX.clear(); _MOOD.clear()
-    _GROUPS.clear(); _HOME.clear(); _LOOSE.clear(); _MOVED.clear(); _DIRTY.clear(); _LVL.clear()
+    _GROUPS.clear(); _HOME.clear(); _LOOSE.clear(); _MOVED.clear(); _DIRTY.clear(); _LVL.clear(); _ENV_SEEN.clear()
     _VIS.update(gen=_VIS["gen"] + 1, partial={}, spaces={})
-    _ST.update(first_ms=0.0, build_ms=0.0, validate=False, regroup=False)
+    _ST.update(first_ms=0.0, build_ms=0.0, validate=False, regroup=False, pending=False, initial=False, order=None,
+               session=False, build_frames=0, build_wall_ms=0.0, extent=0.0, built=0, total=0, env_dirty=set())
+    _free_offscreens()
+
+
+def _free_offscreens():
+    for o in _GPU["offs"].values():
+        try:
+            o.free()
+        except Exception:
+            pass
+    _GPU["offs"] = {}
 
 
 def level_objects(scene):
@@ -494,6 +642,8 @@ def apply_updates(c):
     for n in touched:
         _GEN[n] = _GEN.get(n, 0) + 1
     _DIRTY.update(touched)
+    if touched or c.get("moved"):
+        _ST["pending"] = True
     _DIRTY.update(c.get("moved", ()))
     if c["list"] or c["moods"]:              # (hide / unhide, local collections, mode changes: every object again)
         _VIS["gen"] += 1
@@ -512,9 +662,10 @@ def apply_updates(c):
 
 @bpy.app.handlers.persistent
 def _on_depsgraph(scene, depsgraph):
-    if _ST["handle"] is None:
+    if _ST["handle"] is None and not _OBJ:
         _MOOD.clear()                          # (the panel's mood line; nothing else is cached while off)
         return
+    # (off with Keep built data: the marks go on, so turning it on again rebuilds only what changed meanwhile)
     items = []
     for u in depsgraph.updates:
         i = u.id
@@ -557,101 +708,213 @@ void main()
   clr = clamp(clr, min(fogDists.z, fogDists.w), max(fogDists.z, fogDists.w));
   vfog = clamp((255.0 - clr) / 255.0, 0.0, 1.0) * fogColor.w;
   gl_Position = mvp * vec4(pos, 1.0);
-  gl_Position.z -= misc.x * gl_Position.w;
+  /* toward the camera: misc.x NDC (precision far away) + misc.w metres (perspective: misc.z = -B of the projection,
+     the NDC depth of a distance at depth w is -B / w^2 per metre), never past half way to the near plane */
+  float w = gl_Position.w;
+  if (misc.z > 0.0 && w > 1e-6) {
+    float zn = gl_Position.z / w;
+    float zb = zn - misc.x - misc.z * misc.w / (w * w);
+    gl_Position.z = max(zb, 0.5 * (zn - 1.0)) * w;
+  }
+  else {
+    gl_Position.z -= misc.x * w;
+  }
+#ifdef ENVMAP
+  /* etie.vert (Tie3 envmap second draw) in the game's camera space (x right, y down, z forward) */
+  vec3 p = (mv * vec4(pos, 1.0)).xyz;
+  vec3 n = mat3(mv) * nrm;
+  float ln = length(n);
+  n = ln > 1e-12 ? n / ln : vec3(0.0, 0.0, 1.0);
+  p = vec3(p.x, -p.y, -p.z);
+  n = vec3(n.x, -n.y, -n.z);
+  n.z -= 1.0;
+  float nd = dot(p, n);
+  vec3 r = p * n.z;
+  float q = -0.5 / max(length(r), 1e-12);
+  vec2 e = (n.xy * nd + r.xy) * q + 0.5;
+  venv = vec2(e.x, 1.0 - e.y); /* (the game's t = 0 is the image's top row, Blender's v = 0 its bottom) */
+#endif
 }
 """
-_FRAG = """
-vec4 fetch_wrapped(ivec2 p, ivec2 sz)
+_FRAG_LIB = """
+vec3 og_to_srgb(vec3 c)
 {
-  if (params.z < 0.5) {
+  c = max(c, vec3(0.0));
+  return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), c));
+}
+
+/* Blender's texture -> the stored values: f.y premultiplied (divide), f.x decoded to linear (encode again) */
+vec4 og_decode(vec4 t, vec2 f)
+{
+  if (f.y > 0.5 && t.a > 0.0) {
+    t.rgb /= t.a;
+  }
+  if (f.x > 0.5) {
+    t.rgb = og_to_srgb(t.rgb);
+  }
+  return t;
+}
+
+vec4 og_fetch(sampler2D s, ivec2 p, ivec2 sz, float clampm)
+{
+  if (clampm < 0.5) {
     p = p - sz * ivec2(floor(vec2(p) / vec2(sz)));
   }
   else {
     p = clamp(p, ivec2(0), sz - ivec2(1));
   }
-  return texelFetch(image, p, 0);
+  return texelFetch(s, p, 0);
 }
 
-vec4 sample_tex(vec2 uv)
+/* filt 0: the game's GL_NEAREST (full size texel); 1: Blender's sampler (linear, mipmaps, anisotropic per the
+   preferences) on the repeated / clamped UV, mip level from the unwrapped UV (no seam lines) */
+vec4 og_sample(sampler2D s, vec2 uv, float filt, float clampm)
 {
-  ivec2 sz = max(textureSize(image, 0), ivec2(1));
-  vec2 st = uv * vec2(sz);
-  if (params.y < 0.5) {
-    return fetch_wrapped(ivec2(floor(st)), sz);
+  vec2 gx = dFdx(uv);
+  vec2 gy = dFdy(uv);
+  if (filt < 0.5) {
+    ivec2 sz = max(textureSize(s, 0), ivec2(1));
+    return og_fetch(s, ivec2(floor(uv * vec2(sz))), sz, clampm);
   }
-  vec2 f = st - 0.5;
-  ivec2 i = ivec2(floor(f));
-  vec2 fr = f - floor(f);
-  vec4 a = mix(fetch_wrapped(i, sz), fetch_wrapped(i + ivec2(1, 0), sz), fr.x);
-  vec4 b = mix(fetch_wrapped(i + ivec2(0, 1), sz), fetch_wrapped(i + ivec2(1, 1), sz), fr.x);
-  return mix(a, b, fr.y);
+  vec2 st = clampm < 0.5 ? fract(uv) : clamp(uv, 0.0, 1.0);
+  return textureGrad(s, st, gx, gy);
 }
-
+"""
+_FRAG = """
 void main()
 {
-  vec4 T = sample_tex(vuv);
+  vec4 T = og_decode(og_sample(image, vuv, params.y, params.z), texfx.xy);
   float a = T.a * vcol.a;
+#ifdef ENVMAP
+  /* the base draw's texture alpha = the metallic texture's blue / 4 (texture_pool_add_envmap_control_texture),
+     x the vertex alpha x 2 (tfrag colours x 2, alpha x 2 more, halved in the palette) */
+  float ctl = envp.y;
+  if (envp.x > 0.5) {
+    ctl = og_decode(og_sample(ctrl, vuv, params.y, params.z), texfx.zw).b;
+  }
+  ctl = floor(floor(ctl * 255.0 + 0.5) / 4.0) / 255.0;
+  a = 2.0 * vcol.a * ctl;
+#endif
   if (a < params.x) {
     discard;
   }
   vec3 rgb = clamp(T.rgb * 2.0 * vcol.rgb, 0.0, 1.0);
   rgb = mix(rgb, fogColor.rgb, vfog);
+#ifdef ENVMAP
+  /* the ETIE draw: env texture x tint (no fog), added with GL_DST_ALPHA (the base draw's alpha) */
+  vec3 E = og_decode(og_sample(envtex, venv, envp.z, envp.w), envfx.xy).rgb;
+  vec3 add = E * envTint.rgb * clamp(a, 0.0, 1.0);
+  if (params.w > 0.5) {
+    add /= max(a, 1.0 / 255.0); /* (blended: added after the blend in the game) */
+  }
+  rgb = clamp(rgb + add, 0.0, 1.0);
+#endif
   if (misc.y > 0.5) {
     rgb = mix(rgb / 12.92, pow((rgb + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), rgb));
   }
   FragColor = vec4(rgb, params.w > 0.5 ? clamp(a, 0.0, 1.0) : 1.0);
 }
 """
+_FRAG_COMP = """
+void main()
+{
+  /* a BLEND surface shows the offscreen level (blended over what's behind it) at this pixel */
+  vec4 B = texelFetch(behind, ivec2(gl_FragCoord.xy - texfx.xy), 0);
+  if (misc.y < -1.0) {
+    B += vcol * vfog * fogColor + vec4(vuv, params.x, texfx.z); /* (never: keeps the shared uniforms alive) */
+  }
+  /* (the offscreen holds the game's display values, blended like the game's bytes: linear framebuffer here) */
+  vec3 rgb = clamp(B.rgb, 0.0, 1.0);
+  if (misc.y > 0.5) {
+    rgb = mix(rgb / 12.92, pow((rgb + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), rgb));
+  }
+  FragColor = vec4(rgb, 1.0);
+}
+"""
+_SHADER_KEY = {"base": "shader", "env": "env", "comp": "comp"}
 
 
-def _shader():
-    if _GPU["shader"] is None and not _GPU["failed"] and not bpy.app.background:
-        import gpu
+def _shader(kind="base"):
+    """The overlay's shaders: base (texture x colours x 2, fog), env (+ the envmap), comp (BLEND surfaces: copy the
+    offscreen level)."""
+    key = _SHADER_KEY[kind]
+    bad = _GPU.setdefault("bad", set())
+    if _GPU[key] is None and not _GPU["failed"] and kind not in bad and not bpy.app.background:
         try:
-            info = gpu.types.GPUShaderCreateInfo()
-            info.push_constant("MAT4", "mvp")
-            info.push_constant("VEC4", "depthRow")
-            info.push_constant("VEC4", "w0")
-            info.push_constant("VEC4", "w1")
-            info.push_constant("VEC4", "fogColor")       # rgb 0-1, w: fog on (1) / off (0)
-            info.push_constant("VEC4", "fogDists")       # start m, end m, clear at start, clear at end
-            info.push_constant("VEC4", "params")         # alpha min, linear filter, clamp, blend
-            info.push_constant("VEC4", "misc")           # depth bias, linear framebuffer
-            info.sampler(0, "FLOAT_2D", "image")
-            info.vertex_in(0, "VEC3", "pos")
-            info.vertex_in(1, "VEC2", "uv")
-            for k in range(SLOT_COUNT):
-                info.vertex_in(2 + k, "VEC4", f"c{k}")
-            iface = gpu.types.GPUStageInterfaceInfo("og_game_view_iface")
-            iface.smooth("VEC4", "vcol")
-            iface.smooth("VEC2", "vuv")
-            iface.smooth("FLOAT", "vfog")
-            info.vertex_out(iface)
-            info.fragment_out(0, "VEC4", "FragColor")
-            info.vertex_source(_VERT)
-            info.fragment_source(_FRAG)
-            _GPU["shader"] = gpu.shader.create_from_info(info)
+            _GPU[key] = _make_shader(kind)
         except Exception:
             import traceback
             traceback.print_exc()
-            _GPU["failed"] = True
-            _ST["error"] = "The Game View shader didn't compile (see the console)"
-    return _GPU["shader"]
+            if kind == "base":
+                _GPU["failed"] = True
+                _ST["error"] = "The Game View shader didn't compile (see the console)"
+            else:                               # (env: drawn without the envmap; comp: BLEND blended directly)
+                bad.add(kind)
+                _ST["error"] = f"The Game View {kind} shader didn't compile (see the console)"
+    return _GPU[key]
 
 
-def _vert_format():
-    if _GPU["fmt"] is None:
-        _GPU["fmt"] = _make_vert_format()
-    return _GPU["fmt"]
+def _make_shader(kind):
+    import gpu
+    env = kind == "env"
+    info = gpu.types.GPUShaderCreateInfo()
+    info.push_constant("MAT4", "mvp")
+    info.push_constant("VEC4", "depthRow")
+    info.push_constant("VEC4", "w0")
+    info.push_constant("VEC4", "w1")
+    info.push_constant("VEC4", "fogColor")       # rgb 0-1, w: fog on (1) / off (0)
+    info.push_constant("VEC4", "fogDists")       # start m, end m, clear at start, clear at end
+    info.push_constant("VEC4", "params")         # alpha min, linear filter, clamp, blend
+    info.push_constant("VEC4", "misc")           # depth bias NDC, linear framebuffer, -B (perspective), bias metres
+    info.push_constant("VEC4", "texfx")          # base: decode, unpremultiply; ctrl: decode, unpremultiply
+    if env:                                      # (comp: texfx.xy = the viewport's origin)
+        info.push_constant("MAT4", "mv")
+        info.push_constant("VEC4", "envTint")
+        info.push_constant("VEC4", "envp")       # ctrl texture, metallic (no texture), env filter, env clamp
+        info.push_constant("VEC4", "envfx")      # env texture: decode, unpremultiply
+    if kind == "comp":
+        info.sampler(0, "FLOAT_2D", "behind")
+    else:
+        info.sampler(0, "FLOAT_2D", "image")
+        if env:
+            info.sampler(1, "FLOAT_2D", "ctrl")
+            info.sampler(2, "FLOAT_2D", "envtex")
+    info.vertex_in(0, "VEC3", "pos")
+    info.vertex_in(1, "VEC2", "uv")
+    for k in range(SLOT_COUNT):
+        info.vertex_in(2 + k, "VEC4", f"c{k}")
+    if env:
+        info.vertex_in(2 + SLOT_COUNT, "VEC3", "nrm")
+    iface = gpu.types.GPUStageInterfaceInfo(f"og_game_view_{kind}_iface")
+    iface.smooth("VEC4", "vcol")
+    iface.smooth("VEC2", "vuv")
+    iface.smooth("FLOAT", "vfog")
+    if env:
+        iface.smooth("VEC2", "venv")
+    info.vertex_out(iface)
+    info.fragment_out(0, "VEC4", "FragColor")
+    head = "#define ENVMAP\n" if env else ""
+    info.vertex_source(head + _VERT)
+    info.fragment_source(head + (_FRAG_COMP if kind == "comp" else _FRAG_LIB + _FRAG))
+    return gpu.shader.create_from_info(info)
 
 
-def _make_vert_format():
+def _vert_format(normals=False):
+    key = "fmt_n" if normals else "fmt"
+    if _GPU[key] is None:
+        _GPU[key] = _make_vert_format(normals)
+    return _GPU[key]
+
+
+def _make_vert_format(normals=False):
     import gpu
     fmt = gpu.types.GPUVertFormat()
     fmt.attr_add(id="pos", comp_type="F32", len=3, fetch_mode="FLOAT")
     fmt.attr_add(id="uv", comp_type="F32", len=2, fetch_mode="FLOAT")
     for k in range(SLOT_COUNT):
         fmt.attr_add(id=f"c{k}", comp_type="U8", len=4, fetch_mode="INT_TO_FLOAT_UNIT")
+    if normals:
+        fmt.attr_add(id="nrm", comp_type="F32", len=3, fetch_mode="FLOAT")
     return fmt
 
 
@@ -680,31 +943,25 @@ def _checker():
     return _GPU["checker"]
 
 
-def image_pixels(img):
-    """(w, h, float32 RGBA) of an image as the GLB carries it: 8-bit images: their stored bytes / 255 (Image.pixels
-    isn't colour managed); float images in a non-linear space are stored linear: back to sRGB."""
-    w, h = img.size
-    if not w or not h:
-        return 0, 0, None
-    px = np.empty(w * h * 4, np.float32)
-    img.pixels.foreach_get(px)
-    if img.is_float and img.colorspace_settings.name not in ("Linear", "Linear Rec.709", "Non-Color", "Raw"):
-        rgb = px.reshape(-1, 4)[:, :3]
-        rgb[:] = np.where(rgb <= 0.0031308, rgb * 12.92, 1.055 * np.power(np.maximum(rgb, 0.0), 1 / 2.4) - 0.055)
-    return w, h, np.clip(px, 0.0, 1.0)
-
-
 def _texture(img):
+    """(GPU texture, (decode, unpremultiply)) of an image: Blender's own (gpu.texture.from_image: shared with the
+    viewport, mipmapped / filtered per the preferences, nothing uploaded here); no image / an empty one: the checker."""
     if img is None:
-        return _checker()
+        return _checker(), (0.0, 0.0)
     key = (img.name, img.as_pointer())
     t = _TEX.get(key)
     if t is None:
+        t = (_checker(), (0.0, 0.0))
         try:
-            w, h, px = image_pixels(img)
+            if img.size[0] and img.size[1]:
+                import gpu
+                tex = gpu.texture.from_image(img)
+                t = (tex, texture_flags(getattr(tex, "format", ""), bool(img.is_float),
+                                        img.colorspace_settings.name, getattr(img, "alpha_mode", "STRAIGHT")))
         except Exception:
-            w = h = 0
-        t = _TEX[key] = _gpu_texture(w, h, px) if w and h else _checker()
+            import traceback
+            traceback.print_exc()
+        _TEX[key] = t
     return t
 
 
@@ -728,15 +985,16 @@ def _upstream(sock, want, depth=8):
 
 
 def _alpha_mode(mat, bsdf):
-    """(mode, cutoff) like Blender's glTF exporter: alpha not linked and 1: OPAQUE; a Round / Greater Than / 1 - Less
-    Than math node on the alpha: MASK (its cutoff); legacy Alpha Clip: MASK; else BLEND."""
-    if getattr(mat, "blend_method", "") == "CLIP":
-        return "MASK", float(getattr(mat, "alpha_threshold", 0.5))
+    """(mode, cutoff) like Blender's glTF exporter (4.2+ io_scene_gltf2 search_node_tree.gather_alpha_info: from the
+    nodes only, the material's blend method isn't read): alpha not linked and 1: OPAQUE; a Round / 1 - (x Less Than c) /
+    Greater Than math node on the alpha: MASK (its cutoff); alpha 0: MASK 0.5; else BLEND."""
     inp = bsdf.inputs.get("Alpha") if bsdf is not None else None
     if inp is None:
         return "OPAQUE", 0.0
     if not inp.is_linked:
-        return ("OPAQUE", 0.0) if inp.default_value >= 1.0 else ("BLEND", 0.0)
+        if inp.default_value >= 1.0:
+            return "OPAQUE", 0.0
+        return ("MASK", 0.5) if inp.default_value == 0.0 else ("BLEND", 0.0)
     n = inp.links[0].from_node
     if n.type == "MATH":
         if n.operation == "ROUND":
@@ -750,10 +1008,31 @@ def _alpha_mode(mat, bsdf):
     return "BLEND", 0.0
 
 
+def _env_nodes(bsdf):
+    """The envmap of a material like build_level reads it from the GLB (envmap_is_valid): KHR_materials_specular's
+    specularColorTexture (Blender's exporter: an image on Specular Tint) + a metallic-roughness texture (an image on
+    Metallic or Roughness). -> (env image node, metallic image node or None, metallic value) or None."""
+    if bsdf is None:
+        return None
+    st, mi, ri = (bsdf.inputs.get(k) for k in ("Specular Tint", "Metallic", "Roughness"))
+    env = _upstream(st, {"TEX_IMAGE"}) if st is not None and st.is_linked else None
+    if env is None or env.image is None:
+        return None
+    metal = _upstream(mi, {"TEX_IMAGE"}) if mi is not None and mi.is_linked else None
+    rough = _upstream(ri, {"TEX_IMAGE"}) if ri is not None and ri.is_linked else None
+    if metal is None and rough is None:
+        return None                           # ("specular set but no metallic roughness texture: ignoring envmap")
+    if metal is not None and metal.image is None:
+        metal = None
+    return env, metal, float(mi.default_value) if mi is not None and not mi.is_linked else 0.0
+
+
 def material_info(mat):
-    """{image, mode, alpha_min, filt, wrap, hidden} of a material (cached per material)."""
+    """{image, mode, alpha_min, filt, wrap, hidden, env, ctrl_image, metal, env_image, env_filt, env_wrap} of a
+    material (cached per material)."""
     if mat is None:
-        return {"image": None, "mode": "OPAQUE", "alpha_min": 0.0, "filt": 1.0, "wrap": 0.0, "hidden": False}
+        return {"image": None, "mode": "OPAQUE", "alpha_min": 0.0, "filt": 1.0, "wrap": 0.0, "hidden": False,
+                "env": False}
     d = _MAT.get(mat.name)
     if d is not None:
         return d
@@ -770,13 +1049,21 @@ def material_info(mat):
         "filt": 0.0 if img_node is not None and img_node.interpolation == "Closest" else 1.0,
         "wrap": 0.0 if img_node is None or img_node.extension == "REPEAT" else 1.0,
         "hidden": bool(getattr(mat, "set_invisible", False)),
+        "env": False,
     }
+    en = _env_nodes(bsdf) if img_node is not None else None    # (no base texture: the checker, no envmap draw)
+    if en is not None:
+        env, metal, mval = en
+        d.update(env=True, env_image=env.image, ctrl_image=metal.image if metal is not None else None, metal=mval,
+                 env_filt=0.0 if env.interpolation == "Closest" else 1.0,
+                 env_wrap=0.0 if env.extension == "REPEAT" else 1.0)
     return d
 
 
 def _info_by_name(name):
-    """material_info of a chunk group's material (by name, cached: no bpy.data lookup per frame); its GPU texture is
-    kept in the info ("tex"). A name that's gone (renamed / deleted material) asks for a material re-read."""
+    """material_info of a chunk group's material (by name, cached: no bpy.data lookup per frame); its GPU textures are
+    kept in the info ("tex", "ctrl", "envt"). A name that's gone (renamed / deleted material) asks for a material
+    re-read; a material that gained / lost its envmap has its objects re-read (normals)."""
     d = _MAT.get(name)
     if d is None:
         mat = bpy.data.materials.get(name) if name else None
@@ -784,8 +1071,19 @@ def _info_by_name(name):
             _ST["regroup"] = True
         d = _MAT[name] = material_info(mat)
     if "tex" not in d:
-        d["tex"] = _texture(d["image"])
+        d["tex"], fx = _texture(d["image"])
         d["params"] = (d["alpha_min"], d["filt"], d["wrap"], 1.0 if d["mode"] == "BLEND" else 0.0)
+        cfx = (0.0, 0.0)
+        if d["env"]:
+            d["envt"], efx = _texture(d["env_image"])
+            d["envfx"] = (efx[0], efx[1], 0.0, 0.0)
+            has_ctrl = d["ctrl_image"] is not None
+            d["ctrl"], cfx = _texture(d["ctrl_image"]) if has_ctrl else (d["tex"], (0.0, 0.0))
+            d["envp"] = (1.0 if has_ctrl else 0.0, d["metal"], d["env_filt"], d["env_wrap"])
+        d["fx"] = (fx[0], fx[1], cfx[0], cfx[1])
+        if _ENV_SEEN.get(name, d["env"]) != d["env"]:
+            _ST["env_dirty"].add(name)
+        _ENV_SEEN[name] = d["env"]
     return d
 
 
@@ -819,6 +1117,23 @@ def mesh_arrays(me, tod, bits):
     return pos, uv, cols, tl.reshape(-1, 3), mi
 
 
+def corner_normals(me):
+    """(loops, 3) f32 corner normals (the GLB's NORMAL: smooth / flat / custom as Blender shows them)."""
+    nl = len(me.loops)
+    n = np.zeros(nl * 3, np.float32)
+    try:
+        cn = getattr(me, "corner_normals", None)          # (4.1+)
+        if cn is not None and len(cn) == nl:
+            cn.foreach_get("vector", n)
+        else:
+            if hasattr(me, "calc_normals_split"):
+                me.calc_normals_split()
+            me.loops.foreach_get("normal", n)
+    except Exception:
+        pass
+    return n.reshape(-1, 3)
+
+
 def _fill(vbo, name, arr):
     try:
         vbo.attr_fill(name, arr)
@@ -834,13 +1149,15 @@ def _index_buf(idx):
         return gpu.types.GPUIndexBuf(type="TRIS", seq=idx.tolist())
 
 
-def _make_batch(pos, uv, cols, idx):
+def _make_batch(pos, uv, cols, idx, nrm=None):
     import gpu
-    vbo = gpu.types.GPUVertBuf(_vert_format(), len(pos))
+    vbo = gpu.types.GPUVertBuf(_vert_format(nrm is not None), len(pos))
     _fill(vbo, "pos", np.ascontiguousarray(pos, np.float32))
     _fill(vbo, "uv", np.ascontiguousarray(uv, np.float32))
     for k in range(SLOT_COUNT):
         _fill(vbo, f"c{k}", np.ascontiguousarray(cols[:, 4 * k:4 * k + 4]))
+    if nrm is not None:
+        _fill(vbo, "nrm", np.ascontiguousarray(nrm, np.float32))
     return gpu.types.GPUBatch(type="TRIS", buf=vbo, elem=_index_buf(idx))
 
 
@@ -857,23 +1174,33 @@ def _okey(o, bake):
     return (o.data.as_pointer(), len(o.data.loops), _GEN.get(o.name, 0)) + bake
 
 
-def split_parts(pos, uv, cols, tris, mi, names):
-    """{material name: (pos, uv, cols, idx)}: an object's triangles per material (material indices without a slot /
-    material: ""), each with only the corners it uses (idx: (n, 3) int32 into its own arrays)."""
+def _part(pos, uv, cols, idx, nrm):
+    """(pos, uv, cols, idx, normals or None, centre of its box)."""
+    ctr = ((pos.min(0) + pos.max(0)) * 0.5).astype(np.float64) if len(pos) else np.zeros(3)
+    return pos, uv, cols, idx, nrm, ctr
+
+
+def split_parts(pos, uv, cols, tris, mi, names, nrm=None):
+    """{material name: (pos, uv, cols, idx, nrm, centre)}: an object's triangles per material (material indices
+    without a slot / material: ""), each with only the corners it uses (idx: (n, 3) int32 into its own arrays);
+    one material: the arrays as they are (every corner is in a triangle)."""
     by = {}
     for m in np.unique(mi):
         m = int(m)
-        by.setdefault(names[m] if m < len(names) else "", []).append(tris[mi == m])
+        by.setdefault(names[m] if m < len(names) else "", []).append(m)
+    if len(by) == 1:
+        return {next(iter(by)): _part(pos, uv, cols, np.ascontiguousarray(tris, np.int32), nrm)}
     parts = {}
-    for nm, lst in by.items():
-        t = (np.concatenate(lst) if len(lst) > 1 else lst[0]).ravel()
+    for nm, ms in by.items():
+        t = tris[np.isin(mi, ms) if len(ms) > 1 else (mi == ms[0])].ravel()
         used, inv = np.unique(t, return_inverse=True)
-        parts[nm] = (pos[used], uv[used], cols[used], inv.reshape(-1, 3).astype(np.int32))
+        parts[nm] = _part(pos[used], uv[used], cols[used], inv.reshape(-1, 3).astype(np.int32),
+                          nrm[used] if nrm is not None else None)
     return parts
 
 
 def _build_entry(o, bake):
-    """An object's per-material arrays (object space)."""
+    """An object's per-material arrays (object space; corner normals only if one of its materials has an envmap)."""
     me, tmp = o.data, None
     if any(m.show_viewport for m in o.modifiers):
         try:
@@ -883,11 +1210,13 @@ def _build_entry(o, bake):
             me, tmp = o.data, None
     try:
         pos, uv, cols, tris, mi = mesh_arrays(me, bake[0], bake[1])
+        want_n = any(material_info(s.material)["env"] for s in o.material_slots if s.material is not None)
+        nrm = corner_normals(me) if want_n and len(tris) else None
     finally:
         if tmp is not None:
             tmp.to_mesh_clear()
     names = _slot_names(o)
-    return {"key": _okey(o, bake), "parts": split_parts(pos, uv, cols, tris, mi, names) if len(tris) else {},
+    return {"key": _okey(o, bake), "parts": split_parts(pos, uv, cols, tris, mi, names, nrm) if len(tris) else {},
             "mats": names, "tris": len(tris), "mw": None, "lb": None}
 
 
@@ -949,8 +1278,9 @@ def _assign(n):
 def _build_chunk(ch):
     """A chunk's batch: its members that aren't loose, in world space (the matrix each had when merged)."""
     m = ch["gk"][1]
-    P, U, C, I = [], [], [], []
+    P, U, C, I, N = [], [], [], [], []
     base = total = 0
+    normals = True
     for n in ch["members"]:
         e = _OBJ.get(n)
         p = e["parts"].get(m) if e is not None else None
@@ -960,17 +1290,36 @@ def _build_chunk(ch):
         if n in _LOOSE or e["mw"] is None:
             continue
         M = np.array(e["mw"], np.float64)
-        P.append((p[0] @ M[:3, :3].T + M[:3, 3]).astype(np.float32))
+        M3 = M[:3, :3]
+        P.append((p[0] @ M3.T + M[:3, 3]).astype(np.float32))
         U.append(p[1]); C.append(p[2]); I.append(p[3] + base)
+        if p[4] is None:
+            normals = False
+        elif normals:
+            try:
+                Ni = np.linalg.inv(M3)               # (normals: row @ inverse = inverse transpose @ column)
+            except np.linalg.LinAlgError:
+                Ni = M3.T
+            N.append((p[4] @ Ni).astype(np.float32))
         base += len(p[0])
     ch["tris"], ch["dirty"] = total, False
-    ch["batch"] = _make_batch(np.concatenate(P), np.concatenate(U), np.concatenate(C), np.concatenate(I)) \
-        if P else None
+    ch["nrm"] = bool(P) and normals
+    if P:
+        PP = np.concatenate(P)
+        lo, hi = PP.min(0), PP.max(0)
+        ch["ctr"] = tuple(float(x) for x in (lo + hi) * 0.5)
+        _ST["extent"] = max(_ST["extent"], float(np.abs(lo).max()), float(np.abs(hi).max()))
+        ch["batch"] = _make_batch(PP, np.concatenate(U), np.concatenate(C), np.concatenate(I),
+                                  np.concatenate(N) if ch["nrm"] else None)
+    else:
+        ch["batch"] = None
 
 
 def _loose_batches(e):
+    """{material: (batch, centre (object space), has normals)} of a loose object."""
     if e["lb"] is None:
-        e["lb"] = {m: _make_batch(*p) for m, p in e["parts"].items() if len(p[3])}
+        e["lb"] = {m: (_make_batch(p[0], p[1], p[2], p[3], p[4]), p[5], p[4] is not None)
+                   for m, p in e["parts"].items() if len(p[3])}
     return e["lb"]
 
 
@@ -993,20 +1342,50 @@ def _sync_list(now):
         if _LVL.get(cname, b) != b:
             _DIRTY.update(n for n, l in level_of.items() if l == cname)
         _LVL[cname] = b
+    if not _GROUPS and not _ST["initial"]:     # (the first build, or every object was gone: merged directly)
+        _ST.update(initial=True, order=None)
     _DIRTY.update(n for n in level_of if n not in _OBJ)
     if _ST["validate"]:
         _ST["validate"] = False
         _DIRTY.update(level_of)
+    _ST["total"] = len(level_of)
 
 
-def _process_dirty(now):
+def _nearest_first(names, objs, eye):
+    if eye is None:
+        return list(names)
+
+    def d2(n):
+        o = objs.get(n)
+        try:
+            t = o.matrix_world.translation
+            return (t[0] - eye[0]) ** 2 + (t[1] - eye[1]) ** 2 + (t[2] - eye[2]) ** 2
+        except Exception:
+            return 0.0
+    return sorted(names, key=d2)
+
+
+def _process_dirty(now, deadline=None, eye=None):
     """The objects the depsgraph touched (and new ones): re-read the changed meshes; an object that changed leaves its
-    chunks (drawn on its own until merged back). The first build (no chunks yet) merges directly."""
+    chunks (drawn on its own until merged back). The first build merges directly, nearest objects first. Stops after
+    the deadline (perf_counter; at least one mesh read per call): the rest stay in _DIRTY for the next frames."""
     objs, level_of, cols = _LIST.get("objs", {}), _LIST.get("level_of", {}), _LIST.get("cols", {})
-    initial = not _GROUPS
-    names, n_built = list(_DIRTY), 0
-    _DIRTY.clear()
-    for n in names:
+    initial = _ST["initial"]
+    if initial:
+        if _ST["order"] is None:
+            _ST["order"] = _nearest_first(_DIRTY, objs, eye)
+        names = _ST["order"]
+    else:
+        names = list(_DIRTY)
+    n_built = 0
+    done = len(names)
+    for i, n in enumerate(names):
+        if n not in _DIRTY:
+            continue
+        if n_built and deadline is not None and time.perf_counter() > deadline:
+            done = i
+            break
+        _DIRTY.discard(n)
         o = objs.get(n)
         lvl = level_of.get(n)
         if o is None or lvl is None:
@@ -1037,6 +1416,14 @@ def _process_dirty(now):
             _make_loose(n)
             _MOVED.add(n)
             _ST["last_change"] = now
+    if initial:
+        rest = [n for n in names[done:] if n in _DIRTY]
+        if len(rest) != len(_DIRTY):            # (touched meanwhile: after the ordered ones)
+            seen = set(rest)
+            rest += [n for n in _DIRTY if n not in seen]
+        _ST["order"] = rest
+        if not _DIRTY:
+            _ST.update(initial=False, order=None)
     return n_built
 
 
@@ -1096,8 +1483,11 @@ def _compact(now):
     _MOVED.clear()
 
 
-def _update(space, now):
-    """Everything the caches need before a frame; returns whether anything was (re)built."""
+def _update(space, now, rv3d=None, budget=None):
+    """Everything the caches need before a frame, within the build budget (s; None: all of it): mesh reads, then the
+    dirty chunks (during the first build the last, still filling chunk of each group waits until every object is
+    read: each chunk is built once). Returns (work done, hidden objects); _ST["pending"]: work left for next frames."""
+    deadline = None if budget is None else now + budget
     if _LIST.pop("fresh", False):
         _sync_list(now)
     if _ST["regroup"]:
@@ -1107,17 +1497,37 @@ def _update(space, now):
             if e is not None and _slot_names(o) != e["mats"]:
                 _GEN[n] = _GEN.get(n, 0) + 1
                 _DIRTY.add(n)
-    work = _process_dirty(now) if _DIRTY else 0
+    if _ST["env_dirty"]:                        # (a material gained / lost its envmap: its objects need normals)
+        names = _ST["env_dirty"]
+        _ST["env_dirty"] = set()
+        for n, e in _OBJ.items():
+            if names.intersection(e["mats"]):
+                _GEN[n] = _GEN.get(n, 0) + 1
+                _DIRTY.add(n)
+    eye = None
+    if _DIRTY and _ST["initial"] and _ST["order"] is None and rv3d is not None:
+        try:
+            eye = tuple(rv3d.view_matrix.inverted().translation)
+        except Exception:
+            eye = None
+    work = _process_dirty(now, deadline, eye) if _DIRTY else 0
+    if _ST["initial"] and not _DIRTY:
+        _ST.update(initial=False, order=None)
     hidden = _scan_visibility(space, now)
     if _MOVED and now - _ST["last_change"] > COMPACT_DELAY:
         _compact(now)
-    nchunks = 0
+    nchunks = left = 0
     for gk in list(_GROUPS):
         lst = _GROUPS[gk]
         for ch in list(lst):
-            if ch["dirty"]:
-                _build_chunk(ch)
-                work += 1
+            if ch["dirty"] and ch["members"]:
+                if _ST["initial"] and ch is lst[-1]:
+                    left += 1                   # (still filling)
+                elif work and deadline is not None and time.perf_counter() > deadline:
+                    left += 1
+                else:
+                    _build_chunk(ch)
+                    work += 1
             if not ch["members"]:
                 lst.remove(ch)
         if not lst:
@@ -1127,7 +1537,23 @@ def _update(space, now):
         _ST["tris"] = sum(e["tris"] for e in _OBJ.values())
         _ST["objects"] = len(_OBJ)
     _ST["chunks"] = nchunks
+    _ST["built"] = len(_OBJ)
+    _ST["pending"] = bool(_DIRTY) or left > 0
     return work, hidden
+
+
+def _build_tick():
+    """Redraws the 3D views while a build is spread over frames (the draw does the work: it has the GPU context)."""
+    if not _ST["pending"] or _ST["handle"] is None:
+        _ST["btimer"] = False
+        _redraw(ui=True, view=False)            # (the panel's "building" line goes)
+        return None
+    _redraw()
+    now = time.perf_counter()
+    if now - _ST["bui_t"] > 0.25:
+        _ST["bui_t"] = now
+        _redraw(ui=True, view=False)
+    return BUILD_TICK
 
 
 # ── drawing ─────────────────────────────────────────────────────────────────
@@ -1151,15 +1577,26 @@ def _draw():
     try:
         sc = ctx.scene
         levels = level_objects(sc)
-        work, hidden = _update(space, t0)
+        work, hidden = _update(space, t0, rv3d, BUILD_BUDGET)
         t1 = time.perf_counter()
         if work:
-            _ST["build_ms"] = (t1 - t0) * 1000.0
-            if not _ST["first_ms"]:
-                _ST["first_ms"] = _ST["build_ms"]
-        _ST["draws"] = _submit(sh, sc, vo, rv3d, levels, hidden)
+            if not _ST["session"]:                # (a build spread over frames: its total and frame count)
+                _ST.update(session=True, build_ms=0.0, build_frames=0, build_t0=t0)
+            _ST["build_ms"] += (t1 - t0) * 1000.0
+            _ST["build_frames"] += 1
+        if _ST["session"] and not _ST["pending"]:
+            _ST.update(session=False, build_wall_ms=(t1 - _ST["build_t0"]) * 1000.0)
+        if _ST["pending"] and not _ST["btimer"]:
+            _ST["btimer"] = True
+            bpy.app.timers.register(_build_tick, first_interval=BUILD_TICK)
+        _ST["draws"] = _submit(sc, vo, rv3d, levels, hidden)
+        if _ST["env_dirty"] and not _ST["btimer"]:   # (a material gained / lost its envmap: re-read next frame)
+            _ST.update(pending=True, btimer=True)
+            bpy.app.timers.register(_build_tick, first_interval=BUILD_TICK)
         t2 = time.perf_counter()
         _ST.update(error="", submit_ms=(t2 - t1) * 1000.0, draw_ms=(t2 - t0) * 1000.0, loose=len(_LOOSE))
+        if not _ST["first_ms"]:
+            _ST["first_ms"] = _ST["draw_ms"]
     except Exception as ex:
         msg = f"Game View draw failed: {ex}"
         if msg != _ST["error"]:                # (printed once, not every redraw)
@@ -1174,23 +1611,78 @@ def _draw():
         gpu.state.depth_test_set(depth0)
 
 
-def _submit(sh, sc, vo, rv3d, levels, hidden):
-    """The frame's draw calls: opaque / mask chunks then loose objects (depth written), then the blend ones (depth
-    tested, not written). Uniforms are set only when they change. Returns the number of draw calls."""
+def _offscreen(w, h):
+    """An offscreen buffer (colour RGBA16F + depth) of the view's size, kept per size (a few at most)."""
+    key = (int(w), int(h))
+    o = _GPU["offs"].get(key)
+    if o is None:
+        import gpu
+        if len(_GPU["offs"]) >= 3:
+            _free_offscreens()
+        try:
+            o = gpu.types.GPUOffScreen(key[0], key[1], format="RGBA16F")
+        except TypeError:
+            o = gpu.types.GPUOffScreen(key[0], key[1])
+        _GPU["offs"][key] = o
+    return o
+
+
+def _behind_colour(fog):
+    """What a BLEND surface shows where no level mesh is behind it (display values, like the offscreen): the fog
+    colour (the game's sky / erase colour is usually close), else the 3D view's background."""
+    if fog is not None:
+        c = (fog[0] / 255.0, fog[1] / 255.0, fog[2] / 255.0)
+    else:
+        try:
+            c = tuple(bpy.context.preferences.themes[0].view_3d.space.gradients.high_gradient)[:3]
+        except Exception:
+            c = (0.24, 0.24, 0.24)
+    return (c[0], c[1], c[2], 1.0)
+
+
+def _submit(sc, vo, rv3d, levels, hidden):
+    """The frame's draw calls: opaque / mask chunks and loose objects (depth written; envmap materials with the env
+    shader), then the BLEND ones back to front by centre (depth tested, not written). With BLEND surfaces in the frame
+    the level is drawn first into an offscreen buffer (opaque, then blended over it) and the BLEND surfaces copy it
+    onto the view (Blender's own Solid surface of a BLEND mesh would hide what's behind it). Uniforms are set only
+    when they change. Returns the number of draw calls."""
     import gpu
+    from mathutils import Vector
     hour = current_hour(vo)
     from .collections import _active_level_col
     act = _active_level_col(sc)
     fog = level_state(sc, act, hour)[1] if act is not None and vo.show_fog else None
-    weights = {col.name: level_state(sc, col, hour)[0] for col, _objs in levels}
-    pm, vm = rv3d.perspective_matrix, rv3d.view_matrix
+    lv = {col.name: (level_state(sc, col, hour)[0], level_env(sc, col, hour)) for col, _objs in levels}
+    pm, vm, wmx = rv3d.perspective_matrix, rv3d.view_matrix, rv3d.window_matrix
     row = tuple(vm[2])
-    solid, blend = [], []
+    persp = abs(wmx[3][3]) < 0.5
+    misc = (DEPTH_BIAS, 1.0 if vo.linear_fix else 0.0, -wmx[2][3] if persp else 0.0,
+            BIAS_M + BIAS_REL * _ST["extent"])
+    if fog is not None:
+        fog_c, fog_d = (fog[0] / 255.0, fog[1] / 255.0, fog[2] / 255.0, 1.0), tuple(fog[3:7])
+    else:
+        fog_c, fog_d = (0.0, 0.0, 0.0, 0.0), (0.0, 1.0, 255.0, 255.0)
+
+    def depth_of(c):
+        return -(row[0] * c[0] + row[1] * c[1] + row[2] * c[2] + row[3])
+
+    world = (pm, row, vm)
+    solid, blend = [], []                      # (depth, kind, level, info, matrices, batch)
     for gk, chunks in _GROUPS.items():
         info = _info_by_name(gk[1])
-        if not info["hidden"] and gk[0] in weights:
-            (blend if info["mode"] == "BLEND" else solid).append((gk[0], info, chunks))
-    lsolid, lblend = [], []
+        if info["hidden"] or gk[0] not in lv:
+            continue
+        isb = info["mode"] == "BLEND"
+        for ch in chunks:
+            b = ch["batch"]
+            if b is None:
+                continue
+            kind = "env" if info["env"] and ch.get("nrm") else "base"
+            if isb:
+                blend.append((depth_of(ch.get("ctr", (0.0, 0.0, 0.0))), kind, gk[0], info, world, b))
+            else:
+                solid.append((0.0, kind, gk[0], info, world, b))
+    solid.sort(key=lambda t: t[1] == "env")    # (stable: groups stay together, one shader switch)
     if _LOOSE:
         objs, level_of = _LIST.get("objs", {}), _LIST.get("level_of", {})
         for n in _LOOSE:
@@ -1199,71 +1691,126 @@ def _submit(sh, sc, vo, rv3d, levels, hidden):
                 continue
             o = objs.get(n)
             lvl = level_of.get(n)
-            if o is None or lvl not in weights:
+            if o is None or lvl not in lv:
                 continue
             mw = o.matrix_world
-            m = (pm @ mw, tuple((vm @ mw)[2]))
-            for mname, b in _loose_batches(e).items():
+            mvm = vm @ mw
+            m = (pm @ mw, tuple(mvm[2]), mvm)
+            for mname, (b, ctr, has_n) in _loose_batches(e).items():
                 info = _info_by_name(mname)
-                if not info["hidden"]:
-                    (lblend if info["mode"] == "BLEND" else lsolid).append((lvl, info, m, b))
-    gpu.state.depth_test_set("LESS_EQUAL")
-    gpu.state.depth_mask_set(True)
-    sh.bind()
-    if fog is not None:
-        sh.uniform_float("fogColor", (fog[0] / 255.0, fog[1] / 255.0, fog[2] / 255.0, 1.0))
-        sh.uniform_float("fogDists", fog[3:7])
-    else:
-        sh.uniform_float("fogColor", (0.0, 0.0, 0.0, 0.0))
-        sh.uniform_float("fogDists", (0.0, 1.0, 255.0, 255.0))
-    sh.uniform_float("misc", (DEPTH_BIAS, 1.0 if vo.linear_fix else 0.0, 0.0, 0.0))
-    cur = {"lvl": None, "info": None, "m": None}
+                if info["hidden"]:
+                    continue
+                kind = "env" if info["env"] and has_n else "base"
+                if info["mode"] == "BLEND":
+                    blend.append((depth_of(mw @ Vector(ctr)), kind, lvl, info, m, b))
+                else:
+                    solid.append((0.0, kind, lvl, info, m, b))
+    blend.sort(key=lambda t: -t[0])            # (far first)
+
+    cur = {"sh": None, "kind": None, "lvl": None, "info": None, "m": None, "behind": None,
+           "misc": (misc[0], 0.0, misc[2], misc[3])}   # (offscreen: display values, blended like the game's bytes)
+    origin = (0.0, 0.0)
+
+    def use(kind):
+        sh = _shader(kind)
+        if sh is None:
+            return None
+        if cur["sh"] is not sh:
+            sh.bind()
+            cur.update(sh=sh, kind=kind, lvl=None, info=None, m=None)
+            sh.uniform_float("fogColor", fog_c)
+            sh.uniform_float("fogDists", fog_d)
+            sh.uniform_float("misc", cur["misc"])
+            if kind == "comp":
+                sh.uniform_float("texfx", (origin[0], origin[1], 0.0, 0.0))
+                sh.uniform_sampler("behind", cur["behind"])
+                for nm in ("params", "w0", "w1"):   # (unused by the copy: a driver may drop them)
+                    try:
+                        sh.uniform_float(nm, (0.0, 0.0, 0.0, 0.0))
+                    except Exception:
+                        pass
+        return sh
+
+    def run(items, comp=False):
+        n = 0
+        for _d, kind, lvl, info, m, b in items:
+            sh = use("comp" if comp else kind)
+            if sh is None and kind == "env" and not comp:
+                sh = use("base")
+            if sh is None:
+                continue
+            k = cur["kind"]
+            if k != "comp":
+                if lvl != cur["lvl"]:
+                    w, tint = lv[lvl]
+                    sh.uniform_float("w0", w[0:4])
+                    sh.uniform_float("w1", w[4:8])
+                    if k == "env":
+                        sh.uniform_float("envTint", tint)
+                    cur["lvl"] = lvl
+                if info is not cur["info"]:
+                    sh.uniform_float("params", info["params"])
+                    sh.uniform_float("texfx", info["fx"])
+                    sh.uniform_sampler("image", info["tex"])
+                    if k == "env":
+                        sh.uniform_sampler("ctrl", info["ctrl"])
+                        sh.uniform_sampler("envtex", info["envt"])
+                        sh.uniform_float("envp", info["envp"])
+                        sh.uniform_float("envfx", info["envfx"])
+                    cur["info"] = info
+            if m is not cur["m"]:
+                sh.uniform_float("mvp", m[0])
+                sh.uniform_float("depthRow", m[1])
+                if k == "env":
+                    sh.uniform_float("mv", m[2])
+                cur["m"] = m
+            b.draw(sh)
+            n += 1
+        return n
+
     draws = 0
-
-    def state(lvl, info, m):
-        if lvl != cur["lvl"]:
-            w = weights[lvl]
-            sh.uniform_float("w0", w[0:4])
-            sh.uniform_float("w1", w[4:8])
-            cur["lvl"] = lvl
-        if info is not cur["info"]:
-            sh.uniform_float("params", info["params"])
-            sh.uniform_sampler("image", info["tex"])
-            cur["info"] = info
-        if m is not cur["m"]:
-            sh.uniform_float("mvp", m[0])
-            sh.uniform_float("depthRow", m[1])
-            cur["m"] = m
-
-    world = (pm, row)
-    for phase, (groups, loose) in enumerate(((solid, lsolid), (blend, lblend))):
-        if phase == 1:
-            if not groups and not loose:
-                break
+    offs = None
+    if blend and _shader("comp") is not None:
+        try:
+            vx, vy, vw, vh = gpu.state.viewport_get()
+            origin = (float(vx), float(vy))
+            offs = _offscreen(vw, vh)
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            offs = None
+    _ST["offscreen"] = offs is not None
+    if offs is not None:
+        with offs.bind():
+            fb = gpu.state.active_framebuffer_get()
+            fb.clear(color=_behind_colour(fog), depth=1.0)
+            gpu.state.blend_set("NONE")
+            gpu.state.depth_test_set("LESS_EQUAL")
+            gpu.state.depth_mask_set(True)
+            draws += run(solid)
             gpu.state.depth_mask_set(False)
             gpu.state.blend_set("ALPHA")
-        for lvl, info, chunks in groups:
-            first = True
-            for ch in chunks:
-                b = ch["batch"]
-                if b is None:
-                    continue
-                if first:
-                    state(lvl, info, world)
-                    first = False
-                b.draw(sh)
-                draws += 1
-        for lvl, info, m, b in loose:
-            state(lvl, info, m)
-            b.draw(sh)
-            draws += 1
+            draws += run(blend)
+        cur["behind"] = offs.texture_color
+    cur.update(sh=None, misc=misc)             # (bindings again after the framebuffer switch; the view's buffer)
+    gpu.state.blend_set("NONE")
+    gpu.state.depth_test_set("LESS_EQUAL")
+    gpu.state.depth_mask_set(True)
+    draws += run(solid)
+    if blend:
+        gpu.state.depth_mask_set(False)
+        if offs is not None:
+            draws += run(blend, comp=True)
+        else:
+            gpu.state.blend_set("ALPHA")
+            draws += run(blend)
     return draws
 
 
 def stats():
     """The Game View's counters (also printed by the panel's Print timings button)."""
     return {k: _ST[k] for k in ("objects", "tris", "chunks", "loose", "draws", "draw_ms", "submit_ms", "build_ms",
-                                "first_ms")}
+                                "first_ms", "build_frames", "build_wall_ms", "pending", "built", "total", "offscreen")}
 
 
 # ── handlers on / off ───────────────────────────────────────────────────────
@@ -1275,16 +1822,33 @@ def any_enabled():
         return False
 
 
+def _keep_cache():
+    try:
+        return any(getattr(s, "og_game_view", None) is not None and s.og_game_view.keep_cache for s in bpy.data.scenes)
+    except Exception:
+        return False
+
+
 def sync_handlers():
-    """The draw handler is there only while a scene has the Game View on (caches start fresh when it comes on)."""
+    """The draw handler is there only while a scene has the Game View on. Turning it off keeps the built arrays /
+    chunks (Keep built data: the depsgraph marks go on, so turning on again re-reads only what changed; every object's
+    key and matrix are compared once); else they're freed."""
     on = any_enabled() and not bpy.app.background
     if on and _ST["handle"] is None:
-        clear_caches()
+        if _OBJ:
+            _LIST.pop("levels", None)          # (the object list again; changed objects re-read)
+            _ST["validate"] = True
+            _VIS.update(gen=_VIS["gen"] + 1, partial={})
+        else:
+            clear_caches()
+        _ST.update(first_ms=0.0, btimer=False)
         _ST["handle"] = bpy.types.SpaceView3D.draw_handler_add(_draw, (), "WINDOW", "POST_VIEW")
     elif not on and _ST["handle"] is not None:
         bpy.types.SpaceView3D.draw_handler_remove(_ST["handle"], "WINDOW")
         _ST["handle"] = None
-        clear_caches()
+        _free_offscreens()
+        if not _keep_cache():
+            clear_caches()
 
 
 # ── operators / panel ───────────────────────────────────────────────────────
@@ -1343,7 +1907,11 @@ def draw_panel(layout, ctx):
            icon="HIDE_OFF" if vo.enabled else "HIDE_ON")
     c = layout.column(align=True)
     r = c.row(align=True)
-    r.prop(vo, "hour", slider=True)
+    wm = getattr(ctx, "window_manager", None)
+    if _ST["playing"] and wm is not None and hasattr(wm, "og_game_view_hour"):
+        r.prop(wm, "og_game_view_hour", text="Hour", slider=True)    # (live while playing)
+    else:
+        r.prop(vo, "hour", slider=True)
     r = c.row(align=True)
     r.operator("og.game_view_play", text="Pause" if _ST["playing"] else "Play",
                icon="PAUSE" if _ST["playing"] else "PLAY", depress=_ST["playing"])
@@ -1362,6 +1930,7 @@ def draw_panel(layout, ctx):
         r = body.row()
         r.active = vo.show_geometry
         r.prop(vo, "show_fog")
+        body.prop(vo, "keep_cache")
         body.prop(vo, "linear_fix")
     from .collections import _active_level_col
     act = _active_level_col(sc)
@@ -1377,10 +1946,12 @@ def draw_panel(layout, ctx):
     else:
         _grey(layout, "No level in this file", "INFO")
     if vo.enabled and _ST["handle"] is not None:
+        if _ST["pending"]:
+            _grey(layout, f"Building {_ST['built']}/{_ST['total']} meshes ({_ST['chunks']} chunks shown)", "SORTTIME")
         _grey(layout, f"{_ST['objects']} meshes, {_ST['tris']:,} triangles: {_ST['chunks']} chunks + "
                       f"{_ST['loose']} single, {_ST['draws']} draws", "TIME")
         _grey(layout, f"Frame {_ST['draw_ms']:.1f} ms (submit {_ST['submit_ms']:.1f}), build {_ST['build_ms']:.0f} "
-                      f"ms (first {_ST['first_ms']:.0f})", "BLANK1")
+                      f"ms in {_ST['build_frames']} frames (first frame {_ST['first_ms']:.0f})", "BLANK1")
         r = layout.row()
         r.operator("og.game_view_stats", text="Print timings", icon="CONSOLE")
     if _ST["error"]:
@@ -1413,6 +1984,9 @@ def _deferred_sync():
 
 def register_props():
     bpy.types.Scene.og_game_view = PointerProperty(type=OGGameView)
+    bpy.types.WindowManager.og_game_view_hour = FloatProperty(
+        name="Hour", default=12.0, min=0.0, max=24.0, precision=2, step=10, update=_live_update,
+        description="The time of day shown, live while playing (drag to jump; Pause writes it into the scene's Hour)")
     for lst, fn in ((bpy.app.handlers.load_post, _on_load), (bpy.app.handlers.depsgraph_update_post, _on_depsgraph),
                     (bpy.app.handlers.undo_post, _on_undo), (bpy.app.handlers.redo_post, _on_undo)):
         if fn not in lst:
@@ -1427,7 +2001,9 @@ def unregister_props():
         bpy.app.timers.unregister(_tick)
     if bpy.app.timers.is_registered(_deferred_sync):
         bpy.app.timers.unregister(_deferred_sync)
-    _ST["timer"] = False
+    if bpy.app.timers.is_registered(_build_tick):
+        bpy.app.timers.unregister(_build_tick)
+    _ST["timer"] = _ST["btimer"] = False
     if _ST["handle"] is not None:
         bpy.types.SpaceView3D.draw_handler_remove(_ST["handle"], "WINDOW")
         _ST["handle"] = None
@@ -1437,6 +2013,9 @@ def unregister_props():
             lst.remove(fn)
     clear_caches()
     _GEN.clear()
-    _GPU.update(shader=None, failed=False, checker=None, white=None, fmt=None)
+    _GPU.update(shader=None, env=None, comp=None, failed=False, bad=set(), checker=None, white=None, fmt=None,
+                fmt_n=None)
     if hasattr(bpy.types.Scene, "og_game_view"):
         del bpy.types.Scene.og_game_view
+    if hasattr(bpy.types.WindowManager, "og_game_view_hour"):
+        del bpy.types.WindowManager.og_game_view_hour
