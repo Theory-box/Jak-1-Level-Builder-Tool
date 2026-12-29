@@ -42,6 +42,20 @@ float32 rounding of world coordinates differs from Blender's object x matrix by 
 constant NDC offset is a tiny distance and Blender's surface showed through), clamped half way to the near plane
 (never clipped). Both grow with distance monotonically: the level's own depth order is kept. No backface culling: the
 game's renderer (tfrag3 / tie3, opengl_renderer) never enables it.
+Anti-aliasing (Features: Off / 2x / 4x / 8x; Blender's Python gpu API has no multisampled buffers: GPUOffScreen /
+GPUTexture take no samples): supersampling. The level is drawn into a buffer of our own sqrt(n) times the view's
+size a side (an RGBA16F colour texture + a depth texture in a GPUFrameBuffer: opaque / mask, the BLEND ones blended
+over them, then the BLEND surfaces' depth alone), then the level's own geometry is drawn again into the view with
+the "aares" shader: each fragment box-averages its pixel's texels of the buffer (display values averaged like the
+game's framebuffer, then the linear conversion), depth tested / written like a direct draw, so Blender's objects in
+front still hide the level. (Not a full-view quad writing gl_FragDepth: Blender 4.4's GPUShaderCreateInfo has no
+depth_write, so its GL backend declares gl_FragDepth depth_unchanged and the written depth was ignored: the level was
+drawn over everything.) Edge pixels: only the ones the geometry covers are drawn (as Blender's own Solid surface of
+the mesh), so the coverage c (0.5-1 there) is stretched to 0-1: the level's average mixed with the background colour
+by 2 c - 1 (the full edge gradient, the silhouette half a pixel in). The buffer is kept per (window, view
+size) and made again only when that or the setting changes; freed when the Game View is turned off / unregistered.
+Off: drawn directly as before (BLEND surfaces through the scale-1 copy offscreen); with AA on, the BLEND copy isn't
+needed (the one buffer holds everything).
 Building (big levels): the object arrays and chunks are built from the draw within BUILD_BUDGET seconds per frame
 (nearest objects first; a timer redraws until done; chunks drawn as soon as they're full), kept when the Game View is
 turned off (Keep built data) and freed on file load / unregister.
@@ -55,7 +69,7 @@ import time
 
 import bpy
 import numpy as np
-from bpy.props import BoolProperty, FloatProperty, PointerProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, PointerProperty
 
 # ── constants found in the game ──────────────────────────────────────────────
 
@@ -75,6 +89,9 @@ CHECKER = (0x30, 0xE0)      # gltf_util.cpp texture_pool_debug_checker: 16x16, 4
 CHUNK_TRIS = 32768          # merged world-space chunk size (triangles) per (level, material)
 COMPACT_DELAY = 1.5         # s without changes before loose (moved / edited) objects are merged back into chunks
 SPACE_FORGET = 60.0         # s: a 3D view not drawn for this long stops keeping objects loose (closed views)
+AA_SAMPLES = {"OFF": 1, "2X": 2, "4X": 4, "8X": 8}   # Anti-aliasing: samples per pixel (supersampled: sqrt(n) a side)
+AA_MAX_PIXELS = 3840 * 2160 * 4   # the supersampled buffer's pixels at most (a 4K view at 4x; bigger: fewer samples)
+AA_MAX_SCALE = 3.0          # (the resolve reads up to 4 x 4 texels per pixel: scale <= 3)
 
 # ── state ────────────────────────────────────────────────────────────────────
 
@@ -83,9 +100,9 @@ _ST = {"handle": None, "playing": False, "h0": 0.0, "t0": 0.0, "speed": 1.0, "si
        "draws": 0, "chunks": 0, "loose": 0, "timer": False, "last_change": 0.0, "validate": False,
        "regroup": False, "pending": False, "initial": False, "order": None, "btimer": False, "bui_t": 0.0,
        "session": False, "build_frames": 0, "build_t0": 0.0, "build_wall_ms": 0.0, "extent": 0.0, "live_guard": False,
-       "built": 0, "total": 0, "env_dirty": set(), "offscreen": False}
-_GPU = {"shader": None, "env": None, "comp": None, "failed": False, "checker": None, "white": None, "fmt": None,
-        "fmt_n": None, "offs": {}}
+       "built": 0, "total": 0, "env_dirty": set(), "offscreen": False, "aa": 1, "aa_size": (0, 0)}
+_GPU = {"shader": None, "env": None, "comp": None, "aares": None, "failed": False, "checker": None, "white": None,
+        "fmt": None, "fmt_n": None, "offs": {}, "aa": {}, "aa_bad": False}
 _ENV_SEEN: dict = {}   # material name -> its envmap state the objects' arrays were built with (normals or not)
 _LIST: dict = {}       # "levels": [(level col name, [object names])], "key", "out": [(col, [objects])],
                        # "objs": {name: object}, "cols": {name: col}, "level_of": {object name: level col name}
@@ -222,6 +239,33 @@ def depth_offset(zn, w, neg_b, metres, bias=None):
     if neg_b > 0.0 and w > 1e-6:
         return max(zn - bias - neg_b * metres / (w * w), 0.5 * (zn - 1.0))
     return zn - bias
+
+
+def aa_target(vw, vh, mode, max_size=16384, max_pixels=AA_MAX_PIXELS):
+    """The supersampled buffer for the Anti-aliasing setting: (width, height, scale) for a view of vw x vh pixels
+    (scale = sqrt(samples) a side, lowered to fit the GPU's texture size / AA_MAX_PIXELS), None for Off (or when
+    the view is too big for any gain: drawn directly)."""
+    n = AA_SAMPLES.get(mode, 1)
+    vw, vh = int(vw), int(vh)
+    if n <= 1 or vw < 1 or vh < 1:
+        return None
+    s = min(math.sqrt(n), AA_MAX_SCALE, max_size / vw, max_size / vh, math.sqrt(max_pixels / float(vw * vh)))
+    if s < 1.05:
+        return None
+    return min(int(math.ceil(vw * s - 1e-6)), max_size), min(int(math.ceil(vh * s - 1e-6)), max_size), s
+
+
+def resolve_taps(x, s):
+    """The resolve's box filter along one axis (the shader does the same): view pixel x covers [x s, (x + 1) s) of
+    the supersampled buffer: [(texel, weight)], weights = the overlap (sum = s)."""
+    a, b = x * s, (x + 1) * s
+    i0 = int(math.floor(a))
+    out = []
+    for i in range(i0, i0 + 4):
+        w = min(b, i + 1.0) - max(a, float(i))
+        if w > 0.0:
+            out.append((i, w))
+    return out
 
 
 def clock_hour(h0, seconds, speed):
@@ -468,6 +512,13 @@ def _live_update(self, ctx):
     _redraw()
 
 
+def _aa_update(self, ctx):
+    """(the old setting's buffers are freed: the next frame makes the new size)"""
+    _free_aa()
+    _GPU["aa_bad"] = False
+    _redraw(ui=True)
+
+
 def _set_live(h):
     """Write the live Hour (window-manager property: not in the depsgraph, so no depsgraph update / handlers)."""
     wm = getattr(bpy.context, "window_manager", None)
@@ -499,6 +550,14 @@ class OGGameView(bpy.types.PropertyGroup):
                                 description="The levels' exported Geometry meshes: texture x vertex colours")
     show_fog: BoolProperty(name="Fog", default=True, update=_upd_redraw,
                            description="The active level's mood fog at the hour (distance from the view)")
+    aa: EnumProperty(name="Anti-aliasing", default="4X", update=_aa_update,   # (4X once the window check passes)
+                     items=(("OFF", "Off", "No smoothing: the level is drawn straight into the 3D view (fastest)"),
+                            ("2X", "2x", "2 samples a pixel (1.4 x the view's size a side): light smoothing"),
+                            ("4X", "4x", "4 samples a pixel (2 x 2): smooth edges, the texels stay sharp"),
+                            ("8X", "8x", "8 samples a pixel (2.8 x 2.8): smoothest, the most GPU work")),
+                     description="Smooth the level's edges: drawn into a bigger buffer of its own (supersampled), "
+                                 "then averaged down onto the 3D view (Blender's objects in front still hide it). "
+                                 "Costs GPU time and memory per sample; Off draws directly")
     keep_cache: BoolProperty(name="Keep built data", default=True,
                              description="Keep the meshes' arrays and GPU chunks when the Game View is turned off "
                                          "(turning it on again is instant; uses memory). Freed on file load")
@@ -601,6 +660,20 @@ def _free_offscreens():
         except Exception:
             pass
     _GPU["offs"] = {}
+    _free_aa()
+
+
+def _free_aa():
+    """The Anti-aliasing buffers (framebuffer + colour / depth textures; textures are freed with their last
+    reference)."""
+    for t in _GPU.get("aa", {}).values():
+        free = getattr(t.get("fb"), "free", None)
+        if free is not None:
+            try:
+                free()
+            except Exception:
+                pass
+    _GPU["aa"] = {}
 
 
 def level_objects(scene):
@@ -831,7 +904,69 @@ void main()
   FragColor = vec4(rgb, 1.0);
 }
 """
-_SHADER_KEY = {"base": "shader", "env": "env", "comp": "comp"}
+_FRAG_AA = """
+void main()
+{
+  /* Anti-aliasing, drawn with the level's own geometry (depth tested / written by the rasterizer like a direct draw:
+     Blender's objects in front hide it). Mask surfaces: the alpha test again (a hole must not cover a Blender object
+     between it and the level seen through it; aaScl.z = 0: no test). This view pixel = the box average of the
+     supersampled level buffer's texels it covers (aaScl.xy texels a side, weighted by the overlap); covered = the
+     level drew there (depth < 1). */
+  if (params.x > 0.0 && aaScl.z > 0.5) {
+    vec4 T = og_decode(og_sample(image, vuv, params.y, params.z), texfx.xy);
+    if (T.a * vcol.a < params.x) {
+      discard;
+    }
+  }
+  vec2 p = floor(gl_FragCoord.xy - aaRes.xy);
+  vec2 s = aaScl.xy;
+  vec2 a = p * s;
+  vec2 b = a + s;
+  ivec2 i0 = ivec2(floor(a));
+  ivec2 sz = textureSize(aaCol, 0);
+  vec3 sum = vec3(0.0);
+  float cov = 0.0;
+  float tot = 0.0;
+  for (int j = 0; j < 4; j++) {
+    float y0 = float(i0.y + j);
+    float wy = min(b.y, y0 + 1.0) - max(a.y, y0);
+    if (wy <= 0.0) {
+      continue;
+    }
+    for (int i = 0; i < 4; i++) {
+      float x0 = float(i0.x + i);
+      float wx = min(b.x, x0 + 1.0) - max(a.x, x0);
+      if (wx <= 0.0) {
+        continue;
+      }
+      ivec2 q = clamp(i0 + ivec2(i, j), ivec2(0), sz - ivec2(1));
+      float w = wx * wy;
+      tot += w;
+      float d = texelFetch(aaDep, q, 0).r;
+      if (d < 1.0) {
+        sum += w * texelFetch(aaCol, q, 0).rgb;
+        cov += w;
+      }
+    }
+  }
+  if (cov <= 0.0) {
+    discard;
+  }
+  vec3 rgb = clamp(sum / cov, 0.0, 1.0);
+  float c = clamp(cov / max(tot, 1e-6), 0.0, 1.0);
+  /* (only pixels whose centre the geometry covers are drawn, c >= ~0.5 at an edge: stretched to the full 0-1
+     gradient; the rest of the pixel is the background, Blender's own Solid surface of this mesh is under it) */
+  rgb = mix(behindC.rgb, rgb, clamp(2.0 * c - 1.0, 0.0, 1.0));
+  if (misc.y < -1.0) {
+    rgb += vfog * fogColor.rgb + vec3(vuv, texfx.z); /* (never: keeps the shared uniforms alive) */
+  }
+  if (misc.y > 0.5) {
+    rgb = mix(rgb / 12.92, pow((rgb + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), rgb));
+  }
+  FragColor = vec4(rgb, 1.0);
+}
+"""
+_SHADER_KEY = {"base": "shader", "env": "env", "comp": "comp", "aares": "aares"}
 
 
 def _shader(kind="base"):
@@ -848,13 +983,27 @@ def _shader(kind="base"):
             if kind == "base":
                 _GPU["failed"] = True
                 _ST["error"] = "The Game View shader didn't compile (see the console)"
-            else:                               # (env: drawn without the envmap; comp: BLEND blended directly)
-                bad.add(kind)
+            else:                               # (env: drawn without the envmap; comp: BLEND blended directly;
+                bad.add(kind)                   #  aares: no anti-aliasing, drawn directly)
                 _ST["error"] = f"The Game View {kind} shader didn't compile (see the console)"
     return _GPU[key]
 
 
 def _make_shader(kind):
+    """aares (the Anti-aliasing resolve, the base shader's inputs): the depth texture read as DEPTH_2D (plain reads,
+    not a comparison sampler), else as FLOAT_2D (older builds)."""
+    if kind != "aares":
+        return _make_shader_dt(kind, None)
+    err = None
+    for dtype in ("DEPTH_2D", "FLOAT_2D"):
+        try:
+            return _make_shader_dt(kind, dtype)
+        except Exception as ex:
+            err = ex
+    raise err
+
+
+def _make_shader_dt(kind, dtype):
     import gpu
     env = kind == "env"
     info = gpu.types.GPUShaderCreateInfo()
@@ -872,10 +1021,17 @@ def _make_shader(kind):
         info.push_constant("VEC4", "envTint")
         info.push_constant("VEC4", "envp")       # ctrl texture, metallic (no texture), env filter, env clamp
         info.push_constant("VEC4", "envfx")      # env texture: decode, unpremultiply
+    if kind == "aares":
+        info.push_constant("VEC4", "aaRes")      # view origin x, y
+        info.push_constant("VEC4", "aaScl")      # buffer texels a view pixel: x, y; z: alpha test (1) / not (0)
+        info.push_constant("VEC4", "behindC")    # the background (display values)
     if kind == "comp":
         info.sampler(0, "FLOAT_2D", "behind")
     else:
         info.sampler(0, "FLOAT_2D", "image")
+        if kind == "aares":
+            info.sampler(1, "FLOAT_2D", "aaCol")
+            info.sampler(2, dtype, "aaDep")
         if env:
             info.sampler(1, "FLOAT_2D", "ctrl")
             info.sampler(2, "FLOAT_2D", "envtex")
@@ -895,7 +1051,7 @@ def _make_shader(kind):
     info.fragment_out(0, "VEC4", "FragColor")
     head = "#define ENVMAP\n" if env else ""
     info.vertex_source(head + _VERT)
-    info.fragment_source(head + (_FRAG_COMP if kind == "comp" else _FRAG_LIB + _FRAG))
+    info.fragment_source(head + {"comp": _FRAG_COMP, "aares": _FRAG_LIB + _FRAG_AA}.get(kind, _FRAG_LIB + _FRAG))
     return gpu.shader.create_from_info(info)
 
 
@@ -1627,16 +1783,73 @@ def _offscreen(w, h):
     return o
 
 
+_AA_DEPTH_FORMATS = ("DEPTH_COMPONENT32F", "DEPTH32F_STENCIL8", "DEPTH24_STENCIL8", "DEPTH_COMPONENT24")
+
+
+def _aa_buffers(vw, vh, mode):
+    """The supersampled level buffer for a view of vw x vh and the Anti-aliasing setting: {"fb", "col", "dep", "w",
+    "h", "s"} (a framebuffer of our own: GPUOffScreen has no readable depth and no samples option), kept per (window,
+    size): made again only when the view's size or the setting changes; None for Off."""
+    t = aa_target(vw, vh, mode, _max_texture_size())
+    if t is None:
+        return None
+    w, h, s = t
+    win = getattr(bpy.context, "window", None)
+    key = (win.as_pointer() if win is not None else 0, int(vw), int(vh), w, h)   # (a framebuffer belongs to its
+                                                                                 #  window's context)
+    b = _GPU["aa"].get(key)
+    if b is None:
+        import gpu
+        if len(_GPU["aa"]) >= 3:
+            _free_aa()
+        col = gpu.types.GPUTexture((w, h), format="RGBA16F")
+        dep, err = None, None
+        for f in _AA_DEPTH_FORMATS:
+            try:
+                dep = gpu.types.GPUTexture((w, h), format=f)
+                break
+            except Exception as ex:
+                err = ex
+        if dep is None:
+            raise RuntimeError(f"no depth texture format for the anti-aliasing buffer ({err})")
+        fb = gpu.types.GPUFrameBuffer(depth_slot=dep, color_slots=col)
+        b = {"fb": fb, "col": col, "dep": dep, "w": w, "h": h, "s": s, "fmt": f,
+             "scl": (w / float(vw), h / float(vh))}       # (the exact texels a pixel per axis: sizes rounded up)
+        _GPU["aa"][key] = b
+    return b
+
+
+def _max_texture_size():
+    m = _GPU.get("max_tex")
+    if m is None:
+        try:
+            import gpu
+            m = int(gpu.capabilities.max_texture_size_get())
+        except Exception:
+            m = 8192
+        _GPU["max_tex"] = m
+    return m
+
+
 def _behind_colour(fog):
     """What a BLEND surface shows where no level mesh is behind it (display values, like the offscreen): the fog
-    colour (the game's sky / erase colour is usually close), else the 3D view's background."""
+    colour (the game's sky / erase colour is usually close), else the 3D view's background (its Viewport colour when
+    the shading's Background is Viewport, else the theme's). Also the anti-aliasing edges' background."""
     if fog is not None:
         c = (fog[0] / 255.0, fog[1] / 255.0, fog[2] / 255.0)
     else:
+        c = None
         try:
-            c = tuple(bpy.context.preferences.themes[0].view_3d.space.gradients.high_gradient)[:3]
+            sh = bpy.context.space_data.shading
+            if sh.background_type == "VIEWPORT":
+                c = tuple(sh.background_color)[:3]
         except Exception:
-            c = (0.24, 0.24, 0.24)
+            c = None
+        if c is None:
+            try:
+                c = tuple(bpy.context.preferences.themes[0].view_3d.space.gradients.high_gradient)[:3]
+            except Exception:
+                c = (0.24, 0.24, 0.24)
     return (c[0], c[1], c[2], 1.0)
 
 
@@ -1729,12 +1942,19 @@ def _submit(sc, vo, rv3d, levels, hidden):
                         sh.uniform_float(nm, (0.0, 0.0, 0.0, 0.0))
                     except Exception:
                         pass
+            elif kind == "aares":
+                aa = cur["aa"]
+                sh.uniform_float("aaRes", (origin[0], origin[1], 0.0, 0.0))
+                sh.uniform_float("behindC", cur["behindC"])
+                sh.uniform_sampler("aaCol", aa["col"])
+                sh.uniform_sampler("aaDep", aa["dep"])
         return sh
 
     def run(items, comp=False):
+        """comp: True = the BLEND copy shader, "aa" = the Anti-aliasing resolve (every item with the aares shader)."""
         n = 0
         for _d, kind, lvl, info, m, b in items:
-            sh = use("comp" if comp else kind)
+            sh = use("aares" if comp == "aa" else "comp" if comp else kind)
             if sh is None and kind == "env" and not comp:
                 sh = use("base")
             if sh is None:
@@ -1750,6 +1970,9 @@ def _submit(sc, vo, rv3d, levels, hidden):
                     cur["lvl"] = lvl
                 if info is not cur["info"]:
                     sh.uniform_float("params", info["params"])
+                    if k == "aares":         # (envmap surfaces: their alpha isn't the base texture's: no test)
+                        sh.uniform_float("aaScl", (cur["aa"]["scl"][0], cur["aa"]["scl"][1],
+                                                   0.0 if info["env"] else 1.0, 0.0))
                     sh.uniform_float("texfx", info["fx"])
                     sh.uniform_sampler("image", info["tex"])
                     if k == "env":
@@ -1769,6 +1992,24 @@ def _submit(sc, vo, rv3d, levels, hidden):
         return n
 
     draws = 0
+    aa = None
+    if vo.aa != "OFF" and not _GPU["aa_bad"]:
+        try:
+            if _shader("aares") is None:
+                raise RuntimeError("the resolve shader didn't compile (see the console)")
+            vx, vy, vw, vh = gpu.state.viewport_get()
+            origin = (float(vx), float(vy))
+            aa = _aa_buffers(vw, vh, vo.aa)
+        except Exception as ex:
+            import traceback
+            traceback.print_exc()
+            _GPU["aa_bad"] = f"Anti-aliasing off: {ex}"       # (drawn directly until the setting is changed)
+            aa = None
+    _ST["aa"] = 1 if aa is None else AA_SAMPLES.get(vo.aa, 1)
+    _ST["aa_size"] = (0, 0) if aa is None else (aa["w"], aa["h"])
+    if aa is not None:
+        _ST["offscreen"] = True
+        return draws + _submit_aa(aa, run, cur, solid, blend, fog, misc, origin, vo, (vx, vy, vw, vh))
     offs = None
     if blend and _shader("comp") is not None:
         try:
@@ -1807,10 +2048,56 @@ def _submit(sc, vo, rv3d, levels, hidden):
     return draws
 
 
+def _submit_aa(aa, run, cur, solid, blend, fog, misc, origin, vo, vp):
+    """Anti-aliasing: the whole level into the supersampled buffer (its own depth: opaque / mask, the BLEND ones
+    blended over them, then the BLEND surfaces' depth alone: they replace Blender's own Solid surface of a glass
+    mesh like the BLEND copy does), then the same items again into the view with the aares shader (each fragment
+    averages its pixel's texels; depth from the rasterizer: Blender's objects in front stay). Returns the draw
+    calls."""
+    import gpu
+    draws = 0
+    fb = aa["fb"]
+    behind = _behind_colour(fog)
+    try:
+        with fb.bind():
+            # (gpu.state: GPUFrameBuffer.viewport_set takes no arguments in 4.4)
+            gpu.state.viewport_set(0, 0, aa["w"], aa["h"])
+            fb.clear(color=behind, depth=1.0)
+            gpu.state.blend_set("NONE")
+            gpu.state.depth_test_set("LESS_EQUAL")
+            gpu.state.depth_mask_set(True)
+            draws += run(solid)
+            if blend:
+                gpu.state.depth_mask_set(False)
+                gpu.state.blend_set("ALPHA")
+                draws += run(blend)
+                gpu.state.color_mask_set(False, False, False, False)
+                gpu.state.blend_set("NONE")
+                gpu.state.depth_mask_set(True)
+                try:
+                    draws += run(blend)
+                finally:
+                    gpu.state.color_mask_set(True, True, True, True)
+    except Exception as ex:
+        _GPU["aa_bad"] = f"Anti-aliasing off: {ex}"
+        raise
+    gpu.state.viewport_set(*vp)
+    # (the resolve: the level's geometry again, straight into the view, depth tested / written by the rasterizer)
+    cur.update(sh=None, misc=misc, aa=aa, behindC=behind)
+    gpu.state.blend_set("NONE")
+    gpu.state.depth_test_set("LESS_EQUAL")
+    gpu.state.depth_mask_set(True)
+    draws += run(solid, comp="aa")
+    if blend:
+        draws += run(blend, comp="aa")
+    return draws
+
+
 def stats():
     """The Game View's counters (also printed by the panel's Print timings button)."""
     return {k: _ST[k] for k in ("objects", "tris", "chunks", "loose", "draws", "draw_ms", "submit_ms", "build_ms",
-                                "first_ms", "build_frames", "build_wall_ms", "pending", "built", "total", "offscreen")}
+                                "first_ms", "build_frames", "build_wall_ms", "pending", "built", "total", "offscreen",
+                                "aa", "aa_size")}
 
 
 # ── handlers on / off ───────────────────────────────────────────────────────
@@ -1842,6 +2129,7 @@ def sync_handlers():
         else:
             clear_caches()
         _ST.update(first_ms=0.0, btimer=False)
+        _GPU["aa_bad"] = False                 # (anti-aliasing tried again)
         _ST["handle"] = bpy.types.SpaceView3D.draw_handler_add(_draw, (), "WINDOW", "POST_VIEW")
     elif not on and _ST["handle"] is not None:
         bpy.types.SpaceView3D.draw_handler_remove(_ST["handle"], "WINDOW")
@@ -1930,6 +2218,11 @@ def draw_panel(layout, ctx):
         r = body.row()
         r.active = vo.show_geometry
         r.prop(vo, "show_fog")
+        r = body.row()
+        r.active = vo.show_geometry
+        r.prop(vo, "aa")
+        if _GPU["aa_bad"] and vo.aa != "OFF":
+            _grey(body, str(_GPU["aa_bad"]), "ERROR")
         body.prop(vo, "keep_cache")
         body.prop(vo, "linear_fix")
     from .collections import _active_level_col
@@ -1952,6 +2245,8 @@ def draw_panel(layout, ctx):
                       f"{_ST['loose']} single, {_ST['draws']} draws", "TIME")
         _grey(layout, f"Frame {_ST['draw_ms']:.1f} ms (submit {_ST['submit_ms']:.1f}), build {_ST['build_ms']:.0f} "
                       f"ms in {_ST['build_frames']} frames (first frame {_ST['first_ms']:.0f})", "BLANK1")
+        if _ST["aa"] > 1:
+            _grey(layout, f"Anti-aliasing {_ST['aa']}x: {_ST['aa_size'][0]} x {_ST['aa_size'][1]} buffer", "BLANK1")
         r = layout.row()
         r.operator("og.game_view_stats", text="Print timings", icon="CONSOLE")
     if _ST["error"]:
@@ -2013,8 +2308,8 @@ def unregister_props():
             lst.remove(fn)
     clear_caches()
     _GEN.clear()
-    _GPU.update(shader=None, env=None, comp=None, failed=False, bad=set(), checker=None, white=None, fmt=None,
-                fmt_n=None)
+    _GPU.update(shader=None, env=None, comp=None, aares=None, failed=False, bad=set(), checker=None, white=None,
+                fmt=None, fmt_n=None, aa_bad=False)
     if hasattr(bpy.types.Scene, "og_game_view"):
         del bpy.types.Scene.og_game_view
     if hasattr(bpy.types.WindowManager, "og_game_view_hour"):
