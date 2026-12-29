@@ -13,10 +13,12 @@ anisotropic filtering as set in the preferences; nothing uploaded by the add-on)
 texelFetch at full size (the game's GL_NEAREST, no mipmaps); Linear: textureGrad (mipmaps) of the repeated / clamped
 UV. No texture: the builder's 16x16 debug checkerboard. Alpha: the glTF mode Blender's exporter derives from the nodes
 (4.2+: no blend_method; OPAQUE: none; MASK: discard below int(cutoff * 127) / 127; BLEND: src-alpha blend, no depth
-write, drawn last back to front by chunk centre). Blender's own Solid surface of a BLEND mesh sits in the depth buffer
-(it would hide what's behind and show its grey through): when BLEND chunks are drawn, the level is drawn first into an
-offscreen buffer of our own (opaque, then the blended ones over it) and the BLEND surfaces copy that buffer onto the
-view (depth tested against Blender's depth: Blender's objects in front stay; one behind a BLEND surface is hidden).
+write, drawn last back to front by centre: BLEND objects aren't merged, a chunk each). Blender's own Solid surface of
+a BLEND or MASK mesh sits in the depth buffer (it would hide what's behind a glass / a hole and show its grey through:
+up close, where the depth offset is tiny): when BLEND / MASK chunks are drawn, the level is drawn first into an
+offscreen buffer of our own (opaque / mask, then the blended ones over it) and the BLEND / MASK surfaces copy that
+buffer onto the view (depth tested against Blender's depth: Blender's objects in front stay; one behind a BLEND
+surface or a MASK hole is hidden).
 Environment maps (gltf_mesh_extract.cpp: a material with KHR_materials_specular = Specular Tint image (what is
 reflected) and a metallic-roughness texture (Metallic image's blue / 4 = the reflection strength) becomes a TIE draw +
 an ETIE second draw): added in the same pass, the game's etie.vert sphere-map UV from the camera-space normal and
@@ -45,8 +47,9 @@ game's renderer (tfrag3 / tie3, opengl_renderer) never enables it.
 Anti-aliasing (Features: Off / 2x / 4x / 8x; Blender's Python gpu API has no multisampled buffers: GPUOffScreen /
 GPUTexture take no samples): supersampling. The level is drawn into a buffer of our own sqrt(n) times the view's
 size a side (an RGBA16F colour texture + a depth texture in a GPUFrameBuffer: opaque / mask, the BLEND ones blended
-over them, then the BLEND surfaces' depth alone), then the level's own geometry is drawn again into the view with
-the "aares" shader: each fragment box-averages its pixel's texels of the buffer (display values averaged like the
+over them, then the BLEND surfaces' and the MASK surfaces' depth alone, holes too), then the level's own geometry
+is drawn again into the view with the "aares" shader (no alpha test: a MASK hole shows the level behind it): each
+fragment box-averages its pixel's texels of the buffer (display values averaged like the
 game's framebuffer, then the linear conversion), depth tested / written like a direct draw, so Blender's objects in
 front still hide the level. (Not a full-view quad writing gl_FragDepth: Blender 4.4's GPUShaderCreateInfo has no
 depth_write, so its GL backend declares gl_FragDepth depth_unchanged and the written depth was ignored: the level was
@@ -54,8 +57,8 @@ drawn over everything.) Edge pixels: only the ones the geometry covers are drawn
 the mesh), so the coverage c (0.5-1 there) is stretched to 0-1: the level's average mixed with the background colour
 by 2 c - 1 (the full edge gradient, the silhouette half a pixel in). The buffer is kept per (window, view
 size) and made again only when that or the setting changes; freed when the Game View is turned off / unregistered.
-Off: drawn directly as before (BLEND surfaces through the scale-1 copy offscreen); with AA on, the BLEND copy isn't
-needed (the one buffer holds everything).
+Off: drawn directly as before (BLEND / MASK surfaces through the scale-1 copy offscreen); with AA on, that copy
+isn't needed (the one buffer holds everything).
 Building (big levels): the object arrays and chunks are built from the draw within BUILD_BUDGET seconds per frame
 (nearest objects first; a timer redraws until done; chunks drawn as soon as they're full), kept when the Game View is
 turned off (Keep built data) and freed on file load / unregister.
@@ -227,7 +230,10 @@ def texture_flags(fmt, is_float, space, alpha_mode):
         dec = 1.0
     else:
         dec = 0.0
-    pre = (alpha_mode != "STRAIGHT") if is_float else (alpha_mode == "PREMUL")
+    if alpha_mode in ("CHANNEL_PACKED", "NONE"):
+        pre = False                 # (alpha doesn't affect the colours: never premultiplied, float or byte)
+    else:
+        pre = (alpha_mode != "STRAIGHT") if is_float else (alpha_mode == "PREMUL")
     return dec, 1.0 if pre else 0.0
 
 
@@ -908,10 +914,10 @@ _FRAG_AA = """
 void main()
 {
   /* Anti-aliasing, drawn with the level's own geometry (depth tested / written by the rasterizer like a direct draw:
-     Blender's objects in front hide it). Mask surfaces: the alpha test again (a hole must not cover a Blender object
-     between it and the level seen through it; aaScl.z = 0: no test). This view pixel = the box average of the
-     supersampled level buffer's texels it covers (aaScl.xy texels a side, weighted by the overlap); covered = the
-     level drew there (depth < 1). */
+     Blender's objects in front hide it). aaScl.z = 1: the alpha test again (unused: 0, a MASK surface's holes show
+     the buffer, the level behind them, over Blender's own Solid surface of the mesh). This view pixel = the box
+     average of the supersampled level buffer's texels it covers (aaScl.xy texels a side, weighted by the overlap);
+     covered = the level drew there (depth < 1). */
   if (params.x > 0.0 && aaScl.z > 0.5) {
     vec4 T = og_decode(og_sample(image, vuv, params.y, params.z), texfx.xy);
     if (T.a * vcol.a < params.x) {
@@ -1400,6 +1406,18 @@ def _unassign(n):
         ch["dirty"] = True
 
 
+def _blend_material(name):
+    """A material (by name) blended (glTF BLEND): its objects aren't merged with each other (material_info cached;
+    no GPU work)."""
+    d = _MAT.get(name)
+    if d is None:
+        mat = bpy.data.materials.get(name) if name else None
+        if mat is None:
+            return False
+        d = material_info(mat)
+    return d["mode"] == "BLEND"
+
+
 def _assign(n):
     """Put an object in a chunk of each (level, material) it has (keeps the chunks it's already in)."""
     e = _OBJ.get(n)
@@ -1419,7 +1437,10 @@ def _assign(n):
     for gk in want - have:
         t = len(e["parts"][gk[1]][3])
         lst = _GROUPS.setdefault(gk, [])
-        ch = lst[-1] if lst and (lst[-1]["tris"] + t <= CHUNK_TRIS or not lst[-1]["members"]) else None
+        # (BLEND: a chunk per object, so the back-to-front sort is per object: merged, every glass mesh of a
+        #  material was one draw in a fixed order sorted by the whole group's centre: wrong layering up close)
+        cap = 0 if _blend_material(gk[1]) else CHUNK_TRIS
+        ch = lst[-1] if lst and (lst[-1]["tris"] + t <= cap or not lst[-1]["members"]) else None
         if ch is None:
             ch = {"gk": gk, "members": [], "tris": 0, "batch": None, "dirty": True}
             lst.append(ch)
@@ -1855,9 +1876,9 @@ def _behind_colour(fog):
 
 def _submit(sc, vo, rv3d, levels, hidden):
     """The frame's draw calls: opaque / mask chunks and loose objects (depth written; envmap materials with the env
-    shader), then the BLEND ones back to front by centre (depth tested, not written). With BLEND surfaces in the frame
-    the level is drawn first into an offscreen buffer (opaque, then blended over it) and the BLEND surfaces copy it
-    onto the view (Blender's own Solid surface of a BLEND mesh would hide what's behind it). Uniforms are set only
+    shader), then the BLEND ones back to front by centre (depth tested, not written). With BLEND / MASK surfaces in
+    the frame the level is drawn first into an offscreen buffer (opaque, then blended over it) and the BLEND / MASK
+    surfaces copy it onto the view (Blender's own Solid surface of the mesh would hide what's behind a glass / hole). Uniforms are set only
     when they change. Returns the number of draw calls."""
     import gpu
     from mathutils import Vector
@@ -1919,6 +1940,11 @@ def _submit(sc, vo, rv3d, levels, hidden):
                 else:
                     solid.append((0.0, kind, lvl, info, m, b))
     blend.sort(key=lambda t: -t[0])            # (far first)
+    # MASK surfaces: drawn with the solid ones (alpha tested, depth written), then their whole surface copies the
+    # offscreen / supersampled level like BLEND: Blender's own Solid surface of the mesh is opaque in the depth
+    # buffer at the holes and hid the level behind them (far away the constant NDC offset is metres and the level
+    # behind won anyway; up close it's a fraction of a millimetre: Blender's colour showed through the holes)
+    cut = [t for t in solid if t[3]["mode"] == "MASK"]
 
     cur = {"sh": None, "kind": None, "lvl": None, "info": None, "m": None, "behind": None,
            "misc": (misc[0], 0.0, misc[2], misc[3])}   # (offscreen: display values, blended like the game's bytes)
@@ -1950,9 +1976,11 @@ def _submit(sc, vo, rv3d, levels, hidden):
                 sh.uniform_sampler("aaDep", aa["dep"])
         return sh
 
-    def run(items, comp=False):
-        """comp: True = the BLEND copy shader, "aa" = the Anti-aliasing resolve (every item with the aares shader)."""
+    def run(items, comp=False, noat=False):
+        """comp: True = the BLEND / MASK copy shader, "aa" = the Anti-aliasing resolve (every item with the aares
+        shader); noat: no alpha test (the depth-only pass of the see-through surfaces)."""
         n = 0
+        cur["info"] = None                     # (params set again: noat changes them)
         for _d, kind, lvl, info, m, b in items:
             sh = use("aares" if comp == "aa" else "comp" if comp else kind)
             if sh is None and kind == "env" and not comp:
@@ -1969,10 +1997,10 @@ def _submit(sc, vo, rv3d, levels, hidden):
                         sh.uniform_float("envTint", tint)
                     cur["lvl"] = lvl
                 if info is not cur["info"]:
-                    sh.uniform_float("params", info["params"])
-                    if k == "aares":         # (envmap surfaces: their alpha isn't the base texture's: no test)
-                        sh.uniform_float("aaScl", (cur["aa"]["scl"][0], cur["aa"]["scl"][1],
-                                                   0.0 if info["env"] else 1.0, 0.0))
+                    p = info["params"]
+                    sh.uniform_float("params", (0.0, p[1], p[2], p[3]) if noat else p)
+                    if k == "aares":         # (no alpha test: the buffer holds the level behind a MASK hole)
+                        sh.uniform_float("aaScl", (cur["aa"]["scl"][0], cur["aa"]["scl"][1], 0.0, 0.0))
                     sh.uniform_float("texfx", info["fx"])
                     sh.uniform_sampler("image", info["tex"])
                     if k == "env":
@@ -2009,9 +2037,9 @@ def _submit(sc, vo, rv3d, levels, hidden):
     _ST["aa_size"] = (0, 0) if aa is None else (aa["w"], aa["h"])
     if aa is not None:
         _ST["offscreen"] = True
-        return draws + _submit_aa(aa, run, cur, solid, blend, fog, misc, origin, vo, (vx, vy, vw, vh))
+        return draws + _submit_aa(aa, run, cur, solid, blend, cut, fog, misc, origin, vo, (vx, vy, vw, vh))
     offs = None
-    if blend and _shader("comp") is not None:
+    if (blend or cut) and _shader("comp") is not None:
         try:
             vx, vy, vw, vh = gpu.state.viewport_get()
             origin = (float(vx), float(vy))
@@ -2038,22 +2066,23 @@ def _submit(sc, vo, rv3d, levels, hidden):
     gpu.state.depth_test_set("LESS_EQUAL")
     gpu.state.depth_mask_set(True)
     draws += run(solid)
-    if blend:
+    if offs is not None:
         gpu.state.depth_mask_set(False)
-        if offs is not None:
-            draws += run(blend, comp=True)
-        else:
-            gpu.state.blend_set("ALPHA")
-            draws += run(blend)
+        draws += run(cut + blend, comp=True)   # (the copy: no order needed, every one shows the final offscreen)
+    elif blend:
+        gpu.state.depth_mask_set(False)
+        gpu.state.blend_set("ALPHA")
+        draws += run(blend)
     return draws
 
 
-def _submit_aa(aa, run, cur, solid, blend, fog, misc, origin, vo, vp):
+def _submit_aa(aa, run, cur, solid, blend, cut, fog, misc, origin, vo, vp):
     """Anti-aliasing: the whole level into the supersampled buffer (its own depth: opaque / mask, the BLEND ones
-    blended over them, then the BLEND surfaces' depth alone: they replace Blender's own Solid surface of a glass
-    mesh like the BLEND copy does), then the same items again into the view with the aares shader (each fragment
-    averages its pixel's texels; depth from the rasterizer: Blender's objects in front stay). Returns the draw
-    calls."""
+    blended over them, then the BLEND surfaces' depth alone and the MASK surfaces' depth without the alpha test:
+    they replace Blender's own Solid surface of a glass / cut-out mesh like the copy does, their holes count as
+    covered), then the same items again into the view with the aares shader (each fragment averages its pixel's
+    texels; depth from the rasterizer: Blender's objects in front stay; no alpha test: a MASK surface's holes show
+    the buffer, the level behind). Returns the draw calls."""
     import gpu
     draws = 0
     fb = aa["fb"]
@@ -2071,11 +2100,12 @@ def _submit_aa(aa, run, cur, solid, blend, fog, misc, origin, vo, vp):
                 gpu.state.depth_mask_set(False)
                 gpu.state.blend_set("ALPHA")
                 draws += run(blend)
+            if blend or cut:
                 gpu.state.color_mask_set(False, False, False, False)
                 gpu.state.blend_set("NONE")
                 gpu.state.depth_mask_set(True)
                 try:
-                    draws += run(blend)
+                    draws += run(blend + cut, noat=True)
                 finally:
                     gpu.state.color_mask_set(True, True, True, True)
     except Exception as ex:
