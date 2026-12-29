@@ -566,6 +566,8 @@ def check_load_boundaries(scene):
     for o in scene.objects:
         if o.type != "MESH" or not o.name.startswith("LOADBND_"):
             continue
+        if getattr(o, "og_lb_closed", False):
+            continue                     # a closed boundary is flat: Top / Bottom aren't used (0 and 0 is fine)
         top = float(getattr(o, "og_lb_top",  400.0))
         bot = float(getattr(o, "og_lb_bot", -400.0))
         if top <= bot:
