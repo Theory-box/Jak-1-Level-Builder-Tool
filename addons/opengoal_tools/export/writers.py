@@ -600,7 +600,7 @@ def write_jsonc(name, actors, ambients, camera_actors=None, base_id=10000, scene
         from .scene import camera_system, collect_builtin_cameras
         if camera_system(scene) == "builtin":
             cameras = collect_builtin_cameras(scene)
-            if cameras and not all_actors and not _incl["actors"]:
+            if cameras and not all_actors and not _inc.addable_actors(_incl):
                 # OpenGOAL build_level (v0.3.4-v0.3.8) numbers cameras from the
                 # max actor id and dereferences max_element() of an EMPTY list
                 # when the level has no actors -> goalc segfaults. Skip cameras
@@ -625,7 +625,7 @@ def write_jsonc(name, actors, ambients, camera_actors=None, base_id=10000, scene
     if _incl["cameras"]:
         # Included cameras go in with either camera system; same no-actor
         # guard as above (build_level crashes on cameras without actors).
-        if all_actors or _incl["actors"]:
+        if all_actors or _inc.addable_actors(_incl):
             cameras = list(cameras) + _incl["cameras"]
         else:
             log(f"  [include] WARNING: {len(_incl['cameras'])} included camera(s) skipped — the level has no actors")
@@ -651,9 +651,19 @@ def write_jsonc(name, actors, ambients, camera_actors=None, base_id=10000, scene
                                + ": no custom_assets/jak1/models/custom_levels/<name>.glb")
         _models = _models + _db_models
         log(f"  [custom model] .jsonc custom_models: +{', '.join(_db_models)} (database custom_model)")
+    # Always Include actors: one named like an exported actor overrides it in place (its id / links kept),
+    # the others are added at the end (includes.merge_actors)
+    _exp_actors = [{k: v for k, v in a.items() if k not in _INTERNAL_ACTOR_KEYS} for a in all_actors]
+    _out_actors, _ovr, _ovr_w = _inc.merge_actors(_exp_actors, _incl["actors"])
+    for _n, _keys in _ovr:
+        log(f"  [include] override {_n}: {', '.join(_keys) or 'nothing'}")
+    for _w in _ovr_w:
+        log(f"  [include] WARNING: {_w}")
+    _n_added = len(_out_actors) - len(_exp_actors)
     if any(_incl[k] for k in ("json_ag", "json_texture", "actors", "ambients", "cameras", "custom_models")):
         log(f"  [include] .jsonc: +{len(_incl['json_ag'])} art groups, +{len(_incl['json_texture'])} textures, "
-            f"+{len(_incl['actors'])} actors, +{len(_incl['ambients'])} ambients, +{len(_incl['cameras'])} cameras, "
+            f"+{_n_added} actors" + (f" ({len(_ovr)} overridden)" if _ovr else "")
+            + f", +{len(_incl['ambients'])} ambients, +{len(_incl['cameras'])} cameras, "
             f"+{len(_incl['custom_models'])} custom models")
     # Always Include ignore_<category>: left out of the final lists, whoever added them
     _ag_names, _d1 = _inc.drop_ignored(_incl, "json_ag", _ag_names)
@@ -669,8 +679,7 @@ def write_jsonc(name, actors, ambients, camera_actors=None, base_id=10000, scene
         "custom_models": _models, "textures": _textures,
         "tex_remap": _tex_remap, "sky": _sky_src, "tpages": _tpages,
         "ambients": ambients,
-        "actors": [{k: v for k, v in a.items() if k not in _INTERNAL_ACTOR_KEYS}
-                   for a in all_actors] + _incl["actors"],
+        "actors": _out_actors,
         **({"cameras": cameras} if cameras else {}),
     }
     p = d / f"{name}.jsonc"
