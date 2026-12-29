@@ -11,8 +11,9 @@ loads it like a placed one), Cell animation (cell.py: one rig with root, the sho
 cell's bones, split by the export into two art groups <name> and <name>-cell; pickable in the actors'
 cell animation choices).
 
-OpenGOAL v0.3.6+ binds each vertex to the bone before its own (PR #4371): the export counters it
-on the exported file (Bone index fix, Build Settings).
+OpenGOAL v0.3.6 to 0.3.x binds each vertex to the bone before its own (PR #4371, fixed by #4492 /
+commit ef0f1af, release 0.4.0): the export counters it on the exported file (Bone index fix, Build
+Settings; Auto asks versions.bone_shift_bug).
 """
 from __future__ import annotations
 
@@ -114,7 +115,8 @@ ATTACKS = [("NONE", "Nothing", "Jak's attacks do nothing to it"),
 # prim-id bits the generated code tests (touching-shapes-entry prims-touching?)
 PRIM_BITS = {("touch", "HURT"): 1, ("touch", "DEADLY"): 2, ("touch", "TRIGGER"): 4,
              ("attack", "TRIGGER"): 8, ("attack", "BREAK"): 16}
-BONE_FIX = [("AUTO", "Auto", "On, except on OpenGOAL releases older than 0.3.6 (which don't have the problem)"),
+BONE_FIX = [("AUTO", "Auto", "On only for an OpenGOAL with the bone shift: releases 0.3.6 to 0.3.x, or a dev / "
+                             "mod-base clone without the upstream fix (jak-project commit ef0f1af, release 0.4.0)"),
             ("ON", "Always", "Always counter the bone shift"),
             ("OFF", "Never", "Never (an OpenGOAL with the upstream fix)")]
 # The render bucket: build-actor's :texture-bucket N (the art group's 'texture-bucket lump), the level bucket the game
@@ -1164,7 +1166,8 @@ class OGCustomActor(bpy.types.PropertyGroup):
 
 class OGCustomActorSettings(bpy.types.PropertyGroup):
     bone_fix: EnumProperty(name="Bone index fix", items=BONE_FIX, default="AUTO",
-                           description="OpenGOAL 0.3.6+ binds each vertex to the bone before its own: the export "
+                           description="OpenGOAL 0.3.6 to 0.3.x (before the upstream fix, release 0.4.0) binds each "
+                                       "vertex to the bone before its own: the export "
                                        "adds an end joint and shifts the bone indices by one to counter it")
     apply_modifiers: BoolProperty(name="Apply modifiers", default=True,
                                   description="Export the models with their modifiers applied (Smooth by Angle's "
@@ -1698,15 +1701,9 @@ def bone_fix_on(scene) -> bool:
     mode = scene.og_ca_settings.bone_fix
     if mode != "AUTO":
         return mode == "ON"
-    from .versions import game_info
-    g = game_info()
-    v = g.get("version")
-    if g.get("kind") == "release" and v:
-        try:
-            return tuple(int(x) for x in v.split(".")[:3]) >= (0, 3, 6)
-        except ValueError:
-            return True
-    return True                                   # mod-base / dev build / unknown: assume a recent OpenGOAL
+    from .versions import bone_shift_bug
+    bug = bone_shift_bug()
+    return True if bug is None else bug           # can't tell: counter it (as before the upstream fix)
 
 
 _GAME_NAMES: dict = {}
@@ -1992,8 +1989,8 @@ def _body_checks(scene, a):
         if len(skinned) < len(meshes):
             out.append((f"{len(meshes) - len(skinned)} mesh(es) not skinned to the armature (Armature modifier)", True))
         if len(skinned) > 1 and bone_fix_on(scene):
-            out.append((f"{len(skinned)} skinned meshes: OpenGOAL 0.3.6+ places only one of them right "
-                        "(upstream bug; an older OpenGOAL works)", False))
+            out.append((f"{len(skinned)} skinned meshes: OpenGOAL 0.3.6 to 0.3.x places only one of them right "
+                        "(upstream bug, fixed in 0.4.0; an older OpenGOAL works)", False))
         many = unweighted = 0
         for o in skinned:
             names = {g.index: g.name for g in o.vertex_groups}

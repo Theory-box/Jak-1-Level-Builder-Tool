@@ -19654,7 +19654,8 @@
             },
             {"key": "og_ring_cell_custom", "label": "Custom cell animation", "type": "cell_anim", "visible_if": {"og_ring_cell_anim": ["custom"]}},
             {"key": "og_ring_cell_follow", "label": "Turn with the last ring", "type": "bool", "default": true, "visible_if": {"og_ring_cell_anim": ["custom"]}, "note": "On: the animation's front (Blender -Y) points the way Jak goes through the last ring (path rings), plus the rotation below. Off: the rotation below only."},
-            {"key": "og_ring_cell_yaw", "label": "Cell animation rotation (deg)", "type": "float", "default": 0.0, "visible_if": {"og_ring_cell_anim": ["custom"]}, "note": "Extra turn of the custom cell animation around the up axis (path rings: the last ring's rotation)."},
+            {"key": "og_ring_cell_follow_vanilla", "label": "Turn with the last ring", "type": "bool", "default": false, "visible_if": {"og_ring_cell_anim": ["purple", "blue"]}, "note": "On: the purple / blue animation turns with the way Jak goes through the last ring (path rings), measured from rolling's last ring (a chain laid out like rolling's plays it like vanilla), plus the rotation below. Off (default): the rotation below only (0: as in vanilla)."},
+            {"key": "og_ring_cell_yaw", "label": "Cell animation rotation (deg)", "type": "float", "default": 0.0, "visible_if": {"og_ring_cell_anim": ["purple", "blue", "custom"]}, "note": "Extra turn of the cell animation (purple, blue or custom: path, camera and cell) around the up axis (path rings: the last ring's rotation)."},
             {"key": "og_ring_cell_actor_slot", "label": "Cell animation actor", "type": "link_slot", "slot": "cell-actor", "visible_if": {"og_ring_cell_anim": ["cell_actor"]}},
             {
               "key": "og_ring_alt_task",

@@ -9,7 +9,11 @@
 #   json_texture  entries added to the .jsonc "textures"       ("tpage-name" or ["tpage", "tex", ...])
 #   goal_src      game.gp (goal-src ...) lines for the level's own code
 #                 ("levels/my-level/my-code.gc" or ["file.gc", "dep"])
-#   actors        actor objects copied as-is into the .jsonc "actors"
+#   actors        actor objects copied as-is into the .jsonc "actors". One whose lump "name" is the name of an
+#                 actor the export writes OVERRIDES that actor instead (merge_actors): its top-level keys
+#                 (etype, trans, quat, bsphere, vis_id, game_task) replace the export's, its "lump" keys are
+#                 merged one by one (a null value deletes that lump), everything else (and the actor id) stays
+#                 the export's. Only then can trans / etype be left out.
 #   ambients      ambient objects copied as-is into the .jsonc "ambients"
 #   cameras       built-in camera objects copied as-is into the .jsonc "cameras"
 #                 (OpenGOAL v0.3.4+)
@@ -65,12 +69,19 @@ TEMPLATE = """// Always-included content for this level (OpenGOAL Level Tools).
     // ["levels/my-level/my-code.gc", "process-drawable"],
   ],
   // Actors copied as-is into the level .jsonc (game coordinates, metres)
+  // Override: an actor whose lump "name" is one the export writes (e.g. "money-3" for ACTOR_money_3) CHANGES
+  // that actor instead of adding one: the keys given replace the export's (etype, trans, quat, bsphere, vis_id,
+  // game_task), "lump" keys are merged one by one ("key": null deletes that lump), the rest stays as exported
+  // (moving it in Blender still moves it when no "trans" is given; "trans" without "bsphere": the bsphere moves
+  // with it). Ring chain / distribute copies (<name>-1, -2 ...) are overridden one by one. A new etype's art group
+  // / code is not added: list it in "gd" / "json_ag".
   "actors": [
     // {
     //   "trans": [0.0, 2.0, 0.0], "etype": "eco-blue", "game_task": "(game-task none)",
     //   "quat": [0.0, 0.0, 0.0, 1.0], "vis_id": 0, "bsphere": [0.0, 2.0, 0.0, 10.0],
     //   "lump": {"name": "included-eco-blue-0"}
     // },
+    // {"lump": {"name": "money-3", "movie-pos": null, "vis-dist": ["meters", 200.0]}},
   ],
   // Ambients copied as-is into the level .jsonc
   "ambients": [
@@ -217,7 +228,8 @@ def parse(text: str) -> tuple[dict, list[str]]:
             if not isinstance(v, dict):
                 errors.append(f"'{key}' #{i}: must be an object {{...}}"); continue
             missing = [f for f in (("trans", "etype") if key == "actors" else ("trans",)) if f not in v]
-            if missing:
+            if missing and not (key == "actors" and actor_name(v)):
+                # (a named actor may override an exported one: merge_actors checks trans / etype then)
                 errors.append(f"'{key}' #{i}: missing {', '.join(missing)}"); continue
             data[key].append(v)
     # ignore categories (ignore_<key>): entries left out of what the export writes
@@ -271,6 +283,123 @@ def drop_ignored(data, cat, items, key=None):
     return kept, dropped
 
 
+# ── Actor overrides (an include actor named like an exported one) ───────────
+
+ACTOR_OVERRIDE_KEYS = ("etype", "trans", "quat", "bsphere", "vis_id", "game_task", "lump")
+
+
+def actor_name(a):
+    """The lump "name" of an actor dict ("" when none)."""
+    lump = a.get("lump") if isinstance(a, dict) else None
+    n = lump.get("name") if isinstance(lump, dict) else None
+    if isinstance(n, list) and len(n) == 2 and n[0] == "string":
+        n = n[1]
+    return n.strip() if isinstance(n, str) else ""
+
+
+def _missing(entry):
+    return [f for f in ("trans", "etype") if f not in entry]
+
+
+def addable_actors(data):
+    """The include actors that can be added as new entities (trans + etype given)."""
+    return [e for e in (data or {}).get("actors") or () if not _missing(e)]
+
+
+def override_keys(entry):
+    """What an include actor overrides (labels): its top-level keys, then "lump <key>" ("(deleted)" for null)."""
+    out = [k for k in entry if k != "lump" and k in ACTOR_OVERRIDE_KEYS]
+    lump = entry.get("lump")
+    if isinstance(lump, dict):
+        out += [f"lump {k}" + (" (deleted)" if v is None else "") for k, v in lump.items() if k != "name"]
+    return out
+
+
+def _num3(v):
+    return (isinstance(v, (list, tuple)) and len(v) >= 3
+            and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in v[:3]))
+
+
+def _apply_override(a, e, name, warns):
+    """a (an exported actor dict) with the include entry e applied (a new dict; a's lump is not changed)."""
+    r = dict(a)
+    for k, v in e.items():
+        if k == "lump":
+            continue
+        if k == "aid":
+            warns.append(f"'{name}': \"aid\" ignored (an override keeps the exported actor's id)")
+        elif k not in ACTOR_OVERRIDE_KEYS:
+            warns.append(f"'{name}': unknown key \"{k}\" ignored ({', '.join(ACTOR_OVERRIDE_KEYS)})")
+        else:
+            r[k] = v
+    if "trans" in e and "bsphere" not in e and _num3(e["trans"]) and _num3(a.get("trans")) \
+            and _num3(a.get("bsphere")) and len(a["bsphere"]) >= 4:
+        # the bsphere moves with the actor (same offset from trans), radius kept
+        bs, t0, t1 = a["bsphere"], a["trans"], e["trans"]
+        r["bsphere"] = [round(bs[c] + (t1[c] - t0[c]), 6) for c in range(3)] + list(bs[3:])
+    if "etype" in e and e["etype"] != a.get("etype"):
+        warns.append(f"'{name}': etype {a.get('etype')} -> {e['etype']}: its art group / code / textures are not "
+                     f"added by the export (list them in the include's gd / json_ag / json_texture)")
+    lump = e.get("lump")
+    if isinstance(lump, dict):
+        L = dict(a.get("lump") or {})
+        for k, v in lump.items():
+            if k == "name":
+                continue
+            if v is None:
+                L.pop(k, None)
+            else:
+                L[k] = v
+        r["lump"] = L
+    return r
+
+
+def merge_actors(exported, incl_actors, fuzzy=None):
+    """The .jsonc actor list: exported (dicts, in their order) with the include actors applied. An include actor
+    whose lump name is an exported actor's overrides it in place (same position = same actor id, links kept);
+    the others are appended (they need trans + etype, else skipped). fuzzy: name -> index or None, tried when no
+    exported name matches (the Level Audit: ring chain / distribute copies). Returns (actors, overrides
+    [(name, labels)], warnings [str]). O(n): a dict by name."""
+    out = list(exported)
+    idx, dup_exp = {}, set()
+    for i, a in enumerate(out):
+        n = actor_name(a)
+        if n:
+            if n in idx:
+                dup_exp.add(n)
+            else:
+                idx[n] = i
+    overrides, warns, appended = [], [], []
+    count, matched = {}, set()
+    for j, e in enumerate(incl_actors or ()):
+        if not isinstance(e, dict):
+            continue
+        n = actor_name(e)
+        if n:
+            count[n] = count.get(n, 0) + 1
+        i = idx.get(n) if n else None
+        if i is None and n and fuzzy is not None:
+            i = fuzzy(n)
+        if i is None:
+            miss = _missing(e)
+            if miss:
+                warns.append(f"actors #{j}" + (f" '{n}'" if n else "") + " matches no exported actor and misses "
+                             f"{', '.join(miss)} (skipped)")
+            else:
+                appended.append(e)
+            continue
+        if n in dup_exp and n not in matched:
+            warns.append(f"'{n}': the export writes more than one actor with this name (only the first overridden)")
+        matched.add(n)
+        out[i] = _apply_override(out[i], e, n, warns)
+        overrides.append((n, override_keys(e)))
+    for n, c in count.items():
+        if c > 1:
+            warns.append(f"'{n}': {c} include actors with this name" + (
+                " (applied in order)" if n in matched else " (all added: the game finds only the first by name)"))
+    return out + appended, overrides, warns
+
+
 _COL: dict = {}
 
 
@@ -286,6 +415,39 @@ def col_data(col):
     if _COL.get(col.name, (None,))[0] != key:
         _COL[col.name] = (key, parse(s)[0])
     return _COL[col.name][1]
+
+
+_OVR: dict = {}
+
+
+def actor_overrides(col):
+    """{lump name: [override labels]} of a level's include actors (named ones), cached with col_data."""
+    if col is None:
+        return {}
+    data = col_data(col)
+    c = _OVR.get(col.name)
+    if c is None or c[0] is not data:
+        ix = {}
+        for e in data["actors"]:
+            n = actor_name(e)
+            if n:
+                labels = ix.setdefault(n, [])
+                labels += [x for x in override_keys(e) if x not in labels]
+        c = _OVR[col.name] = (data, ix)
+    return c[1]
+
+
+def overrides_for(col, lump_name):
+    """[(include name, labels)] overriding the actor exported as lump_name: the name itself and its ring chain /
+    distribute copies (<name>-<n>)."""
+    ix = actor_overrides(col)
+    if not ix or not lump_name:
+        return []
+    out = [(lump_name, ix[lump_name])] if lump_name in ix else []
+    pre = lump_name + "-"
+    out += sorted(((n, v) for n, v in ix.items() if n.startswith(pre) and n[len(pre):].isdigit()),
+                  key=lambda t: int(t[0][len(pre):]))
+    return out
 
 
 def ignored_gd(col):

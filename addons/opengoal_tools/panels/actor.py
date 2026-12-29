@@ -1311,7 +1311,7 @@ def draw_path_panel(layout, ctx, sel, etype, opts=None):
             if _warn:
                 w = info.row(); w.alert = True
                 w.label(text=_warn, icon="ERROR")
-            draw_knot_editor(mode_box, sel, opts.get("lump") or (sel.og_path_lump or "path").strip(), sel.name, -1, _knots,
+            draw_knot_editor(mode_box, sel, opts.get("lump") or _db.main_path_lump(sel), sel.name, -1, _knots,
                              "og_path_knots_manual", "og_path_knots", "og_path_knots_index",
                              "og_path_knots_open")
         except Exception:
@@ -1343,7 +1343,11 @@ def _draw_extra_paths(layout, sel, scene, etype, einfo, linear_only):
         layout.separator(factor=0.5)
         hdr = layout.row(align=True)
         hdr.label(text="Lump:")
-        hdr.prop(sel, "og_path_lump", text="")
+        main = _db.main_path_lump(sel)
+        if main != (sel.og_path_lump or "path").strip():
+            hdr.label(text=main)          # the record's first "paths" name (Lump left at its default 'path')
+        else:
+            hdr.prop(sel, "og_path_lump", text="")
         hdr.label(text="Keyframe:")
         hdr.prop(sel, "og_path_keyframe", text="")
         has_b = any(p.name == "pathb" for p in sel.og_extra_paths)
@@ -1403,7 +1407,7 @@ def _draw_extra_paths(layout, sel, scene, etype, einfo, linear_only):
             except Exception:
                 pass
 
-        names = [p.name for p in sel.og_extra_paths] + [sel.og_path_lump]
+        names = [p.name for p in sel.og_extra_paths] + [main]
         dup = sorted({n for n in names if names.count(n) > 1})
         if dup:
             w = layout.row(); w.alert = True
@@ -1412,7 +1416,7 @@ def _draw_extra_paths(layout, sel, scene, etype, einfo, linear_only):
         # or "multi_path": true); existing ones always stay visible.
         if multi:
             wanted = [n for n in names_db
-                      if n != sel.og_path_lump and not any(p.name == n for p in sel.og_extra_paths)]
+                      if n != main and not any(p.name == n for p in sel.og_extra_paths)]
             add = layout.row()
             op = add.operator("og.add_extra_path",
                               text=f"Add Path ({wanted[0]})" if wanted else "Add Path", icon="ADD")

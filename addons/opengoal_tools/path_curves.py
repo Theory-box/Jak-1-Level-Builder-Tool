@@ -181,7 +181,8 @@ def curve_name(owner, path_index):
     if path_index >= 0:
         lump = owner.og_extra_paths[path_index].name.strip() or "path"
     else:
-        lump = (getattr(owner, "og_path_lump", "") or "path").strip()
+        from . import db as _db
+        lump = _db.main_path_lump(owner)
     return f"PATH_{base}_{lump}"
 
 

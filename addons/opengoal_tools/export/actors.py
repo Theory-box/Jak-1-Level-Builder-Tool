@@ -493,9 +493,10 @@ def collect_actors(scene, depsgraph=None):
                 if _CW.is_scaled(o):
                     log(f"  [water] WARNING {o.name}: {_CW.scaled_warning(_wvol)}")
 
-        # Main path under another lump name (some actors start at 'patha') and
-        # optional keyframe ("vector4m@<kf>"; blank = default res time).
-        _main_name = (getattr(o, "og_path_lump", "path") or "path").strip()
+        # Main path under another lump name (some actors start at 'patha'; a record whose "paths" list has no
+        # 'path' starts at its first name: db.main_path_lump) and optional keyframe ("vector4m@<kf>"; blank =
+        # default res time).
+        _main_name = _schema_db.main_path_lump(o)
         if _main_name and _main_name != "path" and "path" in lump and _main_name not in _protected_keys:
             lump[_main_name] = lump.pop("path")
             if "path-k" in lump:

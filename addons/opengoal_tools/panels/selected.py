@@ -1181,6 +1181,22 @@ class OG_PT_LoadBoundarySettings(Panel):
 
 
 
+def include_override_notes(obj, scene=None):
+    """The Custom Lumps note lines for an actor overridden by its level's Always Include ("Overridden by Always
+    Include: trans, lump movie-pos"; ring chain / distribute copies: one line per copy name). Cached by the
+    include text (includes.col_data)."""
+    try:
+        from ..export import includes as _inc
+        from ..collections import _active_level_col, actor_lump_name
+        scene = scene or bpy.context.scene
+        lname = actor_lump_name(obj.name, scene)
+        found = _inc.overrides_for(_active_level_col(scene), lname)
+    except Exception:
+        return []
+    return [f"Overridden by Always Include{'' if n == lname else f' ({n})'}: {', '.join(keys) or 'nothing'}"
+            for n, keys in found]
+
+
 def _draw_lump_panel(layout, obj):
     """Draw the Custom Lumps assisted-entry list for an ACTOR_ empty."""
     rows   = obj.og_lump_rows
@@ -1192,6 +1208,11 @@ def _draw_lump_panel(layout, obj):
         sub = layout.row()
         sub.enabled = False
         sub.label(text=f"Exported as {obj.og_export_as.strip()}, settings of {obj.name.split('_', 2)[1]}", icon="INFO")
+    # Always Include actors named like this one override it (export/includes.py merge_actors)
+    for _t in include_override_notes(obj):
+        sub = layout.row()
+        sub.enabled = False
+        sub.label(text=_t, icon="TEXT")
     layout.separator(factor=0.5)
 
     # Column header labels

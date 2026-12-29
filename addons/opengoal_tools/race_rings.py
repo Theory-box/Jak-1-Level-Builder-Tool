@@ -112,17 +112,49 @@ def _extra_yaw(o):
     return math.radians(float(o.get("og_ring_rot", 0.0)))
 
 
+def _travel(prev, last):
+    """Signed angle (radians) of the flat way prev -> last (game x, z) from +Z (x < 0 negative): the last ring's
+    rot-y - 90 deg when it has no tilt / extra yaw."""
+    return math.atan2(last[0] - prev[0], last[1] - prev[1])
+
+
+# The purple / blue animations play from the last ring's root (ja-play-spooled-anim on its race-ring-sg skeleton;
+# the camera is its joint 4, the cell a clone of it), so the last ring's entity quat turns cell path + camera.
+# Vanilla rolling's last rings have quat identity: the animations were authored for rolling's layout. Their travel
+# direction there (game x, z in m, bsphere centres from decompiler_out/jak1/entities/rolling-actors.json):
+#   purple: race-ring-24 (aid 14904, task 58)  prev aid 14903 (-287.0243, -1622.4366) -> (-372.0, -1542.0150)
+#           atan2(-84.976, 80.422) = -46.6 deg
+#   blue:   race-ring-53 (aid 15633, task 59)  prev aid 15632 (-362.6499, -1453.7332) -> (-393.1317, -1517.5151)
+#           atan2(-30.482, -63.782) = -154.5 deg
+# "Turn with the last ring" on: yaw = rotation + (this level's last-ring facing - rolling's), so a ring chain laid
+# out like rolling's plays the animation like vanilla. (No rotoffset on either rolling last ring.)
+_VANILLA_FACE = {
+    "purple": _travel((-287.0243, -1622.4366), (-372.0, -1542.0150)),
+    "blue": _travel((-362.6499, -1453.7332), (-393.1317, -1517.5151)),
+}
+
+
 def cell_yaw(o, pts=None):
-    """The last ring's yaw (game, radians) for a custom cell animation (Cell animation: Custom): by default its
-    facing (the animation's front, Blender -Y / game +Z, along Jak's way through it: rot-y - 90 deg), plus the
-    extra rotation; Follow off: the extra rotation alone. None: the last ring keeps no rotation (vanilla / None
-    animations: as before)."""
-    if str(o.get("og_ring_cell_anim", "purple")) != "custom":
+    """The last ring's yaw (game, radians) for its cell animation. Custom: by default its facing (the animation's
+    front, Blender -Y / game +Z, along Jak's way through it: rot-y - 90 deg), plus the extra rotation; Follow off:
+    the extra rotation alone. Purple / blue (the vanilla animations): the extra rotation, plus with their own
+    "Turn with the last ring" (og_ring_cell_follow_vanilla, default off) the last ring's facing minus rolling's
+    (_VANILLA_FACE). None: the last ring keeps no rotation (None / Cell animation actor; purple / blue with follow
+    off and 0 deg: identity as before)."""
+    anim = str(o.get("og_ring_cell_anim", "purple"))
+    if anim not in ("custom", "purple", "blue"):
         return None
     pts = points(o) if pts is None else pts
     a = math.radians(float(o.get("og_ring_cell_yaw", 0.0)))
-    if bool(o.get("og_ring_cell_follow", True)) and pts:
-        a += yaws(pts, _extra_yaw(o))[-1] - math.pi / 2
+    if anim == "custom":
+        if bool(o.get("og_ring_cell_follow", True)) and pts:
+            a += yaws(pts, _extra_yaw(o))[-1] - math.pi / 2
+        return a
+    # vanilla: follow needs a direction (2+ rings); off + 0 deg = no quat change (existing levels unchanged)
+    if bool(o.get("og_ring_cell_follow_vanilla", False)) and len(pts) >= 2:
+        a += yaws(pts, _extra_yaw(o))[-1] - math.pi / 2 - _VANILLA_FACE[anim]
+    elif abs(a) < 1e-9:
+        return None
     return a
 
 
@@ -221,7 +253,7 @@ def entities(o, base: dict) -> list:
         g = to_game(p["co"])
         t = [round(g.x, 4), round(g.y, 4), round(g.z, 4)]
         e["trans"] = t
-        # (only the custom cell animation reads the last ring's rotation: it plays turned like it)
+        # (only the cell animations read the last ring's rotation: custom / purple / blue play turned like it)
         e["quat"] = yaw_quat(cy) if cy is not None and i == len(pts) - 1 else [0.0, 0.0, 0.0, 1.0]
         e["bsphere"] = t + [base["bsphere"][3]]
         L = e["lump"]

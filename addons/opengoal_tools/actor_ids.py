@@ -35,11 +35,12 @@ def base_id(col):
 
 
 def _include_ids(col):
-    """Always Include actors + cameras of a level (each takes an id in the .jsonc)."""
+    """Always Include actors + cameras of a level (each takes an id in the .jsonc; an override-only actor, no
+    trans / etype, takes none; a full one overriding an exported actor is still counted: a few spare ids)."""
     try:
-        from .export.includes import col_data
+        from .export.includes import col_data, addable_actors
         d = col_data(col)
-        return len(d.get("actors") or ()) + len(d.get("cameras") or ())
+        return len(addable_actors(d)) + len(d.get("cameras") or ())
     except Exception:
         return 0
 

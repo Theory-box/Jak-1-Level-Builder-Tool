@@ -566,6 +566,8 @@ def check_load_boundaries(scene):
     for o in scene.objects:
         if o.type != "MESH" or not o.name.startswith("LOADBND_"):
             continue
+        if getattr(o, "og_lb_closed", False):
+            continue                     # a closed boundary is flat: Top / Bottom aren't used (0 and 0 is fine)
         top = float(getattr(o, "og_lb_top",  400.0))
         bot = float(getattr(o, "og_lb_bot", -400.0))
         if top <= bot:
@@ -630,8 +632,42 @@ def check_vanilla_load_boundaries(scene):
     return [_issue("WARNING", m["label"], m["obj"]) for m in items]
 
 
+def check_include_overrides(scene):
+    """Always Include actors named like an actor of the level override it (export/includes.py merge_actors): an
+    info line per override, warnings for duplicates / ignored keys / an etype change / an entry matching nothing
+    that can't be added (no trans / etype)."""
+    import re
+    from .collections import _active_level_col, actor_lump_name
+    from .export import includes as _inc
+    incl = _inc.col_data(_active_level_col(scene))["actors"]
+    if not incl:
+        return []
+    objs = _actor_objs(scene)
+    fake = [{"etype": actor_etype(o), "lump": {"name": actor_lump_name(o.name, scene)}} for o in objs]
+    first = {}
+    for i, a in enumerate(fake):
+        first.setdefault(a["lump"]["name"], i)
+
+    def _copy_of(n):                          # ring chain / distribute copies: <name>-<n>
+        m = re.fullmatch(r"(.+)-\d+", n)
+        return first.get(m.group(1)) if m else None
+
+    _out, ovr, warns = _inc.merge_actors(fake, incl, fuzzy=_copy_of)
+    issues = []
+    for w in warns:
+        if "matches no exported actor" in w:
+            w += " — unless the export makes an actor with that name (camera / trigger actors)"
+        issues.append(_issue("WARNING", f"Always Include actors: {w}", None))
+    for n, keys in ovr:
+        i = first.get(n, _copy_of(n))
+        issues.append(_issue("INFO", f"'{n}' overridden by Always Include: {', '.join(keys) or 'nothing'}",
+                             objs[i].name if i is not None else None))
+    return issues
+
+
 _REGISTERED_CHECKS = [
     check_actor_id_range,
+    check_include_overrides,
     check_vanilla_load_boundaries,
     check_navmesh_links,
     check_soft_warnings,

@@ -532,7 +532,7 @@ def lump_reference(etype: str) -> list[dict]:
         psrc = panel_src.get(pid, etype)
         off = "" if p["export"] else "  (not exported by default)"
         if pid == "path":
-            for n in ["path"] + list(p["options"].get("paths", []) or []):
+            for n in [main_path_name(etype)] + list(p["options"].get("paths", []) or []):
                 add(n, "vector4m", f"Path panel: waypoints / curve ({n})" + off, psrc)
                 add(n + "-k", "float", f"Path panel: curve knots for {n}" + off, psrc)
         elif pid == "nav-mesh":
@@ -1100,6 +1100,25 @@ def path_names(etype: str) -> list[str]:
     return list(panel_option(etype, "path", "paths", []) or [])
 
 
+def main_path_name(etype: str) -> str:
+    """The main path's lump: "path", or the first "paths" name when the list has no "path" (a custom actor reading
+    patha .. pathh: patha is the main path, pathb the first Add Path). "multi-path": true keeps "path" as the main
+    path with the list as its extra paths (battlecontroller: path + patha .. pathh)."""
+    names = [n.strip() for n in path_names(etype) if isinstance(n, str) and n.strip()]
+    if names and "path" not in names and not panel_option(etype, "path", "multi-path", False):
+        return names[0]
+    return "path"
+
+
+def main_path_lump(o) -> str:
+    """An actor's main path lump: its Lump setting (og_path_lump), or main_path_name while that is the default "path"."""
+    stored = (getattr(o, "og_path_lump", "path") or "path").strip() or "path"
+    if stored != "path":
+        return stored
+    p = o.name.split("_", 2)
+    return main_path_name(p[1]) if o.name.startswith("ACTOR_") and len(p) > 2 else "path"
+
+
 def needs_sync(etype: str) -> bool:
     """Actor has the "sync" panel (sync lump drives its path timing)."""
     return panel_exports(etype, "sync")
@@ -1309,7 +1328,8 @@ def actor_variant(etype: str, prop_get) -> dict:
 #   "custom_glb": "custom_levels/x.glb" or a list   preview models under custom_assets/jak1/models/ ("glb": under
 #                                           decompiler_out/jak1/); both can be there (all shown).
 #   "part_files": ["levels/my-level/my-part.gc"]   goal_src/jak1 files whose particle groups the preview reads (the
-#                                           groups the record's "particles" names). Preview only.
+#                                           groups the record's "particles" names). Preview only. Defaults >
+#                                           "part_files" is read too (files every preview reads: part_files()).
 # A variant choice listing "art_group" or "custom_model" replaces both of the actor's (a variant switching from the
 # game's model to a custom one, or back); listing "glb" or "custom_glb" replaces both of its previews.
 
@@ -1347,11 +1367,15 @@ def preview_glbs(etype: str, prop_get=None) -> list[tuple[str, bool]]:
 
 
 def part_files() -> list[str]:
-    """Every actor's "part_files" (goal_src/jak1 paths), each once: their groups are read for the particle preview."""
+    """Defaults > "part_files" then every actor's "part_files" (goal_src/jak1 paths), each once: their groups are
+    read for the particle preview."""
     def build():
         out = []
-        for a in all_actors_including_orphans():
-            for f in _names(a.get("part_files")):
+        d = DB.get("Defaults") if isinstance(DB, dict) else None
+        lists = [d.get("part_files") if isinstance(d, dict) else None]
+        lists += [a.get("part_files") for a in all_actors_including_orphans()]
+        for v in lists:
+            for f in _names(v):
                 f = f.replace("\\", "/")
                 if f not in out:
                     out.append(f)

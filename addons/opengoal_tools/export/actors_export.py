@@ -4,7 +4,8 @@ export_actor: the actor's Model + Collision objects as custom_assets/jak1/models
 <name>.glb (glTF: +Y up, metres, skin, one animation per included action in the list's order,
 custom properties for the collision settings, the active colour attribute), then a
 (build-actor "<name>" [:gen-mesh #t] [:texture-bucket N: its render bucket, custom_actors.render_bucket]) line in game.gp. Only written when it changed.
-On OpenGOAL 0.3.6+ (custom_actors.bone_fix_on) the glb gets the bone shift counter-fix:
+On an OpenGOAL with the bone shift (0.3.6 until the upstream fix ef0f1af / 0.4.0: custom_actors.bone_fix_on,
+versions.bone_shift_bug) the glb gets the bone shift counter-fix:
 an end joint under the skin's last joint (still channels in every animation) and +1 on
 every vertex's bone indices (checked in game: without the end joint the last bone breaks).
 A level that places an actor (ACTOR_<name>_ ...) lists it in custom_models and bundles
@@ -89,7 +90,7 @@ def order_animations(js, names):
 
 
 def bone_fix(js, binb):
-    """The 0.3.6+ counter-fix (see the module notes)."""
+    """The bone shift counter-fix (0.3.6 to 0.4.0, see the module notes)."""
     skins = js.get("skins") or []
     if not skins:
         return
