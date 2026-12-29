@@ -37,12 +37,14 @@ Without code (the **Art group** template) the game still shows the model, playin
 | **Modifiers** | **Build Settings › Apply modifiers** (on by default): the models export with their modifiers applied (Smooth by Angle's sharp edges, Mirror, Bevel …); the Armature modifier stays the skinning. Off: only the Armature modifier is used. |
 | **Collision meshes** | Simple, closed meshes, 255 vertices each at most, faces pointing outward (collision is one-sided). |
 
-> **The bone index fix.** OpenGOAL 0.3.6 and later bind each vertex to the bone before its own (an upstream bug:
-> every part ends up on the wrong bone). The export counters it on the exported file. **Build Settings › Bone
-> index fix**: **Auto** (on, except on OpenGOAL releases older than 0.3.6, which don't have the problem),
-> **Always**, **Never** (an OpenGOAL with the upstream fix). The panel shows your OpenGOAL version and whether the
-> fix is on. With the fix on, a model with **several skinned meshes** gets a grey warning: OpenGOAL 0.3.6+ places
-> only one of them right, so join them into one mesh (collision meshes are separate and don't count).
+> **The bone index fix.** OpenGOAL 0.3.6 up to 0.4.0 binds each vertex to the bone before its own (an upstream bug:
+> every part ends up on the wrong bone; fixed upstream in release 0.4.0, jak-project commit `ef0f1af`). The export
+> counters it on the exported file. **Build Settings › Bone index fix**: **Auto** (on only for an OpenGOAL with the
+> bug: releases 0.3.6 to 0.3.x, or a jak-project / mod-base dev folder without the upstream fix: checked with git
+> when it can, else in its source, `common/util/gltf_util.cpp`), **Always**, **Never**. The panel shows your OpenGOAL
+> version and whether the fix is on. With the fix on, a model with **several skinned meshes** gets a grey warning:
+> those OpenGOAL versions place only one of them right, so join them into one mesh (collision meshes are separate
+> and don't count).
 
 ## The OpenGOAL Actors tab
 
@@ -794,7 +796,7 @@ Grey checks (it exports, but):
 
 | Check | Meaning |
 |---|---|
-| **N skinned meshes: OpenGOAL 0.3.6+ places only one of them right** | Join the model's meshes into one (see the bone index fix above). |
+| **N skinned meshes: OpenGOAL 0.3.6 to 0.3.x places only one of them right** | Join the model's meshes into one, or update OpenGOAL to 0.4.0+ (see the bone index fix above). |
 | **N vertex(es) with more than 3 bone weights** | The game keeps 3: limit them (Weights › Limit Total). |
 | **no animation (NLA track): it gets a still idle** | Fine for a still model. |
 | **no colour attribute or texture** | The model comes out white: add a colour attribute or a texture. |

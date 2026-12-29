@@ -152,7 +152,7 @@ Run it before you share a level, and when the game crashes and you don't know wh
 | WARNING **Actor ids N..M overlap the game's own actors' ids (326-24579): … (Level > Settings > Others)** | **Move to a free range** under **Base Actor ID** ([Levels › Actor ids](levels.md#actor-ids)). |
 | WARNING **CHECKPOINT_… is N m from a base-game load boundary at Blender X …, Y …. Crossing it in game runs its commands: …** / **A base-game load boundary at Blender X …, Y … crosses the level's bounding sphere …** / **… is N m from the level's bounding sphere …** | Your level is within 50 m of one of the game's own load boundaries: crossing it loads / displays vanilla levels. Move the level away, or hide the warning in **Warning Settings** if it's on purpose (see the [soft warnings table](#grey-soft)). |
 | WARNING **N mesh(es) outside the Geometry collection aren't exported (…). Build & Play > Move to Geometry.** | Click **Move to Geometry** in Build & Play, or move them yourself (see [Geometry](geometry.md)). |
-| ERROR **'…': Top (X m) must be above Bottom (Y m). The boundary wall has zero or inverted height.** | Fix the load boundary's Top / Bottom (see [Volumes & triggers](volumes-and-triggers.md)). |
+| ERROR **'…': Top (X m) must be above Bottom (Y m). The boundary wall has zero or inverted height.** | Fix the load boundary's Top / Bottom (see [Volumes & triggers](volumes-and-triggers.md)). Open boundaries only: a Closed one (flat) is never checked. |
 | WARNING **Audit check '…' raised an unexpected error: …** | An add-on bug: please report it with the message. |
 | INFO **Scene: N actor(s) (…), N volume(s), N camera(s), N checkpoint(s), N spawn(s).** | A summary. |
 

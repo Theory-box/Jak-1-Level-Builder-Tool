@@ -91,7 +91,7 @@ Load boundaries live in the level's **Triggers** collection (⑤ in the [Outline
 |---|---|
 | **Closed Area** | Off: the points are a wall. On: a flat area (the first face). |
 | **Player Cross** | On: fires when Jak crosses. Off: when the camera crosses. |
-| **Top** / **Bottom** | Height of the wall above / below the line, in metres (default 400 / -400). Top must be above Bottom. |
+| **Top** / **Bottom** | Height of the wall above / below the line, in metres (default 400 / -400). Top must be above Bottom (an open boundary; a **Closed** one is flat and doesn't use them, so 0 / 0 is fine). |
 | **Flip** / **Wireframe** | Viewport only. **Flip** turns the wall's normals round (the colours stay on their sides). **Wireframe** draws it as wires. |
 | **Forward (wall: cross +normal · area: going down)** / **Backward (wall: cross -normal · area: going up)** | The command for each direction (below). The grey lines under them repeat the colours. |
 | **Custom Flags** | Advanced: extra load-boundary flag names your OpenGOAL build knows. |
