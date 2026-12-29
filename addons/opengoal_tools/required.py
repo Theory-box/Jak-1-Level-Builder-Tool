@@ -111,7 +111,8 @@ def unregister_props():
 
 
 def _has_path(o, name):
-    if name == "path":
+    from . import db as _db
+    if name == "path" or name == _db.main_path_lump(o):        # (the main path: patha for some custom actors)
         return bool(len(getattr(o, "og_waypoint_sources", ())))
     return any(p.name.strip() == name and len(p.sources) for p in getattr(o, "og_extra_paths", ()))
 

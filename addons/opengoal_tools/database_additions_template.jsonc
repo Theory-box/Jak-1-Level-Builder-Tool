@@ -39,6 +39,20 @@
     //   ]
     // },
     //
+    // Path lump names: the path panel's "paths" lists the lumps the actor reads; Add Path offers them. With no "path"
+    // in the list, the FIRST name is the main path (UI and export: here patha, then Add Path gives pathb ...).
+    // "multi-path": true keeps 'path' as the main path and the list as extra paths (as battlecontroller).
+    // {
+    //   "etype": "my-mover",
+    //   "label": "My Mover",
+    //   "category": "Platforms",
+    //   "parent": "process-drawable",
+    //   "code": "my-mover.o",
+    //   "panels": [
+    //     {"panel": "path", "paths": ["patha", "pathb", "pathc"]}
+    //   ]
+    // },
+    //
     // A new actor with a custom model (your own .glb, not one of the game's art groups):
     // - "custom_model": the model's name (or a list of names): its custom_assets/jak1/models/custom_levels/<name>.glb
     //   goes in the level .jsonc "custom_models" (not "art_groups") and <name>-ag.go in the level's .gd. Its art group
@@ -48,7 +62,8 @@
     //   decompiler_out/jak1/ (the game's models: "levels/citadel/citb-arm-c-lod0.glb"); both can be there (all shown).
     // - "part_files": your part files (goal_src/jak1 paths, or full paths): the particle preview reads their groups,
     //   so the groups its "particles" names (the ones its code launches) show around it. Preview only: the files
-    //   still go in your level the usual way (Always Include > gd / goal_src).
+    //   still go in your level the usual way (Always Include > gd / goal_src). Defaults > "part_files" (below) is read
+    //   for every actor's preview too.
     // {
     //   "etype": "my-lamp",
     //   "label": "My Lamp",
@@ -95,6 +110,9 @@
   ],
   "Defaults": {
     // Files your mod already has in GAME.CGO: levels never add them to their own DGO.
-    // "game_gd_files": ["my-mod-code.o"]
+    // "game_gd_files": ["my-mod-code.o"],
+    // Part files (goal_src/jak1 paths, or full paths) whose particle groups the particle preview reads for every
+    // actor (merged with the actors' own "part_files"). Preview only.
+    // "part_files": ["levels/my-level/my-part.gc"]
   }
 }

@@ -290,7 +290,7 @@ def detect_path(pts, knots):
 def path_target(o, etype, name):
     """"main" (the actor's path panel) or "extra" (an extra path of that name)."""
     from . import db as _db
-    main = (getattr(o, "og_path_lump", "path") or "path").strip() or "path"
+    main = _db.main_path_lump(o)
     return "main" if name == main and _db.panel_exports(etype, "path") else "extra"
 
 

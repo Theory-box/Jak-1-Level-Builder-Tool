@@ -831,7 +831,7 @@ def _add_path_name_items(self, ctx):
     from .. import db as _db
     from ..export.path_modes import STANDARD_PATH_NAMES
     actor = bpy.data.objects.get(self.actor_name)
-    have = ({actor.og_path_lump} | {p.name for p in actor.og_extra_paths}) if actor else set()
+    have = ({_db.main_path_lump(actor)} | {p.name for p in actor.og_extra_paths}) if actor else set()
     etype = (actor_etype(actor) or "") if actor else ""
     wanted = [n for n in _db.path_names(etype) if n not in have]
     rest = [n for n in STANDARD_PATH_NAMES if n not in have and n not in wanted]
@@ -873,7 +873,8 @@ class OG_OT_AddExtraPath(Operator):
         name = (self.custom_name if self.path_name == "__custom__" else self.path_name).strip()
         if not name:
             self.report({"ERROR"}, "Enter a lump name"); return {"CANCELLED"}
-        if name == actor.og_path_lump or any(p.name == name for p in actor.og_extra_paths):
+        from .. import db as _db
+        if name == _db.main_path_lump(actor) or any(p.name == name for p in actor.og_extra_paths):
             self.report({"ERROR"}, f"'{name}' already exists on this object"); return {"CANCELLED"}
         p = actor.og_extra_paths.add()
         p.name = name
