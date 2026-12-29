@@ -11,13 +11,24 @@ Textures: the material's Base Color image, raw bytes (Image.pixels), sampled lik
 image node, repeat / clamp); no texture: the builder's 16x16 debug checkerboard. Alpha: the glTF mode the exporter
 derives from the material (OPAQUE: none; MASK: discard below int(cutoff * 127) / 127; BLEND: blended, no depth write).
 
-Speed (Kuitar: only recompute what was edited): one GPU vertex buffer per object (8 colour layers as U8x4 attributes),
-keyed by (mesh pointer, loops, an edit generation bumped by the depsgraph for that object only); the world matrix, the
-hour, the weights and the fog are uniforms (moving an object / playing the clock rebuild nothing). Textures cached per
-image, material info per material, the object list per level (rebuilt on collection / object property changes), the
-mood tables per level (re-read on scene edits).
-Depth: Blender's own Solid surfaces stay beneath; the overlay is depth tested LESS_EQUAL against them with a small
-offset toward the camera (DEPTH_BIAS, in clip space) and doesn't write depth (Blender's buffer is left as it was).
+Speed (Kuitar: only recompute what was edited; big levels: thousands of objects): each object's mesh is read once into
+numpy arrays per material (positions, UVs, the 8 colour layers as U8x4), keyed by (mesh pointer, loops, an edit
+generation bumped by the depsgraph for that object only, the level's time of day / Color Depth). Static objects are
+merged in world space into chunks per (level, material) of up to CHUNK_TRIS triangles: a frame is one draw per chunk
+(a few hundred for a whole level) with the shader bound once, the per-frame uniforms set once, the per-level weights
+and the per-material texture / alpha set when they change. An object that changes (moved, edited, unhidden, new) leaves
+its chunks ("loose": its chunks are rebuilt once without it) and is drawn on its own with its matrix as a uniform, so
+dragging / editing it rebuilds nothing more; after COMPACT_DELAY seconds without changes the loose objects are merged
+back (their chunks rebuilt once). Hidden objects (per 3D view: local view, viewport visibility, Edit Mode) are re-read
+only when the depsgraph says something other than a move changed, never on navigation. The hour, the weights and the
+fog are uniforms (playing the clock rebuilds nothing). Textures cached per image, material info per material, the
+object list per level, the mood tables per level. Nothing here writes properties or tags redraws from the draw.
+Depth: the overlay writes depth and tests LESS_EQUAL (opaque / mask first, blend last without depth writes), with a
+small offset toward the camera (DEPTH_BIAS, NDC) so it wins over Blender's own Solid surfaces of the same meshes (Solid
+mode leaves the scene depth in the buffer at POST_VIEW: checked on 4.4). The offset alone let walls up to
+DEPTH_BIAS * d^2 / (2 * clip start) behind Blender's own walls through (metres at 50-100 m with clip start 0.01): with
+our own depth writes the level meshes hide each other correctly; Blender's other objects (actors, empties) still test
+against Blender's depth. No backface culling: the game's renderer (tfrag3 / tie3, opengl_renderer) never enables it.
 """
 from __future__ import annotations
 
@@ -34,23 +45,38 @@ from bpy.props import BoolProperty, FloatProperty, PointerProperty
 # second -> one game second per frame: 60 game seconds a real second -> 1 game hour = 60 real seconds (a day 24 min)
 GAME_HOURS_PER_SECOND = 1.0 / 60.0
 SLOT_COUNT = 8
-DEPTH_BIAS = 2e-5           # clip-space z offset toward the camera (x w): against z-fighting with Blender's surfaces
+DEPTH_BIAS = 5e-6           # NDC z offset toward the camera (x w in clip space): against z-fighting with Blender's
+                            # surfaces (4.4 check: 49 fighting pixels at 0, none at 2e-5; was 2e-5 before depth writes)
 PLAY_INTERVAL = 1.0 / 30.0  # play timer (s); redraws only when the drawn result changes
 UI_INTERVAL = 0.5           # the panel's clock label while playing
 CHECKER = (0x30, 0xE0)      # gltf_util.cpp texture_pool_debug_checker: 16x16, 4-pixel cells (material without texture)
+CHUNK_TRIS = 32768          # merged world-space chunk size (triangles) per (level, material)
+COMPACT_DELAY = 1.5         # s without changes before loose (moved / edited) objects are merged back into chunks
+SPACE_FORGET = 60.0         # s: a 3D view not drawn for this long stops keeping objects loose (closed views)
 
 # ── state ────────────────────────────────────────────────────────────────────
 
 _ST = {"handle": None, "playing": False, "h0": 0.0, "t0": 0.0, "speed": 1.0, "sig": None, "ui_t": 0.0,
-       "error": "", "build_ms": 0.0, "draw_ms": 0.0, "tris": 0, "objects": 0, "timer": False}
-_GPU = {"shader": None, "failed": False, "checker": None, "white": None}
-_LIST: dict = {}       # "levels": [(level col name, [object names])], "key": (scene, active level, n objects)
+       "error": "", "build_ms": 0.0, "draw_ms": 0.0, "submit_ms": 0.0, "first_ms": 0.0, "tris": 0, "objects": 0,
+       "draws": 0, "chunks": 0, "loose": 0, "timer": False, "last_change": 0.0, "validate": False,
+       "regroup": False}
+_GPU = {"shader": None, "failed": False, "checker": None, "white": None, "fmt": None}
+_LIST: dict = {}       # "levels": [(level col name, [object names])], "key", "out": [(col, [objects])],
+                       # "objs": {name: object}, "cols": {name: col}, "level_of": {object name: level col name}
 _MESH_USERS: dict = {}  # mesh name -> object names (depsgraph Mesh updates -> those objects)
 _GEN: dict = {}        # object name -> edit generation
-_OBJ: dict = {}        # object name -> {"key", "vbo", "groups": [(material index, batch)], "tris"}
+_OBJ: dict = {}        # object name -> {"key", "parts": {material name: (pos, uv, cols, idx)}, "mats", "tris",
+                       #                 "mw": matrix the chunks use, "lb": {material name: batch} (loose drawing)}
 _MAT: dict = {}        # material name -> info dict
 _TEX: dict = {}        # (image name, pointer) -> GPUTexture
 _MOOD: dict = {}       # level col name -> resolved mood (plain data)
+_GROUPS: dict = {}     # (level col name, material name) -> [chunk {"gk", "members", "tris", "batch", "dirty"}]
+_HOME: dict = {}       # object name -> [its chunks]
+_LOOSE: set = set()    # objects left out of their chunks (drawn one by one, or hidden)
+_MOVED: set = set()    # loose objects waiting to be merged back (not hidden)
+_DIRTY: set = set()    # objects the depsgraph touched since the last draw
+_LVL: dict = {}        # level col name -> (time of day, color depth) the entries were built with
+_VIS = {"gen": 0, "pgen": 0, "partial": {}, "spaces": {}}   # hidden objects per 3D view (space pointer)
 
 
 # ── pure parts (tested headless) ─────────────────────────────────────────────
@@ -140,9 +166,10 @@ def hour_text(h):
 def classify(updates):
     """What depsgraph updates mean for the caches. updates: [(kind, name, geometry, shading, transform)] ->
     {"list": rebuild the object lists, "objects": names to rebuild, "meshes": mesh names, "materials": material info
-    to re-read, "images": textures to reload, "moods": re-read the moods}.
-    Moving an object (transform only) changes nothing (its matrix is a uniform)."""
-    out = {"list": False, "objects": set(), "meshes": set(), "materials": False, "images": set(), "moods": False}
+    to re-read, "images": textures to reload, "moods": re-read the moods, "moved": objects whose matrix may have
+    changed}. Moving an object rebuilds no mesh (it leaves its chunk and is drawn with its matrix as a uniform)."""
+    out = {"list": False, "objects": set(), "meshes": set(), "materials": False, "images": set(), "moods": False,
+           "moved": set()}
     for kind, name, geom, shading, transform in updates:
         if kind == "Collection":
             out["list"] = True
@@ -151,7 +178,9 @@ def classify(updates):
         elif kind == "Object":
             if geom or shading:
                 out["objects"].add(name)
-            elif not transform:
+            elif transform:
+                out["moved"].add(name)
+            else:
                 out["list"] = True          # (hide_render, set_invisible ...: re-read which objects are drawn)
         elif kind == "Mesh":
             out["meshes"].add(name)
@@ -282,9 +311,29 @@ def _redraw(ui=False):
         pass
 
 
+def solid_everywhere():
+    """Every 3D view of every screen (all windows, all workspaces) in Solid mode (Kuitar: turning the Game View on
+    switches to Solid by itself)."""
+    n = 0
+    try:
+        for scr in bpy.data.screens:
+            for a in scr.areas:
+                if a.type != "VIEW_3D":
+                    continue
+                for s in a.spaces:
+                    if s.type == "VIEW_3D" and s.shading.type != "SOLID":
+                        s.shading.type = "SOLID"
+                        n += 1
+    except Exception:
+        pass
+    return n
+
+
 def _enabled_update(self, ctx):
     if not self.enabled:
         pause(write=False)
+    else:
+        solid_everywhere()
     sync_handlers()
     _redraw(ui=True)
 
@@ -401,29 +450,22 @@ def _tick():
 
 def clear_caches():
     _LIST.clear(); _MESH_USERS.clear(); _OBJ.clear(); _MAT.clear(); _TEX.clear(); _MOOD.clear()
+    _GROUPS.clear(); _HOME.clear(); _LOOSE.clear(); _MOVED.clear(); _DIRTY.clear(); _LVL.clear()
+    _VIS.update(gen=_VIS["gen"] + 1, partial={}, spaces={})
+    _ST.update(first_ms=0.0, build_ms=0.0, validate=False, regroup=False)
 
 
 def level_objects(scene):
     """[(level col, [objects])]: each level's exported Geometry meshes that are drawn (not render-off, not
-    invisible collision, not Collision Only). Cached; rebuilt when the depsgraph says collections / object
-    properties changed, the active level changed or an object is gone."""
+    invisible collision, not Collision Only). Cached (with the objects themselves: no name lookups per frame); rebuilt
+    when the depsgraph says collections / object properties changed, on undo / load, when the active level or the
+    number of objects changed. A rebuild sets _LIST["fresh"] (the chunks sync with it at the next draw)."""
     from .collections import _all_level_collections
     key = (scene.name, getattr(getattr(scene, "og_props", None), "active_level", ""), len(bpy.data.objects))
-    if _LIST.get("key") != key:
-        _LIST.pop("levels", None)
-    levels = _LIST.get("levels")
-    if levels is not None:
-        out = []
-        for cname, names in levels:
-            col = bpy.data.collections.get(cname)
-            objs = [bpy.data.objects.get(n) for n in names]
-            if col is None or any(o is None for o in objs):
-                break
-            out.append((col, objs))
-        else:
-            return out
+    if _LIST.get("key") == key and _LIST.get("levels") is not None and _LIST.get("out") is not None:
+        return _LIST["out"]
     from .export.glb import exported_meshes, find_sub_collection
-    out, levels = [], []
+    out, levels, objs_by, cols, level_of = [], [], {}, {}, {}
     _MESH_USERS.clear()
     for col in _all_level_collections(scene):
         coll_only = find_sub_collection(col, "Geometry", "Collision Only")
@@ -431,26 +473,35 @@ def level_objects(scene):
         objs = [o for o in exported_meshes(col) if o not in skip and not getattr(o, "set_invisible", False)]
         for o in objs:
             _MESH_USERS.setdefault(o.data.name, []).append(o.name)
+            objs_by[o.name] = o
+            level_of.setdefault(o.name, col.name)
         out.append((col, objs))
+        cols[col.name] = col
         levels.append((col.name, [o.name for o in objs]))
-    _LIST.update(levels=levels, key=key)
-    keep = {n for _c, ns in levels for n in ns}
-    for n in [n for n in _OBJ if n not in keep]:
-        del _OBJ[n]
+    _LIST.update(levels=levels, key=key, out=out, objs=objs_by, cols=cols, level_of=level_of, fresh=True)
     return out
 
 
 def apply_updates(c):
-    """Apply classify()'s result to the caches."""
+    """Apply classify()'s result to the caches (marks only: the work happens at the next draw)."""
     if c["list"]:
         _LIST.pop("levels", None)
     if c["moods"] or c["list"]:
         _MOOD.clear()
-    for n in c["objects"]:
-        _GEN[n] = _GEN.get(n, 0) + 1
+    touched = set(c["objects"])
     for mn in c["meshes"]:
-        for n in _MESH_USERS.get(mn, ()):
-            _GEN[n] = _GEN.get(n, 0) + 1
+        touched.update(_MESH_USERS.get(mn, ()))
+    for n in touched:
+        _GEN[n] = _GEN.get(n, 0) + 1
+    _DIRTY.update(touched)
+    _DIRTY.update(c.get("moved", ()))
+    if c["list"] or c["moods"]:              # (hide / unhide, local collections, mode changes: every object again)
+        _VIS["gen"] += 1
+        _VIS["partial"] = {}
+    elif touched:                            # (Edit Mode in / out: those objects only)
+        _VIS["pgen"] += 1
+        for n in touched:
+            _VIS["partial"][n] = _VIS["pgen"]
     if c["materials"]:
         _MAT.clear()
     if c["images"]:
@@ -474,8 +525,12 @@ def _on_depsgraph(scene, depsgraph):
 
 @bpy.app.handlers.persistent
 def _on_undo(*_a):
-    # (undo keeps unchanged IDs where they were: their batches stay; re-read ones have new mesh pointers -> rebuilt)
+    # (undo keeps unchanged IDs where they were: their arrays / chunks stay; every object's key and matrix are compared
+    # once at the next draw: re-read meshes (new pointers) are rebuilt, restored matrices leave their chunks)
     _LIST.clear(); _MAT.clear(); _MOOD.clear()
+    _ST["validate"] = True
+    _VIS["gen"] += 1
+    _VIS["partial"] = {}
     _redraw()
 
 
@@ -585,6 +640,12 @@ def _shader():
 
 
 def _vert_format():
+    if _GPU["fmt"] is None:
+        _GPU["fmt"] = _make_vert_format()
+    return _GPU["fmt"]
+
+
+def _make_vert_format():
     import gpu
     fmt = gpu.types.GPUVertFormat()
     fmt.attr_add(id="pos", comp_type="F32", len=3, fetch_mode="FLOAT")
@@ -713,6 +774,21 @@ def material_info(mat):
     return d
 
 
+def _info_by_name(name):
+    """material_info of a chunk group's material (by name, cached: no bpy.data lookup per frame); its GPU texture is
+    kept in the info ("tex"). A name that's gone (renamed / deleted material) asks for a material re-read."""
+    d = _MAT.get(name)
+    if d is None:
+        mat = bpy.data.materials.get(name) if name else None
+        if name and mat is None:
+            _ST["regroup"] = True
+        d = _MAT[name] = material_info(mat)
+    if "tex" not in d:
+        d["tex"] = _texture(d["image"])
+        d["params"] = (d["alpha_min"], d["filt"], d["wrap"], 1.0 if d["mode"] == "BLEND" else 0.0)
+    return d
+
+
 # ── per-object batches ──────────────────────────────────────────────────────
 
 def mesh_arrays(me, tod, bits):
@@ -758,8 +834,46 @@ def _index_buf(idx):
         return gpu.types.GPUIndexBuf(type="TRIS", seq=idx.tolist())
 
 
-def _build(o, col):
+def _make_batch(pos, uv, cols, idx):
     import gpu
+    vbo = gpu.types.GPUVertBuf(_vert_format(), len(pos))
+    _fill(vbo, "pos", np.ascontiguousarray(pos, np.float32))
+    _fill(vbo, "uv", np.ascontiguousarray(uv, np.float32))
+    for k in range(SLOT_COUNT):
+        _fill(vbo, f"c{k}", np.ascontiguousarray(cols[:, 4 * k:4 * k + 4]))
+    return gpu.types.GPUBatch(type="TRIS", buf=vbo, elem=_index_buf(idx))
+
+
+def _level_bake(col):
+    b = getattr(col, "og_bake", None)
+    return (bool(getattr(b, "tod_enabled", False)), int(getattr(b, "color_depth", 8))) if b is not None else (False, 8)
+
+
+def _slot_names(o):
+    return [s.material.name if s.material is not None else "" for s in o.material_slots]
+
+
+def _okey(o, bake):
+    return (o.data.as_pointer(), len(o.data.loops), _GEN.get(o.name, 0)) + bake
+
+
+def split_parts(pos, uv, cols, tris, mi, names):
+    """{material name: (pos, uv, cols, idx)}: an object's triangles per material (material indices without a slot /
+    material: ""), each with only the corners it uses (idx: (n, 3) int32 into its own arrays)."""
+    by = {}
+    for m in np.unique(mi):
+        m = int(m)
+        by.setdefault(names[m] if m < len(names) else "", []).append(tris[mi == m])
+    parts = {}
+    for nm, lst in by.items():
+        t = (np.concatenate(lst) if len(lst) > 1 else lst[0]).ravel()
+        used, inv = np.unique(t, return_inverse=True)
+        parts[nm] = (pos[used], uv[used], cols[used], inv.reshape(-1, 3).astype(np.int32))
+    return parts
+
+
+def _build_entry(o, bake):
+    """An object's per-material arrays (object space)."""
     me, tmp = o.data, None
     if any(m.show_viewport for m in o.modifiers):
         try:
@@ -768,35 +882,252 @@ def _build(o, col):
         except Exception:
             me, tmp = o.data, None
     try:
-        b = col.og_bake
-        pos, uv, cols, tris, mi = mesh_arrays(me, bool(b.tod_enabled), int(b.color_depth))
+        pos, uv, cols, tris, mi = mesh_arrays(me, bake[0], bake[1])
     finally:
         if tmp is not None:
             tmp.to_mesh_clear()
-    e = {"groups": [], "tris": len(tris), "vbo": None}
-    if not len(tris):
-        return e
-    vbo = gpu.types.GPUVertBuf(_vert_format(), len(pos))
-    _fill(vbo, "pos", pos)
-    _fill(vbo, "uv", uv)
-    for k in range(SLOT_COUNT):
-        _fill(vbo, f"c{k}", np.ascontiguousarray(cols[:, 4 * k:4 * k + 4]))
-    e["vbo"] = vbo
-    for m in np.unique(mi):
-        e["groups"].append((int(m), gpu.types.GPUBatch(type="TRIS", buf=vbo, elem=_index_buf(tris[mi == m]))))
-    return e
+    names = _slot_names(o)
+    return {"key": _okey(o, bake), "parts": split_parts(pos, uv, cols, tris, mi, names) if len(tris) else {},
+            "mats": names, "tris": len(tris), "mw": None, "lb": None}
 
 
-def _entry(o, col):
-    key = (o.data.as_pointer(), len(o.data.loops), _GEN.get(o.name, 0))
-    e = _OBJ.get(o.name)
-    if e is None or e["key"] != key:
-        t = time.perf_counter()
-        e = _build(o, col)
-        e["key"] = key
-        _OBJ[o.name] = e
-        _ST["build_ms"] = (time.perf_counter() - t) * 1000.0
-    return e
+# ── chunks (static objects merged in world space) ───────────────────────────
+
+def _dirty_homes(n):
+    for ch in _HOME.get(n, ()):
+        ch["dirty"] = True
+
+
+def _make_loose(n):
+    if n not in _LOOSE:
+        _LOOSE.add(n)
+        _dirty_homes(n)
+
+
+def _hidden_any(n):
+    return any(n in r["hidden"] for r in _VIS["spaces"].values())
+
+
+def _unassign(n):
+    for ch in _HOME.pop(n, ()):
+        if n in ch["members"]:
+            ch["members"].remove(n)
+        ch["dirty"] = True
+
+
+def _assign(n):
+    """Put an object in a chunk of each (level, material) it has (keeps the chunks it's already in)."""
+    e = _OBJ.get(n)
+    lvl = _LIST.get("level_of", {}).get(n)
+    if e is None or lvl is None:
+        _unassign(n)
+        return
+    want = {(lvl, m) for m in e["parts"]}
+    homes = _HOME.setdefault(n, [])
+    for ch in list(homes):
+        if ch["gk"] not in want:
+            homes.remove(ch)
+            if n in ch["members"]:
+                ch["members"].remove(n)
+            ch["dirty"] = True
+    have = {ch["gk"] for ch in homes}
+    for gk in want - have:
+        t = len(e["parts"][gk[1]][3])
+        lst = _GROUPS.setdefault(gk, [])
+        ch = lst[-1] if lst and (lst[-1]["tris"] + t <= CHUNK_TRIS or not lst[-1]["members"]) else None
+        if ch is None:
+            ch = {"gk": gk, "members": [], "tris": 0, "batch": None, "dirty": True}
+            lst.append(ch)
+        ch["members"].append(n)
+        ch["tris"] += t
+        homes.append(ch)
+    if n not in _LOOSE:
+        for ch in homes:
+            ch["dirty"] = True
+
+
+def _build_chunk(ch):
+    """A chunk's batch: its members that aren't loose, in world space (the matrix each had when merged)."""
+    m = ch["gk"][1]
+    P, U, C, I = [], [], [], []
+    base = total = 0
+    for n in ch["members"]:
+        e = _OBJ.get(n)
+        p = e["parts"].get(m) if e is not None else None
+        if p is None:
+            continue
+        total += len(p[3])
+        if n in _LOOSE or e["mw"] is None:
+            continue
+        M = np.array(e["mw"], np.float64)
+        P.append((p[0] @ M[:3, :3].T + M[:3, 3]).astype(np.float32))
+        U.append(p[1]); C.append(p[2]); I.append(p[3] + base)
+        base += len(p[0])
+    ch["tris"], ch["dirty"] = total, False
+    ch["batch"] = _make_batch(np.concatenate(P), np.concatenate(U), np.concatenate(C), np.concatenate(I)) \
+        if P else None
+
+
+def _loose_batches(e):
+    if e["lb"] is None:
+        e["lb"] = {m: _make_batch(*p) for m, p in e["parts"].items() if len(p[3])}
+    return e["lb"]
+
+
+def _sync_list(now):
+    """After an object list rebuild: objects gone leave their chunks, new ones get arrays, a level's bake settings
+    change re-reads its objects, undo compares every object once."""
+    level_of = _LIST.get("level_of", {})
+    for n in [n for n in _OBJ if level_of.get(n) is None]:
+        _unassign(n)
+        del _OBJ[n]
+        _LOOSE.discard(n); _MOVED.discard(n); _DIRTY.discard(n)
+        for r in _VIS["spaces"].values():
+            r["hidden"].discard(n)
+    for n, ch_list in list(_HOME.items()):   # (moved to another level: new chunks)
+        if ch_list and ch_list[0]["gk"][0] != level_of.get(n):
+            _unassign(n)
+            _OBJ.pop(n, None)
+    for cname, col in _LIST.get("cols", {}).items():
+        b = _level_bake(col)
+        if _LVL.get(cname, b) != b:
+            _DIRTY.update(n for n, l in level_of.items() if l == cname)
+        _LVL[cname] = b
+    _DIRTY.update(n for n in level_of if n not in _OBJ)
+    if _ST["validate"]:
+        _ST["validate"] = False
+        _DIRTY.update(level_of)
+
+
+def _process_dirty(now):
+    """The objects the depsgraph touched (and new ones): re-read the changed meshes; an object that changed leaves its
+    chunks (drawn on its own until merged back). The first build (no chunks yet) merges directly."""
+    objs, level_of, cols = _LIST.get("objs", {}), _LIST.get("level_of", {}), _LIST.get("cols", {})
+    initial = not _GROUPS
+    names, n_built = list(_DIRTY), 0
+    _DIRTY.clear()
+    for n in names:
+        o = objs.get(n)
+        lvl = level_of.get(n)
+        if o is None or lvl is None:
+            continue
+        bake = _level_bake(cols[lvl])
+        e = _OBJ.get(n)
+        changed = e is None or e["key"] != _okey(o, bake)
+        if changed:
+            if o.mode == "EDIT":               # (hidden while edited: read when it leaves Edit Mode)
+                _make_loose(n)
+                continue
+            if e is not None and not initial:
+                _make_loose(n)
+            old = e
+            e = _OBJ[n] = _build_entry(o, bake)
+            if old is not None:
+                e["mw"] = old["mw"]
+            n_built += 1
+        if initial or (e["mw"] is None and n not in _HOME):
+            e["mw"] = o.matrix_world.copy()
+            if not initial:                  # (a new object: drawn on its own first, merged after COMPACT_DELAY)
+                _LOOSE.add(n)
+                _MOVED.add(n)
+                _ST["last_change"] = now
+            _assign(n)
+            continue
+        if changed or e["mw"] is None or o.matrix_world != e["mw"]:
+            _make_loose(n)
+            _MOVED.add(n)
+            _ST["last_change"] = now
+    return n_built
+
+
+def _scan_visibility(space, now):
+    """Which listed objects this 3D view hides (viewport visibility, local view, local collections, Edit Mode):
+    every object after a scene / collection change, the touched ones after an object change, nothing otherwise."""
+    objs = _LIST.get("objs", {})
+    sp = space.as_pointer()
+    sig = (space.local_view is not None, bool(getattr(space, "use_local_collections", False)))
+    rec = _VIS["spaces"].get(sp)
+    if rec is None or rec["sig"] != sig or rec["gen"] < _VIS["gen"]:
+        names, full = objs.keys(), True
+    elif rec["pgen"] < _VIS["pgen"]:
+        names, full = [n for n, g in _VIS["partial"].items() if g > rec["pgen"]], False
+    else:
+        rec["t"] = now
+        return rec["hidden"]
+    old = rec["hidden"] if rec is not None else set()
+    if full:
+        new = {n for n, o in objs.items() if o.mode == "EDIT" or not o.visible_get(viewport=space)}
+    else:
+        new = set(old)
+        for n in names:
+            o = objs.get(n)
+            if o is None:
+                continue
+            if o.mode == "EDIT" or not o.visible_get(viewport=space):
+                new.add(n)
+            else:
+                new.discard(n)
+    _VIS["spaces"][sp] = {"sig": sig, "gen": _VIS["gen"], "pgen": _VIS["pgen"], "hidden": new, "t": now}
+    for n in new - old:
+        _make_loose(n)
+    for n in old - new:
+        if n in _LOOSE and not _hidden_any(n):
+            _MOVED.add(n)                    # (shown again: drawn on its own, merged back after COMPACT_DELAY)
+            _ST["last_change"] = now
+    return new
+
+
+def _compact(now):
+    """Merge the loose objects back into their chunks (after COMPACT_DELAY seconds without changes); 3D views not
+    drawn for SPACE_FORGET seconds stop keeping objects hidden."""
+    for sp in [sp for sp, r in _VIS["spaces"].items() if now - r["t"] > SPACE_FORGET]:
+        for n in _VIS["spaces"].pop(sp)["hidden"]:
+            if n in _LOOSE:
+                _MOVED.add(n)
+    objs = _LIST.get("objs", {})
+    for n in list(_MOVED):
+        e, o = _OBJ.get(n), objs.get(n)
+        if e is None or o is None or _hidden_any(n) or o.mode == "EDIT":
+            continue
+        e["mw"] = o.matrix_world.copy()
+        _LOOSE.discard(n)
+        _assign(n)                           # (marks its chunks dirty)
+        e["lb"] = None                       # (its own batches aren't needed any more)
+    _MOVED.clear()
+
+
+def _update(space, now):
+    """Everything the caches need before a frame; returns whether anything was (re)built."""
+    if _LIST.pop("fresh", False):
+        _sync_list(now)
+    if _ST["regroup"]:
+        _ST["regroup"] = False
+        for n, o in _LIST.get("objs", {}).items():
+            e = _OBJ.get(n)
+            if e is not None and _slot_names(o) != e["mats"]:
+                _GEN[n] = _GEN.get(n, 0) + 1
+                _DIRTY.add(n)
+    work = _process_dirty(now) if _DIRTY else 0
+    hidden = _scan_visibility(space, now)
+    if _MOVED and now - _ST["last_change"] > COMPACT_DELAY:
+        _compact(now)
+    nchunks = 0
+    for gk in list(_GROUPS):
+        lst = _GROUPS[gk]
+        for ch in list(lst):
+            if ch["dirty"]:
+                _build_chunk(ch)
+                work += 1
+            if not ch["members"]:
+                lst.remove(ch)
+        if not lst:
+            del _GROUPS[gk]
+        nchunks += len(lst)
+    if work:
+        _ST["tris"] = sum(e["tris"] for e in _OBJ.values())
+        _ST["objects"] = len(_OBJ)
+    _ST["chunks"] = nchunks
+    return work, hidden
 
 
 # ── drawing ─────────────────────────────────────────────────────────────────
@@ -819,70 +1150,120 @@ def _draw():
     mask0 = mask_get() if mask_get is not None else True
     try:
         sc = ctx.scene
-        hour = current_hour(vo)
-        from .collections import _active_level_col
-        act = _active_level_col(sc)
-        fog = level_state(sc, act, hour)[1] if act is not None and vo.show_fog else None
-        pm, vm = rv3d.perspective_matrix, rv3d.view_matrix
-        gpu.state.depth_test_set("LESS_EQUAL")
-        gpu.state.depth_mask_set(False)
-        sh.bind()
-        if fog is not None:
-            sh.uniform_float("fogColor", (fog[0] / 255.0, fog[1] / 255.0, fog[2] / 255.0, 1.0))
-            sh.uniform_float("fogDists", fog[3:7])
-        else:
-            sh.uniform_float("fogColor", (0.0, 0.0, 0.0, 0.0))
-            sh.uniform_float("fogDists", (0.0, 1.0, 255.0, 255.0))
-        sh.uniform_float("misc", (DEPTH_BIAS, 1.0 if vo.linear_fix else 0.0, 0.0, 0.0))
-        later, tris, n = [], 0, 0
-        for col, objs in level_objects(sc):
-            w = level_state(sc, col, hour)[0]
-            for o in objs:
-                if o.mode == "EDIT" or not o.visible_get(viewport=space):
-                    continue
-                e = _entry(o, col)
-                if not e["groups"]:
-                    continue
-                n += 1
-                tris += e["tris"]
-                mw = o.matrix_world
-                mv = vm @ mw
-                for mi, batch in e["groups"]:
-                    slots = o.material_slots
-                    info = material_info(slots[mi].material if mi < len(slots) else None)
-                    if info["hidden"]:
-                        continue
-                    item = (pm @ mw, tuple(mv[2]), w, info, batch)
-                    if info["mode"] == "BLEND":
-                        later.append(item)
-                    else:
-                        _draw_item(sh, item)
-        if later:
-            gpu.state.blend_set("ALPHA")
-            for item in later:
-                _draw_item(sh, item)
-        _ST.update(tris=tris, objects=n, error="", draw_ms=(time.perf_counter() - t0) * 1000.0)
+        levels = level_objects(sc)
+        work, hidden = _update(space, t0)
+        t1 = time.perf_counter()
+        if work:
+            _ST["build_ms"] = (t1 - t0) * 1000.0
+            if not _ST["first_ms"]:
+                _ST["first_ms"] = _ST["build_ms"]
+        _ST["draws"] = _submit(sh, sc, vo, rv3d, levels, hidden)
+        t2 = time.perf_counter()
+        _ST.update(error="", submit_ms=(t2 - t1) * 1000.0, draw_ms=(t2 - t0) * 1000.0, loose=len(_LOOSE))
     except Exception as ex:
         msg = f"Game View draw failed: {ex}"
         if msg != _ST["error"]:                # (printed once, not every redraw)
             import traceback
             traceback.print_exc()
         _ST["error"] = msg
+        if isinstance(ex, ReferenceError):     # (an object removed under us: the list is read again)
+            _LIST.clear()
     finally:
         gpu.state.blend_set(blend0)
         gpu.state.depth_mask_set(mask0)
         gpu.state.depth_test_set(depth0)
 
 
-def _draw_item(sh, item):
-    mvp, row, w, info, batch = item
-    sh.uniform_float("mvp", mvp)
-    sh.uniform_float("depthRow", row)
-    sh.uniform_float("w0", w[0:4])
-    sh.uniform_float("w1", w[4:8])
-    sh.uniform_float("params", (info["alpha_min"], info["filt"], info["wrap"], 1.0 if info["mode"] == "BLEND" else 0.0))
-    sh.uniform_sampler("image", _texture(info["image"]))
-    batch.draw(sh)
+def _submit(sh, sc, vo, rv3d, levels, hidden):
+    """The frame's draw calls: opaque / mask chunks then loose objects (depth written), then the blend ones (depth
+    tested, not written). Uniforms are set only when they change. Returns the number of draw calls."""
+    import gpu
+    hour = current_hour(vo)
+    from .collections import _active_level_col
+    act = _active_level_col(sc)
+    fog = level_state(sc, act, hour)[1] if act is not None and vo.show_fog else None
+    weights = {col.name: level_state(sc, col, hour)[0] for col, _objs in levels}
+    pm, vm = rv3d.perspective_matrix, rv3d.view_matrix
+    row = tuple(vm[2])
+    solid, blend = [], []
+    for gk, chunks in _GROUPS.items():
+        info = _info_by_name(gk[1])
+        if not info["hidden"] and gk[0] in weights:
+            (blend if info["mode"] == "BLEND" else solid).append((gk[0], info, chunks))
+    lsolid, lblend = [], []
+    if _LOOSE:
+        objs, level_of = _LIST.get("objs", {}), _LIST.get("level_of", {})
+        for n in _LOOSE:
+            e = _OBJ.get(n)
+            if n in hidden or e is None:
+                continue
+            o = objs.get(n)
+            lvl = level_of.get(n)
+            if o is None or lvl not in weights:
+                continue
+            mw = o.matrix_world
+            m = (pm @ mw, tuple((vm @ mw)[2]))
+            for mname, b in _loose_batches(e).items():
+                info = _info_by_name(mname)
+                if not info["hidden"]:
+                    (lblend if info["mode"] == "BLEND" else lsolid).append((lvl, info, m, b))
+    gpu.state.depth_test_set("LESS_EQUAL")
+    gpu.state.depth_mask_set(True)
+    sh.bind()
+    if fog is not None:
+        sh.uniform_float("fogColor", (fog[0] / 255.0, fog[1] / 255.0, fog[2] / 255.0, 1.0))
+        sh.uniform_float("fogDists", fog[3:7])
+    else:
+        sh.uniform_float("fogColor", (0.0, 0.0, 0.0, 0.0))
+        sh.uniform_float("fogDists", (0.0, 1.0, 255.0, 255.0))
+    sh.uniform_float("misc", (DEPTH_BIAS, 1.0 if vo.linear_fix else 0.0, 0.0, 0.0))
+    cur = {"lvl": None, "info": None, "m": None}
+    draws = 0
+
+    def state(lvl, info, m):
+        if lvl != cur["lvl"]:
+            w = weights[lvl]
+            sh.uniform_float("w0", w[0:4])
+            sh.uniform_float("w1", w[4:8])
+            cur["lvl"] = lvl
+        if info is not cur["info"]:
+            sh.uniform_float("params", info["params"])
+            sh.uniform_sampler("image", info["tex"])
+            cur["info"] = info
+        if m is not cur["m"]:
+            sh.uniform_float("mvp", m[0])
+            sh.uniform_float("depthRow", m[1])
+            cur["m"] = m
+
+    world = (pm, row)
+    for phase, (groups, loose) in enumerate(((solid, lsolid), (blend, lblend))):
+        if phase == 1:
+            if not groups and not loose:
+                break
+            gpu.state.depth_mask_set(False)
+            gpu.state.blend_set("ALPHA")
+        for lvl, info, chunks in groups:
+            first = True
+            for ch in chunks:
+                b = ch["batch"]
+                if b is None:
+                    continue
+                if first:
+                    state(lvl, info, world)
+                    first = False
+                b.draw(sh)
+                draws += 1
+        for lvl, info, m, b in loose:
+            state(lvl, info, m)
+            b.draw(sh)
+            draws += 1
+    return draws
+
+
+def stats():
+    """The Game View's counters (also printed by the panel's Print timings button)."""
+    return {k: _ST[k] for k in ("objects", "tris", "chunks", "loose", "draws", "draw_ms", "submit_ms", "build_ms",
+                                "first_ms")}
 
 
 # ── handlers on / off ───────────────────────────────────────────────────────
@@ -923,6 +1304,19 @@ class OG_OT_GameViewPlay(bpy.types.Operator):
             if not vo.enabled:
                 vo.enabled = True
             play(vo)
+        return {"FINISHED"}
+
+
+class OG_OT_GameViewStats(bpy.types.Operator):
+    """Print the Game View's counters to the console (last frame: whole draw / draw calls only; last build)"""
+    bl_idname = "og.game_view_stats"
+    bl_label = "Print Game View Timings"
+
+    def execute(self, ctx):
+        s = stats()
+        print("[Game View] " + ", ".join(f"{k} {v:.2f}" if isinstance(v, float) else f"{k} {v}" for k, v in s.items()))
+        self.report({"INFO"}, f"Game View: frame {s['draw_ms']:.1f} ms, submit {s['submit_ms']:.1f} ms, "
+                              f"{s['draws']} draws")
         return {"FINISHED"}
 
 
@@ -983,7 +1377,12 @@ def draw_panel(layout, ctx):
     else:
         _grey(layout, "No level in this file", "INFO")
     if vo.enabled and _ST["handle"] is not None:
-        _grey(layout, f"{_ST['objects']} meshes, {_ST['tris']:,} triangles, draw {_ST['draw_ms']:.1f} ms", "TIME")
+        _grey(layout, f"{_ST['objects']} meshes, {_ST['tris']:,} triangles: {_ST['chunks']} chunks + "
+                      f"{_ST['loose']} single, {_ST['draws']} draws", "TIME")
+        _grey(layout, f"Frame {_ST['draw_ms']:.1f} ms (submit {_ST['submit_ms']:.1f}), build {_ST['build_ms']:.0f} "
+                      f"ms (first {_ST['first_ms']:.0f})", "BLANK1")
+        r = layout.row()
+        r.operator("og.game_view_stats", text="Print timings", icon="CONSOLE")
     if _ST["error"]:
         layout.label(text=_ST["error"], icon="ERROR")
 
@@ -1001,7 +1400,7 @@ class OG_PT_GameView(bpy.types.Panel):
         draw_panel(self.layout, ctx)
 
 
-CLASSES = (OGGameView, OG_OT_GameViewPlay, OG_PT_GameView)
+CLASSES = (OGGameView, OG_OT_GameViewPlay, OG_OT_GameViewStats, OG_PT_GameView)
 
 
 def _deferred_sync():
@@ -1038,6 +1437,6 @@ def unregister_props():
             lst.remove(fn)
     clear_caches()
     _GEN.clear()
-    _GPU.update(shader=None, failed=False, checker=None, white=None)
+    _GPU.update(shader=None, failed=False, checker=None, white=None, fmt=None)
     if hasattr(bpy.types.Scene, "og_game_view"):
         del bpy.types.Scene.og_game_view
